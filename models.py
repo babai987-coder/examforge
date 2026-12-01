@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 import bcrypt
 from flask_login import UserMixin
@@ -20,12 +21,16 @@ def utcnow() -> datetime:
 
 @event.listens_for(Engine, "connect")
 def _set_sqlite_pragmas(dbapi_connection, _connection_record):
-    """Enable SQLite WAL mode, foreign keys, and NORMAL sync when using SQLite."""
+    """Enable SQLite journal mode (WAL default, DELETE for NFS hosts), foreign keys, and busy_timeout."""
     if dbapi_connection.__class__.__module__.startswith("sqlite3"):
         try:
+            mode = os.getenv("SQLITE_JOURNAL_MODE", "WAL").strip().upper()
+            if mode not in {"WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "OFF"}:
+                mode = "WAL"
+            sync_mode = "FULL" if mode == "DELETE" else "NORMAL"
             cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA journal_mode=WAL;")
-            cursor.execute("PRAGMA synchronous=NORMAL;")
+            cursor.execute(f"PRAGMA journal_mode={mode};")
+            cursor.execute(f"PRAGMA synchronous={sync_mode};")
             cursor.execute("PRAGMA foreign_keys=ON;")
             cursor.execute("PRAGMA busy_timeout=10000;")
             cursor.close()

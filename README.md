@@ -41,6 +41,7 @@ python run_checks.py
 | `ADMIN_USERNAME` | `admin` | Username auto-promoted to Admin on sign-up |
 | `PERSISTENT_DIR` | `instance` | Persistent data folder for DB, uploads, cache, backups, logs |
 | `DATABASE_URL` | *(empty = SQLite)* | Optional SQLAlchemy DB URL |
+| `SQLITE_JOURNAL_MODE` | `WAL` | SQLite journal mode (`WAL` locally; `DELETE` on PythonAnywhere NFS) |
 | `UPLOAD_DIR` | `instance/uploads` | Override path for uploaded PDFs and page images |
 | `MAX_UPLOAD_MB` | `25` | Single-upload size limit (MB) |
 | `STORAGE_QUOTA_MB` | `200` | Per-user upload storage limit (MB) |

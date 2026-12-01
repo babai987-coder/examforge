@@ -39,6 +39,9 @@ rm -rf "$HOME/.cache/pip"
 
 echo "==> Applying database migrations"
 cd "$PROJECT"
+if [ -f "$PROJECT/.env" ] && ! grep -q '^SQLITE_JOURNAL_MODE=' "$PROJECT/.env"; then
+  echo 'SQLITE_JOURNAL_MODE=DELETE' >> "$PROJECT/.env"
+fi
 export FLASK_APP=wsgi:app
 "$VENV_PY" -m flask db upgrade
 

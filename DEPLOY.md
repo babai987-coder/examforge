@@ -47,6 +47,7 @@ Pick whichever option fits you best. **Option 2 (Render)** or **Option 3 (Cloudf
 | `ADMIN_USERNAME` | `admin` | Username automatically promoted to Admin on registration |
 | `PERSISTENT_DIR` | `instance` | Persistent data directory for SQLite, uploads, and backups |
 | `DATABASE_URL` | *(empty = SQLite)* | Optional SQLAlchemy DB URI |
+| `SQLITE_JOURNAL_MODE` | `WAL` | SQLite journal mode (`WAL` default; `DELETE` on PythonAnywhere NFS) |
 | `UPLOAD_DIR` | `instance/uploads` | Upload directory override |
 | `MAX_UPLOAD_MB` | `25` | Single-upload size cap (MB) |
 | `STORAGE_QUOTA_MB` | `200` | Per-user storage quota in MB |

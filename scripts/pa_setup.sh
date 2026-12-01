@@ -133,6 +133,7 @@ MAX_PDF_PAGES=120
 BACKUP_RETENTION_DAYS=3
 STORAGE_QUOTA_MB=$USER_QUOTA_MB
 MAX_TOTAL_STORAGE_MB=$TOTAL_CAP_MB
+SQLITE_JOURNAL_MODE=DELETE
 CORS_ORIGINS=https://$PA_APP_HOST
 EOF
   chmod 600 "$ENV_FILE"
@@ -140,6 +141,9 @@ EOF
   echo "INITIAL INVITE CODE (save this now, printed once): $GEN_INVITE"
 else
   chmod 600 "$ENV_FILE"
+  if ! grep -q '^SQLITE_JOURNAL_MODE=' "$ENV_FILE"; then
+    echo 'SQLITE_JOURNAL_MODE=DELETE' >> "$ENV_FILE"
+  fi
   echo "$ENV_FILE already exists; preserving existing secrets."
 fi
 
