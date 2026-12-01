@@ -31,5 +31,5 @@ jobs:
         run: ruff check .
 
       - name: Run pytest (excluding Playwright E2E)
-        run: pytest -v --ignore=tests/test_e2e_playwright.py --ignore=tests/test_admin_hosting_playwright.py
+        run: python -m pytest -v --ignore=tests/test_e2e_playwright.py --ignore=tests/test_admin_hosting_playwright.py
 
