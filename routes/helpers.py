@@ -1,0 +1,234 @@
+"""Shared helper functions for ExamForge routes."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timedelta
+from functools import wraps
+
+from flask import Flask, jsonify, session
+from flask_login import current_user, login_required
+
+from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, utcnow
+from services.analytics import compute_next_review_at
+
+APP_VERSION = "2.4.0"
+DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
+DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
+GRACE_PERIOD_SEC = 10
+
+
+def _db_rate_limit_check(bucket_key: str, max_per_min: int = 5) -> tuple[bool, str | None]:
+    now = utcnow()
+    row = AuthRateLimit.query.filter_by(bucket_key=bucket_key).first()
+    if not row:
+        row = AuthRateLimit(bucket_key=bucket_key, attempts_json="[]", failures=0)
+        db.session.add(row)
+        db.session.commit()
+
+    if row.locked_until and row.locked_until > now:
+        mins = max(1, int((row.locked_until - now).total_seconds() // 60) + 1)
+        return False, f"Too many failed attempts. Please wait {mins} minute(s) and try again."
+
+    try:
+        stamps = [datetime.fromisoformat(s) for s in json.loads(row.attempts_json or "[]")]
+    except Exception:
+        stamps = []
+    cutoff = now - timedelta(minutes=1)
+    recent = [t for t in stamps if t > cutoff]
+    if len(recent) >= max_per_min:
+        return False, "Too many attempts. Please wait 1 minute and try again."
+
+    recent.append(now)
+    row.attempts_json = json.dumps([t.isoformat() for t in recent])
+    db.session.commit()
+    return True, None
+
+
+def _db_rate_limit_record_failure(bucket_key: str) -> None:
+    now = utcnow()
+    row = AuthRateLimit.query.filter_by(bucket_key=bucket_key).first()
+    if not row:
+        row = AuthRateLimit(bucket_key=bucket_key, attempts_json="[]", failures=1)
+        db.session.add(row)
+    else:
+        row.failures = (row.failures or 0) + 1
+        if row.failures >= 10:
+            row.locked_until = now + timedelta(minutes=10)
+    db.session.commit()
+
+
+def _db_rate_limit_reset(bucket_key: str) -> None:
+    row = AuthRateLimit.query.filter_by(bucket_key=bucket_key).first()
+    if row:
+        row.failures = 0
+        row.locked_until = None
+        db.session.commit()
+
+
+def _is_answer_correct(question: Question, chosen: str | None) -> bool | None:
+    if not question.correct_option or not chosen:
+        return None
+    qtype = question.question_type or "single_correct"
+    expected = question.correct_option.strip()
+    actual = chosen.strip()
+    if qtype == "numerical":
+        try:
+            return abs(float(actual) - float(expected)) <= 1e-3
+        except ValueError:
+            return actual.lower() == expected.lower()
+    if qtype == "multiple_correct":
+        exp_set = {x.strip().upper() for x in expected.split(",") if x.strip()}
+        act_set = {x.strip().upper() for x in actual.split(",") if x.strip()}
+        return exp_set == act_set
+    return actual.upper() == expected.upper()
+
+
+def score_attempt_responses(attempt: Attempt) -> tuple[float, bool]:
+    """Score each response using its own question's exam marks (supports cross-exam retries)."""
+    total_score = 0.0
+    max_score = 0.0
+    has_key = False
+
+    for resp in attempt.responses:
+        q = resp.question
+        if not q or q.deleted_at is not None:
+            resp.is_correct = None
+            continue
+        q_exam = q.exam or attempt.exam
+        mc = float(q_exam.marks_correct)
+        mn = float(q_exam.marks_negative)
+        max_score += mc
+
+        if not q.correct_option:
+            resp.is_correct = None
+            continue
+        has_key = True
+        verdict = _is_answer_correct(q, resp.chosen_option)
+        resp.is_correct = verdict
+        if verdict is True:
+            total_score += mc
+        elif verdict is False:
+            total_score -= mn
+
+    attempt.score = round(total_score, 2)
+    attempt.max_score = round(max_score, 2)
+    return attempt.score, has_key
+
+
+def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -> None:
+    """Upsert ErrorEntry (one row per user+question) or update retry mastery."""
+    if attempt.is_retry and is_rescore:
+        return
+
+    for resp in attempt.responses:
+        q = resp.question
+        if not q or not q.correct_option:
+            continue
+
+        if attempt.is_retry:
+            entry = ErrorEntry.query.filter_by(user_id=attempt.user_id, question_id=q.id).first()
+            if entry:
+                entry.times_retried += 1
+                entry.last_attempt_id = attempt.id
+                if resp.is_correct is True:
+                    if entry.status == "Unresolved":
+                        entry.status = "Revised"
+                    elif entry.status == "Revised" and entry.times_retried >= 2:
+                        entry.status = "Mastered"
+                    entry.next_review_at = compute_next_review_at(entry.times_retried)
+                else:
+                    entry.status = "Unresolved"
+                    entry.next_review_at = compute_next_review_at(0)
+            continue
+
+        existing = ErrorEntry.query.filter_by(user_id=attempt.user_id, question_id=q.id).first()
+        if resp.is_correct is True:
+            # On answer-key re-score, remove entry if it was created from this attempt and is now correct
+            if is_rescore and existing and existing.attempt_id == attempt.id:
+                db.session.delete(existing)
+            continue
+
+        if resp.is_correct is False or resp.chosen_option is None:
+            q_exam = q.exam or attempt.exam
+            if existing:
+                if not is_rescore and existing.last_attempt_id != attempt.id:
+                    existing.miss_count = (existing.miss_count or 1) + 1
+                    existing.last_attempt_id = attempt.id
+                    existing.status = "Unresolved"
+                    existing.next_review_at = compute_next_review_at(0)
+            else:
+                db.session.add(
+                    ErrorEntry(
+                        user_id=attempt.user_id,
+                        question_id=q.id,
+                        attempt_id=attempt.id,
+                        last_attempt_id=attempt.id,
+                        miss_count=1,
+                        first_missed_at=utcnow(),
+                        exam_type=q_exam.type,
+                        status="Unresolved",
+                        next_review_at=compute_next_review_at(0),
+                        times_retried=0,
+                    )
+                )
+
+
+def _finalize_attempt_obj(attempt: Attempt, submitted_at: datetime | None = None) -> None:
+    attempt.status = "submitted"
+    attempt.submitted_at = submitted_at or utcnow()
+    attempt.remaining_sec = 0
+    score_attempt_responses(attempt)
+    sync_error_entries_for_attempt(attempt, is_rescore=False)
+
+
+def finalize_expired_attempts(user_id: int | None = None) -> int:
+    now = utcnow()
+    query = Attempt.query.filter(
+        Attempt.status == "in_progress",
+        Attempt.ends_at.isnot(None),
+        Attempt.ends_at <= now,
+    )
+    if user_id is not None:
+        query = query.filter(Attempt.user_id == user_id)
+    expired = query.all()
+    for att in expired:
+        _finalize_attempt_obj(att, submitted_at=att.ends_at or now)
+    if expired:
+        db.session.commit()
+    return len(expired)
+
+
+def admin_required(fn):
+    @wraps(fn)
+    @login_required
+    def wrapper(*args, **kwargs):
+        if not current_user.is_admin:
+            return jsonify({"error": "Only the administrator can perform this action."}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def _get_or_init_invite_code(app: Flask) -> str:
+    row = Setting.query.filter_by(user_id=None, key="invite_code").first()
+    if row and row.value:
+        return row.value
+    env_code = (app.config.get("INVITE_CODE") or "").strip()
+    if env_code:
+        Setting.set_many(None, {"invite_code": env_code})
+        return env_code
+    generated = f"EF-{secrets.token_urlsafe(6).upper()}"
+    Setting.set_many(None, {"invite_code": generated})
+    app.logger.warning("INVITE_CODE not set; generated initial invite code: %s", generated)
+    return generated
+
+
+def _get_csrf_token() -> str:
+    tok = session.get("csrf_token")
+    if not tok:
+        tok = secrets.token_urlsafe(32)
+        session["csrf_token"] = tok
+    return tok
+
+

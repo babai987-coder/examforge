@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light" data-accent="indigo">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ExamForge — Smart Mock Test &amp; Error Analysis Platform</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#4f46e5" />
+
+  <!-- Self-hosted Fonts: Outfit, Inter, Fira Code -->
+  <link href="/static/vendor/fonts.css?v={{ app_version }}" rel="stylesheet" />
+
+  <!-- Local-First Vendor CSS (Bootstrap 5.3.3, Icons 1.11.3, KaTeX 0.16.11) -->
+  <link href="/static/vendor/bootstrap.min.css?v={{ app_version }}" rel="stylesheet" />
+  <link href="/static/vendor/bootstrap-icons.min.css?v={{ app_version }}" rel="stylesheet" />
+  <link href="/static/vendor/katex.min.css?v={{ app_version }}" rel="stylesheet" />
+
+  <!-- Custom Design System -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("ef_theme") || "system";
+        var a = localStorage.getItem("ef_accent") || "indigo";
+        var eff = t === "system"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+          : t;
+        document.documentElement.setAttribute("data-bs-theme", eff);
+        document.documentElement.setAttribute("data-accent", a);
+      } catch (e) {}
+    })();
+  </script>
+  <link href="/static/css/styles.css?v={{ app_version }}" rel="stylesheet" />
+</head>
+<body>
+  {% raw %}
+  <div id="app" v-cloak>
+    <!-- Auth Gate (Sign In / Sign Up with Invite Code) -->
+    <div v-if="!store.authChecked" class="min-vh-100 d-flex align-items-center justify-content-center">
+      <div class="spinner-border text-primary" role="status"></div>
+    </div>
+
+    <div v-else-if="!store.user" class="min-vh-100 d-flex align-items-center justify-content-center p-3">
+      <div class="ef-card shadow-lg" style="max-width: 420px; width: 100%;">
+        <div class="text-center mb-4">
+          <span class="ef-brand-icon mb-2" style="width: 48px; height: 48px; font-size: 1.4rem;"><i class="bi bi-mortarboard-fill"></i></span>
+          <h3 class="mb-1">ExamForge</h3>
+          <p class="text-muted small mb-0">Sign in or create an account with your invite code.</p>
+        </div>
+
+        <div class="btn-group w-100 mb-3">
+          <button class="btn btn-sm" :class="authMode === 'login' ? 'btn-ef-primary' : 'btn-outline-secondary'" @click="authMode = 'login'; authError = ''">Sign In</button>
+          <button class="btn btn-sm" :class="authMode === 'register' ? 'btn-ef-primary' : 'btn-outline-secondary'" @click="authMode = 'register'; authError = ''">Sign Up</button>
+        </div>
+
+        <div v-if="authError" class="alert alert-danger py-2 small">{{ authError }}</div>
+
+        <form @submit.prevent="submitAuth" class="d-flex flex-column gap-3">
+          <div>
+            <label for="authUsername" class="form-label small fw-semibold">Username</label>
+            <input id="authUsername" type="text" class="form-control" v-model="authForm.username" required autocomplete="username" placeholder="e.g. priya" />
+          </div>
+          <div>
+            <label for="authPassword" class="form-label small fw-semibold">Password</label>
+            <div class="input-group">
+              <input
+                id="authPassword"
+                :type="showPassword ? 'text' : 'password'"
+                class="form-control"
+                v-model="authForm.password"
+                required
+                :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'"
+                placeholder="At least 8 characters"
+              />
+              <button
+                type="button"
+                class="btn btn-outline-secondary"
+                @click="showPassword = !showPassword"
+                :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                :aria-pressed="showPassword"
+              >
+                <i class="bi" :class="showPassword ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+          <div v-if="authMode === 'register'">
+            <label for="authInvite" class="form-label small fw-semibold">Invite Code</label>
+            <input id="authInvite" type="text" class="form-control" v-model="authForm.invite_code" required placeholder="Ask your admin for the invite code" />
+          </div>
+          <button type="submit" class="btn btn-ef-primary w-100 py-2" :disabled="authLoading">
+            {{ authLoading ? 'Please wait...' : (authMode === 'register' ? 'Create Account' : 'Sign In') }}
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <template v-else>
+    <!-- Sticky Header -->
+    <header class="ef-header sticky-top" v-if="!isExamFocusMode">
+      <div class="container-fluid px-3 px-lg-4 d-flex align-items-center justify-content-between gap-3">
+        <div class="d-flex align-items-center gap-3">
+          <router-link to="/" class="ef-brand text-decoration-none d-flex align-items-center gap-2">
+            <span class="ef-brand-icon"><i class="bi bi-mortarboard-fill"></i></span>
+            <span>ExamForge</span>
+          </router-link>
+          <span class="badge ef-badge-subtle d-none d-md-inline-flex">Phase 1 · PDF Engine</span>
+        </div>
+
+        <!-- Global Search -->
+        <div class="ef-search-wrap d-none d-md-flex align-items-center flex-grow-1" style="max-width: 420px;">
+          <i class="bi bi-search ef-search-icon"></i>
+          <input
+            type="search"
+            class="form-control form-control-sm ef-search-input"
+            placeholder="Search questions, topics, or notes... ( / )"
+            v-model="searchQuery"
+            @input="onSearchInput"
+            @focus="searchOpen = true"
+            aria-label="Global search"
+            ref="searchInputRef"
+          />
+          <div class="ef-search-dropdown shadow-lg" v-if="searchOpen && searchQuery.trim().length > 0">
+            <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">
+              <small class="text-muted fw-semibold">Search Results</small>
+              <button class="btn btn-sm btn-link p-0 text-decoration-none" @click="searchOpen = false">Close</button>
+            </div>
+            <div v-if="searchLoading" class="p-3 text-center text-muted small">Searching...</div>
+            <div v-else-if="searchResults.length === 0" class="p-3 text-center text-muted small">No matching questions or notes found.</div>
+            <div v-else class="ef-search-list">
+              <button
+                v-for="item in searchResults"
+                :key="item.question_id"
+                class="ef-search-item text-start w-100"
+                @click="openSearchResult(item)"
+              >
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <span class="badge ef-badge-accent">Q{{ item.number }} · {{ item.subject }}</span>
+                  <small class="text-muted">{{ item.exam_title }}</small>
+                </div>
+                <div class="small text-truncate">{{ item.text }}</div>
+                <div v-if="item.note" class="small text-muted fst-italic text-truncate">Note: {{ item.note }}</div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Header Controls: Pomodoro, Accent Palette, Theme Toggle, Shortcuts -->
+        <div class="d-flex align-items-center gap-2">
+          <!-- Pomodoro Widget -->
+          <div class="ef-pomodoro d-none d-lg-flex align-items-center gap-2" title="Study Pomodoro Timer">
+            <button
+              class="btn btn-sm ef-icon-btn"
+              @click="store.togglePomodoro()"
+              :aria-label="store.pomodoro.running ? 'Pause Pomodoro' : 'Start Pomodoro'"
+            >
+              <i class="bi" :class="store.pomodoro.running ? 'bi-pause-fill text-warning' : 'bi-stopwatch'"></i>
+            </button>
+            <span class="ef-mono small fw-semibold">{{ store.pomodoroFormatted }}</span>
+            <button
+              v-if="store.pomodoro.running || store.pomodoro.secondsLeft !== store.pomodoro.totalSeconds"
+              class="btn btn-sm ef-icon-btn"
+              @click="store.resetPomodoro()"
+              title="Reset Pomodoro"
+            >
+              <i class="bi bi-arrow-counterclockwise"></i>
+            </button>
+          </div>
+
+          <!-- Accent Palette Selector -->
+          <div class="dropdown">
+            <button
+              class="btn btn-sm ef-icon-btn dropdown-toggle"
+              type="button"
+              data-bs-toggle="dropdown"
+              aria-label="Select accent color"
+              title="Accent Palette"
+            >
+              <span class="ef-palette-dot" :data-palette="store.accent"></span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end ef-dropdown-menu">
+              <li class="dropdown-header small">Accent Palette</li>
+              <li v-for="pal in ['indigo', 'emerald', 'purple', 'amber']" :key="pal">
+                <button
+                  class="dropdown-item d-flex align-items-center gap-2 text-capitalize"
+                  :class="{ active: store.accent === pal }"
+                  @click="store.setAccent(pal)"
+                >
+                  <span class="ef-palette-dot" :data-palette="pal"></span>
+                  <span>{{ pal }}</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Theme Toggle -->
+          <button
+            class="btn btn-sm ef-icon-btn"
+            @click="store.toggleTheme()"
+            :aria-label="store.effectiveTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
+            title="Toggle Light / Dark Theme"
+          >
+            <i class="bi" :class="store.effectiveTheme === 'dark' ? 'bi-sun-fill text-warning' : 'bi-moon-stars-fill'"></i>
+          </button>
+
+          <!-- Install App (PWA) -->
+          <button
+            v-if="store.installPrompt"
+            class="btn btn-sm ef-icon-btn"
+            @click="installPwa"
+            title="Install on Home Screen"
+          >
+            <i class="bi bi-phone me-1"></i><span class="d-none d-md-inline">Install</span>
+          </button>
+
+          <!-- Keyboard Shortcuts Modal Trigger -->
+          <button
+            class="btn btn-sm ef-icon-btn d-none d-sm-inline-flex"
+            @click="shortcutsModalOpen = true"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard Shortcuts (?)"
+          >
+            <i class="bi bi-keyboard"></i>
+          </button>
+
+          <!-- Sign Out -->
+          <button class="btn btn-sm ef-icon-btn" @click="store.logout()" title="Sign Out">
+            <i class="bi bi-box-arrow-right"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Layout: Sidebar + Content -->
+    <div class="ef-shell" :class="{ 'ef-shell-focus': isExamFocusMode }">
+      <!-- Desktop Sidebar -->
+      <aside class="ef-sidebar d-none d-lg-flex flex-column justify-content-between" v-if="!isExamFocusMode">
+        <nav class="ef-nav-list" aria-label="Main navigation">
+          <router-link to="/" class="ef-nav-item" exact-active-class="active">
+            <i class="bi bi-grid-1x2-fill"></i>
+            <span>Dashboard</span>
+          </router-link>
+          <router-link to="/take-test" class="ef-nav-item" active-class="active">
+            <i class="bi bi-file-earmark-arrow-up-fill"></i>
+            <span>Take Test</span>
+          </router-link>
+          <router-link to="/solutions" class="ef-nav-item" active-class="active">
+            <i class="bi bi-check2-square"></i>
+            <span>Answers &amp; Solutions</span>
+          </router-link>
+          <router-link to="/errors" class="ef-nav-item" active-class="active">
+            <i class="bi bi-journal-x"></i>
+            <span>Error Analysis</span>
+          </router-link>
+          <router-link to="/help" class="ef-nav-item" active-class="active">
+            <i class="bi bi-question-circle"></i>
+            <span>How to Use</span>
+          </router-link>
+          <router-link to="/settings" class="ef-nav-item" active-class="active">
+            <i class="bi bi-sliders"></i>
+            <span>Settings</span>
+          </router-link>
+          <router-link
+            v-if="store.user && store.user.is_admin"
+            to="/admin"
+            class="ef-nav-item justify-content-between"
+            active-class="active"
+          >
+            <span class="d-flex align-items-center gap-2">
+              <i class="bi bi-shield-lock" aria-hidden="true"></i>
+              <span>Admin</span>
+            </span>
+            <span
+              v-if="store.adminReminderActive"
+              class="ef-nav-dot"
+              aria-label="Action needed"
+              title="Hosting or backup reminder active"
+            ></span>
+          </router-link>
+        </nav>
+
+        <!-- Sidebar Study Streak Mini Card -->
+        <div class="ef-sidebar-footer">
+          <div class="ef-mini-goal-card">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="small fw-semibold"><i class="bi bi-fire text-warning me-1"></i>Study Streak</span>
+              <span class="badge ef-badge-accent">{{ store.streakDays }}d</span>
+            </div>
+            <div class="small text-muted">Press <kbd>?</kbd> for shortcuts</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Route Content -->
+      <main class="ef-main">
+        <router-view></router-view>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Tab Bar -->
+    <nav class="ef-bottom-nav d-lg-none" v-if="!isExamFocusMode" aria-label="Mobile navigation">
+      <router-link to="/" class="ef-bottom-link" exact-active-class="active">
+        <i class="bi bi-grid-1x2-fill"></i>
+        <span>Dashboard</span>
+      </router-link>
+      <router-link to="/take-test" class="ef-bottom-link" active-class="active">
+        <i class="bi bi-play-circle-fill"></i>
+        <span>Tests</span>
+      </router-link>
+      <router-link to="/solutions" class="ef-bottom-link" active-class="active">
+        <i class="bi bi-check2-square"></i>
+        <span>Solutions</span>
+      </router-link>
+      <router-link to="/errors" class="ef-bottom-link" active-class="active">
+        <i class="bi bi-journal-x"></i>
+        <span>Errors</span>
+      </router-link>
+      <router-link to="/settings" class="ef-bottom-link" active-class="active">
+        <i class="bi bi-sliders"></i>
+        <span>Settings</span>
+      </router-link>
+      <router-link
+        v-if="store.user && store.user.is_admin"
+        to="/admin"
+        class="ef-bottom-link position-relative"
+        active-class="active"
+      >
+        <i class="bi bi-shield-lock" aria-hidden="true"></i>
+        <span>Admin</span>
+        <span
+          v-if="store.adminReminderActive"
+          class="ef-nav-dot ef-nav-dot-mobile"
+          aria-label="Action needed"
+          title="Hosting or backup reminder active"
+        ></span>
+      </router-link>
+    </nav>
+
+    <!-- Toast Stack -->
+    <div class="ef-toast-container" aria-live="polite">
+      <div
+        v-for="toast in store.toasts"
+        :key="toast.id"
+        class="ef-toast shadow"
+        :class="'ef-toast-' + toast.type"
+      >
+        <i class="bi" :class="toast.icon"></i>
+        <span>{{ toast.message }}</span>
+        <button v-if="toast.undoFn" class="btn btn-sm btn-link p-0 fw-semibold text-decoration-none" @click="toast.undoFn(); store.dismissToast(toast.id)">Undo</button>
+        <button class="btn-close btn-close-sm ms-auto" @click="store.dismissToast(toast.id)" aria-label="Dismiss"></button>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <ef-modal :open="shortcutsModalOpen" title="Keyboard Shortcuts" @close="shortcutsModalOpen = false">
+        <div class="row g-3 small">
+          <div class="col-6">
+            <div class="fw-semibold mb-2 text-muted">Exam Runner</div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Select Option A–D</span><span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> <kbd>D</kbd></span></div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Next Question</span><kbd>N</kbd></div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Previous Question</span><kbd>P</kbd></div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Mark for Review</span><kbd>M</kbd></div>
+            <div class="d-flex justify-content-between py-1"><span>Clear Response</span><kbd>C</kbd></div>
+          </div>
+          <div class="col-6">
+            <div class="fw-semibold mb-2 text-muted">Global</div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Focus Search</span><kbd>/</kbd></div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Show Shortcuts</span><kbd>?</kbd></div>
+            <div class="d-flex justify-content-between py-1"><span>Close Modal</span><kbd>Esc</kbd></div>
+          </div>
+        </div>
+    </ef-modal>
+
+    <!-- Force Password Change Modal (after Admin Reset) -->
+    <div class="ef-modal-backdrop" v-if="store.user && store.user.must_change_password">
+      <div class="ef-modal-card shadow-lg">
+        <h5 class="mb-2">Change Your Password</h5>
+        <p class="text-muted small mb-3">Your password was reset by an administrator. Please set a new password (at least 8 characters).</p>
+        <div v-if="pwError" class="alert alert-danger py-2 small">{{ pwError }}</div>
+        <form @submit.prevent="submitForceChangePw" class="d-flex flex-column gap-3">
+          <input type="password" class="form-control" v-model="pwForm.current_password" required placeholder="Current (temporary) password" />
+          <input type="password" class="form-control" v-model="pwForm.new_password" required minlength="8" placeholder="New password (min 8 chars)" />
+          <button type="submit" class="btn btn-ef-primary">Update Password</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- 4-Step Welcome Onboarding Tour -->
+    <div class="ef-modal-backdrop" v-if="store.user && !store.user.must_change_password && !store.user.onboarding_done">
+      <div class="ef-modal-card shadow-lg">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="badge ef-badge-accent">Welcome to ExamForge · Step {{ onboardingStep + 1 }} of 4</span>
+          <button class="btn btn-sm btn-link text-muted text-decoration-none" @click="finishOnboarding">Skip Tour</button>
+        </div>
+        <h4 class="mb-2">{{ onboardingSteps[onboardingStep].title }}</h4>
+        <p class="text-muted mb-4">{{ onboardingSteps[onboardingStep].text }}</p>
+        <div class="d-flex justify-content-between align-items-center">
+          <button class="btn btn-outline-secondary btn-sm" :disabled="onboardingStep === 0" @click="onboardingStep--">Back</button>
+          <button v-if="onboardingStep < 3" class="btn btn-ef-primary btn-sm" @click="onboardingStep++">Next</button>
+          <button v-else class="btn btn-success btn-sm fw-semibold" @click="finishOnboarding">Get Started!</button>
+        </div>
+      </div>
+    </div>
+    </template>
+  </div>
+  {% endraw %}
+
+  <!-- Local-First Vendor Libraries -->
+  <script src="/static/vendor/bootstrap.bundle.min.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/vue.global.prod.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/vue-router.global.prod.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/chart.umd.min.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/katex.min.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/auto-render.min.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/confetti.browser.min.js?v={{ app_version }}"></script>
+  <script src="/static/vendor/purify.min.js?v={{ app_version }}"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").then(function (reg) {
+        function promptRefresh(worker) {
+          if (!worker) return;
+          if (typeof store !== "undefined" && store.toast) {
+            store.toast("New version available — click Undo/Refresh to update.", "info", function () {
+              worker.postMessage({ type: "SKIP_WAITING" });
+            });
+          } else if (confirm("New version available, refresh now?")) {
+            worker.postMessage({ type: "SKIP_WAITING" });
+          }
+        }
+        if (reg.waiting) promptRefresh(reg.waiting);
+        reg.addEventListener("updatefound", function () {
+          var nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener("statechange", function () {
+            if (nw.state === "installed" && navigator.serviceWorker.controller) {
+              promptRefresh(nw);
+            }
+          });
+        });
+      }).catch(function () {});
+      var refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", function () {
+        if (!refreshing) {
+          refreshing = true;
+          window.location.reload();
+        }
+      });
+    }
+  </script>
+
+  <!-- App Scripts (Fingerprinted with APP_VERSION) -->
+  <script src="/static/js/api.js?v={{ app_version }}"></script>
+  <script src="/static/js/store.js?v={{ app_version }}"></script>
+  <script src="/static/components/EfModal.js?v={{ app_version }}"></script>
+  <script src="/static/components/DashboardView.js?v={{ app_version }}"></script>
+  <script src="/static/components/TakeTestView.js?v={{ app_version }}"></script>
+  <script src="/static/components/ExamRunnerView.js?v={{ app_version }}"></script>
+  <script src="/static/components/SolutionsView.js?v={{ app_version }}"></script>
+  <script src="/static/components/ErrorNotebookView.js?v={{ app_version }}"></script>
+  <script src="/static/components/HelpView.js?v={{ app_version }}"></script>
+  <script src="/static/components/SettingsView.js?v={{ app_version }}"></script>
+  <script src="/static/components/NotFoundView.js?v={{ app_version }}"></script>
+  <script src="/static/components/AdminView.js?v={{ app_version }}"></script>
+  <script src="/static/js/router.js?v={{ app_version }}"></script>
+  <script src="/static/js/app.js?v={{ app_version }}"></script>
+</body>
+</html>
+

@@ -1,0 +1,8 @@
+[tool.ruff]
+line-length = 120
+exclude = ["migrations", ".venv", "audit_report", "static/vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501", "E402", "E701", "E702"]
+

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: examforge
+    runtime: python
+    buildCommand: pip install -r requirements.txt && flask db upgrade
+    startCommand: gunicorn wsgi:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    # Note: Render persistent disk requires a paid plan (free tier loses SQLite data on restart).
+    disk:
+      name: examforge-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: PERSISTENT_DIR
+        value: /var/data
+      - key: SECRET_KEY
+        generateValue: true
+      - key: INVITE_CODE
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: OCR_ENABLED
+        value: "false"

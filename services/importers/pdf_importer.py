@@ -1,0 +1,1523 @@
+"""5-Stage PDF Importer for ExamForge (PyMuPDF + pdfplumber + pytesseract + Snapshot Mode)."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import re
+import shutil
+import unicodedata
+import uuid
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable
+
+import pdfplumber
+import pymupdf
+import pytesseract
+from PIL import Image
+
+from services.importers.base import BaseImporter, QuestionDict
+
+logger = logging.getLogger("examforge.pdf_importer")
+
+PARSER_VERSION = "3.1"
+MAX_PDF_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_PDF_PAGES = 200
+MAX_PIXMAP_PIXELS = 40_000_000  # ~40 MP cap to prevent OOM
+
+# ---------------------------------------------------------------------------
+# Regexes
+# ---------------------------------------------------------------------------
+
+QUESTION_START_RE = re.compile(
+    r"^\s*(?:"
+    r"Question\s*(?:No\.?)?\s*(\d{1,3})\s*[:.)\-]?"
+    r"|Q\.?\s*(?:No\.?)?\s*(\d{1,3})\s*[:.)\-]"
+    r"|Q\.?\s*(\d{1,3})\b"
+    r"|\((\d{1,3})\)\s+"
+    r"|(\d{1,3})\s*[.)]\s+"
+    r")(.*)$",
+    re.IGNORECASE,
+)
+
+# Format V1 exact patterns
+V1_HEADER_EXAM_TYPE_RE = re.compile(r"^\s*EXAM\s+TYPE\s*:\s*(.+)$", re.IGNORECASE)
+V1_HEADER_TITLE_RE = re.compile(r"^\s*EXAM\s+TITLE\s*:\s*(.+)$", re.IGNORECASE)
+V1_HEADER_TOTAL_RE = re.compile(r"^\s*TOTAL\s+QUESTIONS\s*:\s*(\d+)\s*$", re.IGNORECASE)
+V1_HEADER_MARKS_RE = re.compile(r"^\s*MARKS\s+PER\s+CORRECT\s*:\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE)
+V1_HEADER_NEG_RE = re.compile(r"^\s*NEGATIVE\s+MARKING\s*:\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE)
+V1_SECTION_RE = re.compile(r"^\s*SECTION\s*:\s*(.+?)\s*$", re.IGNORECASE)
+V1_QUESTION_RE = re.compile(
+    r"^Q(\d+)\.\s*(?:\[Topic:\s*(.+?)\])?\s*(?:\[Difficulty:\s*(Easy|Medium|Hard)\])?\s*(.*)$"
+)
+V1_OPTION_RE = re.compile(r"^([A-D])\)\s+(.+)$")
+V1_KEY_MARKER_RE = re.compile(r"^\s*===\s*ANSWER\s+KEY\s*===\s*$", re.IGNORECASE)
+V1_SOL_MARKER_RE = re.compile(r"^\s*===\s*SOLUTIONS\s*===\s*$", re.IGNORECASE)
+V1_KEY_LINE_RE = re.compile(r"^(\d+)\.\s*([A-D])$")
+V1_SOL_LINE_RE = re.compile(r"^S(\d+)\.\s*Answer:\s*([A-D])\.\s*(.*)$")
+
+ALPHA_OPT_LINE_RE = re.compile(r"^\s*(?:-\s*)?(?:\(([A-Da-d])\)|([A-Da-d])\s*[).:])\s*(.*)$")
+NUM_OPT_LINE_RE = re.compile(r"^\s*(?:\(([1-4])\)|([1-4])\s*[).:])\s*(.*)$")
+INLINE_ALPHA_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\(([A-Da-d])\)|([A-Da-d])\s*[).])(?=\s|$)")
+INLINE_NUM_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\(([1-4])\)|([1-4])\s*[).])(?=\s|$)")
+
+# B1: Only matched inside top/bottom 6% of page by y-coordinate
+PAGE_NOISE_RE = re.compile(
+    r"^\s*(?:page\s*\d+(?:\s*(?:of|/)\s*\d+)?|[-–—]\s*\d+\s*[-–—]|\d+\s*/\s*\d+|\d{1,4})\s*$",
+    re.IGNORECASE,
+)
+
+# B4: Require Passage/Comprehension followed by : or (Q, or Directions: with colon
+PASSAGE_HEADER_RE = re.compile(
+    r"^\s*(?:(?:Passage|Comprehension)\s*(?:\d+\s*)?(?::|\(\s*Q)|Directions(?:\s*\([^)]*\))?\s*:)\s*(.*)$",
+    re.IGNORECASE,
+)
+PASSAGE_RANGE_RE = re.compile(r"(?:Q\.?\s*(?:Nos?\.?)?\s*)?(\d{1,3})\s*(?:to|[-–])\s*(\d{1,3})", re.IGNORECASE)
+
+# B3: Whole-line answer key & strict word-boundary table pair
+ANSWER_KEY_HEADER_RE = re.compile(
+    r"^\s*(?:=+\s*)?(?:answer\s*key|answers|correct\s*answers|key)(?:\s*=+)?\s*[:\-]?\s*$",
+    re.IGNORECASE,
+)
+ANSWER_PAIR_RE = re.compile(r"^\s*(?:Q\.?\s*)?(\d{1,3})\s*[.):\-]\s*\(?([A-D])\)?\s*$", re.IGNORECASE)
+ANSWER_TABLE_PAIR_RE = re.compile(r"(?<!\w)(\d{1,3})\s*[.):\-]\s*\(?([A-D])\)?(?!\w)")
+
+# B6: Solution headers
+SOLUTION_PREFIXED_RE = re.compile(
+    r"^\s*(?:S(\d+)|(?:Solution|Sol\.?|Explanation|Ans(?:wer)?\.?|Q\.?)\s*(?:for\s*)?(?:Q\.?\s*)?(\d{1,3}))\s*[:.)\-]\s*(.*)$",
+    re.IGNORECASE,
+)
+SOLUTION_BARE_NUM_RE = re.compile(r"^\s*(\d{1,3})\s*[.)]\s+(.*)$")
+MATH_SYMBOL_RE = re.compile(r"[∫∑∏√∞±×÷≠≤≥≈∂∇∆θλμπσφαβγ∈∉⊂∪∩→⇒⇔^_{}\\]")
+
+LIGATURE_MAP = {
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "ft",
+    "\ufb06": "st",
+}
+ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad]")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _ocr_available() -> bool:
+    enabled = os.getenv("OCR_ENABLED", "true").strip().lower() not in {"0", "false", "no"}
+    return enabled and shutil.which("tesseract") is not None
+
+
+def get_installed_ocr_languages() -> list[dict[str, str]]:
+    """Return installed tesseract OCR language options matching system binaries."""
+    if not _ocr_available():
+        return []
+    label_map = {
+        "eng": "English (eng)",
+        "hin": "Hindi (hin)",
+        "tel": "Telugu (tel)",
+        "fra": "French (fra)",
+        "ara": "Arabic (ara)",
+    }
+    try:
+        langs = set(pytesseract.get_languages(config="")) - {"osd"}
+    except Exception:
+        langs = {"eng"}
+    out: list[dict[str, str]] = []
+    if "eng" in langs:
+        out.append({"code": "eng", "label": "English (eng)"})
+    for extra in ("hin", "tel", "fra", "ara"):
+        if extra in langs:
+            code = f"eng+{extra}" if "eng" in langs else extra
+            out.append({"code": code, "label": f"English + {label_map[extra]}" if "eng" in langs else label_map[extra]})
+    for other in sorted(langs - {"eng", "hin", "tel", "fra", "ara"}):
+        out.append({"code": other, "label": other})
+    return out or [{"code": "eng", "label": "English (eng)"}]
+
+
+def _num_to_letter(label: str) -> str:
+    mapping = {"1": "A", "2": "B", "3": "C", "4": "D"}
+    upper = label.strip().upper()
+    return mapping.get(upper, upper)
+
+
+def normalize_text(text: str) -> str:
+    """Normalize ligatures, NFC, strip zero-width chars, de-hyphenate line-end hyphens, preserve newlines."""
+    if not text:
+        return ""
+    for lig, rep in LIGATURE_MAP.items():
+        text = text.replace(lig, rep)
+    text = ZERO_WIDTH_RE.sub("", text)
+    text = unicodedata.normalize("NFC", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # De-hyphenate word broken across newline (e.g. "re-\nsult" -> "result")
+    text = re.sub(r"([A-Za-z]{2,})-\n([a-z]{2,})", r"\1\2", text)
+    # Collapse horizontal spaces/tabs per line, keep newlines intact
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.split("\n")]
+    out = "\n".join(lines)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+def is_garbled_text(text: str) -> bool:
+    """Detect U+FFFD replacement chars or Private Use Area glyphs indicating broken font encoding."""
+    if not text:
+        return False
+    bad = 0
+    for ch in text:
+        code = ord(ch)
+        if ch == "\ufffd" or (0xE000 <= code <= 0xF8FF):
+            bad += 1
+    return bad >= 2 or (len(text) > 0 and bad / max(1, len(text)) > 0.05)
+
+
+def _safe_get_pixmap(page: pymupdf.Page, dpi: int = 200, clip: pymupdf.Rect | None = None) -> pymupdf.Pixmap:
+    """Render page or clip at requested DPI, capping total pixels at MAX_PIXMAP_PIXELS (~40 MP)."""
+    rect = clip if clip is not None else page.rect
+    w_pts = max(1.0, rect.width)
+    h_pts = max(1.0, rect.height)
+    scale = dpi / 72.0
+    est_pixels = (w_pts * scale) * (h_pts * scale)
+    if est_pixels > MAX_PIXMAP_PIXELS:
+        factor = math.sqrt(MAX_PIXMAP_PIXELS / est_pixels)
+        scale *= factor
+    mat = pymupdf.Matrix(scale, scale)
+    return page.get_pixmap(matrix=mat, clip=clip)
+
+
+def validate_user_upload_path(upload_root: str | Path, user_id: int, rel_path: str | None) -> Path | None:
+    """Validate rel_path is relative, has no '..', and resolves inside upload_root/<user_id>/."""
+    if not rel_path:
+        return None
+    raw = str(rel_path).strip()
+    if not raw:
+        return None
+    if raw.startswith(("/", "\\")) or ".." in Path(raw).parts or "\\" in raw:
+        raise ValueError("Invalid file path.")
+    user_root = (Path(upload_root) / str(user_id)).resolve()
+    candidate = Path(upload_root) / raw
+    if candidate.is_symlink():
+        raise ValueError("Invalid file path.")
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(user_root)
+    except ValueError as exc:
+        raise ValueError("Access denied: file path outside your upload directory.") from exc
+    return resolved
+
+
+def validate_pdf_file(pdf_path: str | Path, max_pages: int = MAX_PDF_PAGES) -> Path:
+    path = Path(pdf_path)
+    if not path.exists() or not path.is_file():
+        raise ValueError("Uploaded PDF file was not found on disk.")
+    if path.suffix.lower() != ".pdf":
+        raise ValueError("Only PDF files (.pdf) are supported.")
+    size = path.stat().st_size
+    if size == 0:
+        raise ValueError("Uploaded PDF file is empty.")
+    if size > MAX_PDF_SIZE_BYTES:
+        raise ValueError("PDF exceeds the 25 MB maximum file size limit.")
+    with path.open("rb") as fh:
+        magic = fh.read(5)
+    if magic != b"%PDF-":
+        raise ValueError("Invalid PDF file: missing %PDF header.")
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception as exc:
+        raise ValueError("This PDF appears to be damaged or unreadable.") from exc
+    try:
+        if len(doc) > max_pages:
+            raise ValueError(f"PDF has {len(doc)} pages, exceeding the {max_pages}-page limit.")
+    finally:
+        doc.close()
+    return path
+
+
+def crop_page_region(
+    upload_dir: str | Path, user_id: int, page_image_rel: str, x: float, y: float, w: float, h: float
+) -> str:
+    """Crop a normalized (0..1) rectangle from a user's rendered page image."""
+    src = validate_user_upload_path(upload_dir, user_id, page_image_rel)
+    if not src or not src.exists():
+        raise ValueError("Source page image not found.")
+    with Image.open(src) as img:
+        iw, ih = img.size
+        left = max(0, min(iw - 1, int(x * iw)))
+        top = max(0, min(ih - 1, int(y * ih)))
+        right = max(left + 10, min(iw, int((x + w) * iw)))
+        bottom = max(top + 10, min(ih, int((y + h) * ih)))
+        cropped = img.crop((left, top, right, bottom))
+        out_name = f"crop_{uuid.uuid4().hex[:10]}.webp"
+        out_path = src.parent / out_name
+        cropped.save(str(out_path), format="WEBP", quality=85)
+        rel = out_path.relative_to(Path(upload_dir).resolve())
+        return str(rel).replace("\\", "/")
+
+
+def _detect_question_type(text: str, opts: dict[str, str], has_passage: bool) -> str:
+    low = text.lower()
+    if has_passage:
+        return "passage"
+    if "assertion" in low and "reason" in low:
+        return "assertion_reason"
+    if "match" in low and ("column" in low or "list" in low or "following" in low):
+        return "match_following"
+    if "true or false" in low or (opts.get("A", "").lower() == "true" and opts.get("B", "").lower() == "false"):
+        return "true_false"
+    if "one or more" in low or "multiple correct" in low or "more than one" in low:
+        return "multiple_correct"
+    if "____" in text or "fill in the blank" in low:
+        return "fill_blank"
+    present = sum(1 for v in opts.values() if v.strip())
+    if present == 0 and ("integer" in low or "numerical" in low or "value of" in low or "find " in low):
+        return "numerical"
+    return "single_correct"
+
+
+def build_validation_report(questions: list[QuestionDict]) -> dict[str, Any]:
+    total = len(questions)
+    nums = [q["number"] for q in questions if isinstance(q.get("number"), int)]
+    counts = Counter(nums)
+    duplicates = sorted([n for n, c in counts.items() if c > 1])
+
+    missing_numbers: list[int] = []
+    if nums:
+        min_n, max_n = min(nums), max(nums)
+        if max_n - min_n < 400:
+            existing = set(nums)
+            missing_numbers = [n for n in range(1, max_n + 1) if n not in existing]
+
+    incomplete_options = [
+        q["number"]
+        for q in questions
+        if q.get("question_type") in {"single_correct", "multiple_correct"}
+        and not q.get("is_snapshot")
+        and sum(1 for k in ("A", "B", "C", "D") if str(q.get("options", {}).get(k, "")).strip()) < 4
+    ]
+    low_conf = [q["number"] for q in questions if float(q.get("confidence", 1.0)) < 0.7]
+    snapshots = [q["number"] for q in questions if q.get("is_snapshot")]
+
+    summary = f"Parsed {total} questions ({len(low_conf)} low-confidence, {len(snapshots)} snapshots)" if total else "No questions detected"
+    issues: list[str] = []
+    if duplicates:
+        issues.append("duplicate question numbers: " + ", ".join(f"Q{n}" for n in duplicates[:8]))
+    if missing_numbers:
+        issues.append("missing question numbers: " + ", ".join(f"Q{n}" for n in missing_numbers[:8]))
+    if issues:
+        summary += " — " + "; ".join(issues)
+
+    return {
+        "total_parsed": total,
+        "total_detected": total,
+        "missing_numbers": missing_numbers[:50],
+        "duplicate_numbers": duplicates,
+        "incomplete_options": incomplete_options[:50],
+        "low_confidence_numbers": low_conf[:50],
+        "low_confidence_ids": low_conf[:50],
+        "snapshot_numbers": snapshots[:50],
+        "summary_banner": summary,
+    }
+
+
+def _split_inline_options(line: str, expected_style: str | None = None) -> list[tuple[str, str, str]]:
+    """Split inline options on a line, including single-space ascending A->B->C->D."""
+    # Try standard 2-space / tab inline first
+    alpha_matches = list(INLINE_ALPHA_OPT_RE.finditer(line))
+    if len(alpha_matches) >= 2 and expected_style != "numeric":
+        out: list[tuple[str, str, str]] = []
+        for idx, m in enumerate(alpha_matches):
+            label = (m.group(1) or m.group(2)).upper()
+            start = m.end()
+            end = alpha_matches[idx + 1].start() if idx + 1 < len(alpha_matches) else len(line)
+            out.append(("alpha", label, line[start:end].strip()))
+        return out
+
+    # Single-space ascending A -> B -> C -> D (e.g. "A) 10 B) 20 C) 30 D) 40" or "a. 14 b. 20 c. 24 d. 10")
+    if expected_style != "numeric":
+        single_re = re.compile(r"(?:^|\s)(?:\(([A-Da-d])\)|([A-Da-d])\s*[).])(?=\s+\S)")
+        cand = list(single_re.finditer(line))
+        if len(cand) >= 2:
+            labels = [(m.group(1) or m.group(2)).upper() for m in cand]
+            order = {"A": 0, "B": 1, "C": 2, "D": 3}
+            if all(order[labels[i]] < order[labels[i + 1]] for i in range(len(labels) - 1)) and labels[0] in {"A", "B"}:
+                out = []
+                for idx, m in enumerate(cand):
+                    label = labels[idx]
+                    start = m.end()
+                    end = cand[idx + 1].start() if idx + 1 < len(cand) else len(line)
+                    out.append(("alpha", label, line[start:end].strip()))
+                return out
+
+    num_matches = list(INLINE_NUM_OPT_RE.finditer(line))
+    if len(num_matches) >= 2 and expected_style == "numeric":
+        out = []
+        for idx, m in enumerate(num_matches):
+            label = _num_to_letter(m.group(1) or m.group(2))
+            start = m.end()
+            end = num_matches[idx + 1].start() if idx + 1 < len(num_matches) else len(line)
+            out.append(("numeric", label, line[start:end].strip()))
+        return out
+
+    return []
+
+
+def _parse_answer_lines(lines: list[str]) -> dict[int, str]:
+    """Parse answer key lines strictly (B3): whole-line or <=40-char word-boundary grid."""
+    answers: dict[int, str] = {}
+    for raw in lines:
+        line = normalize_text(raw)
+        if not line or len(line) > 40:
+            continue
+        m = ANSWER_PAIR_RE.match(line)
+        if m:
+            q_num = int(m.group(1))
+            opt = m.group(2).upper()
+            if opt in {"A", "B", "C", "D"}:
+                answers[q_num] = opt
+            continue
+        # Table/grid style: only accept if the entire line is made up of pairs + whitespace
+        pairs = list(ANSWER_TABLE_PAIR_RE.finditer(line))
+        if len(pairs) >= 2:
+            covered = sum(len(p.group(0)) for p in pairs)
+            if covered + line.count(" ") + line.count("\t") >= len(line) - 2:
+                for p in pairs:
+                    q_num = int(p.group(1))
+                    opt = p.group(2).upper()
+                    if opt in {"A", "B", "C", "D"}:
+                        answers[q_num] = opt
+    return answers
+
+
+def _page_has_ruling_lines(page: pymupdf.Page) -> bool:
+    """Return True if the page contains horizontal or vertical ruling lines (likely a table)."""
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return False
+    horiz = 0
+    vert = 0
+    for d in drawings:
+        rect = d.get("rect")
+        if not rect:
+            continue
+        w = rect.width
+        h = rect.height
+        if w > 30 and h <= 3:
+            horiz += 1
+        elif h > 20 and w <= 3:
+            vert += 1
+        elif w > 30 and h > 20 and d.get("type") in {"s", "fs"}:
+            horiz += 1
+            vert += 1
+    return horiz >= 2 and vert >= 2
+
+
+def _cluster_vector_diagrams(
+    page: pymupdf.Page, min_size: float = 24.0, gap: float = 18.0
+) -> list[pymupdf.Rect]:
+    """Cluster nearby vector drawings into diagram bounding boxes, ignoring page borders/lines."""
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return []
+    pw, ph = page.rect.width, page.rect.height
+    rects: list[pymupdf.Rect] = []
+    for d in drawings:
+        r = d.get("rect")
+        if not r:
+            continue
+        # Ignore full-page borders or thin ruling lines
+        if r.width > pw * 0.88 and r.height > ph * 0.85:
+            continue
+        if r.width < 2 and r.height < 2:
+            continue
+        if (r.height <= 2.5 and r.width > pw * 0.5) or (r.width <= 2.5 and r.height > ph * 0.5):
+            continue
+        rects.append(pymupdf.Rect(r))
+
+    if not rects:
+        return []
+
+    # Iterative union-find / merge of rects within `gap`
+    merged: list[pymupdf.Rect] = []
+    used = [False] * len(rects)
+    for i, r in enumerate(rects):
+        if used[i]:
+            continue
+        cur = pymupdf.Rect(r)
+        used[i] = True
+        changed = True
+        while changed:
+            changed = False
+            expanded = pymupdf.Rect(cur.x0 - gap, cur.y0 - gap, cur.x1 + gap, cur.y1 + gap)
+            for j, other in enumerate(rects):
+                if not used[j] and expanded.intersects(other):
+                    cur.include_rect(other)
+                    used[j] = True
+                    changed = True
+        if cur.width >= min_size and cur.height >= min_size:
+            merged.append(cur)
+    return merged
+
+
+def _detect_columns_x0(blocks: list[dict[str, Any]], page_width: float) -> str:
+    """Detect 1col vs 2col using x0 histogram around page midpoint."""
+    if not blocks or page_width <= 0:
+        return "1col"
+    mid = page_width * 0.5
+    left_blocks = 0
+    right_blocks = 0
+    for b in blocks:
+        x0, x1 = b["x0"], b["x1"]
+        # Full-width blocks don't vote for 2-col
+        if x0 < mid * 0.7 and x1 > mid * 1.25:
+            continue
+        if x1 <= mid * 1.08:
+            left_blocks += 1
+        elif x0 >= mid * 0.85:
+            right_blocks += 1
+    if left_blocks >= 2 and right_blocks >= 2:
+        return "2col"
+    return "1col"
+
+
+def _order_blocks_column_aware(blocks: list[dict[str, Any]], page_width: float, mode: str) -> list[dict[str, Any]]:
+    """Order blocks in reading order; in 2col keep full-width blocks at their vertical position."""
+    if mode == "1col" or not blocks:
+        return sorted(blocks, key=lambda b: (round(b["y0"], 1), round(b["x0"], 1)))
+
+    mid = page_width * 0.5
+    # Partition blocks into full-width anchors and column blocks
+    full_width: list[dict[str, Any]] = []
+    col_blocks: list[dict[str, Any]] = []
+    for b in blocks:
+        if b["x0"] < mid * 0.65 and b["x1"] > mid * 1.3:
+            full_width.append(b)
+        else:
+            col_blocks.append(b)
+
+    full_width.sort(key=lambda b: b["y0"])
+    if not full_width:
+        left = sorted([b for b in col_blocks if (b["x0"] + b["x1"]) / 2 <= mid], key=lambda b: b["y0"])
+        right = sorted([b for b in col_blocks if (b["x0"] + b["x1"]) / 2 > mid], key=lambda b: b["y0"])
+        return left + right
+
+    # Segment vertically by full-width blocks so full-width headers/passages stay in vertical order
+    ordered: list[dict[str, Any]] = []
+    prev_y = -1e9
+    for fw in full_width:
+        band = [b for b in col_blocks if prev_y <= b["y0"] < fw["y0"]]
+        left = sorted([b for b in band if (b["x0"] + b["x1"]) / 2 <= mid], key=lambda b: b["y0"])
+        right = sorted([b for b in band if (b["x0"] + b["x1"]) / 2 > mid], key=lambda b: b["y0"])
+        ordered.extend(left)
+        ordered.extend(right)
+        ordered.append(fw)
+        prev_y = fw["y0"]
+    tail = [b for b in col_blocks if b["y0"] >= prev_y]
+    left = sorted([b for b in tail if (b["x0"] + b["x1"]) / 2 <= mid], key=lambda b: b["y0"])
+    right = sorted([b for b in tail if (b["x0"] + b["x1"]) / 2 > mid], key=lambda b: b["y0"])
+    ordered.extend(left)
+    ordered.extend(right)
+    return ordered
+
+
+# ---------------------------------------------------------------------------
+# Format V1 Detector & Parser
+# ---------------------------------------------------------------------------
+
+
+def is_format_v1(full_text: str) -> bool:
+    """Detect Format V1 by presence of an 'EXAM TYPE:' header and a 'Q1.' line."""
+    has_exam_type = False
+    has_q1 = False
+    for raw in full_text.splitlines():
+        line = normalize_text(raw)
+        if V1_HEADER_EXAM_TYPE_RE.match(line):
+            has_exam_type = True
+        if re.match(r"^Q1\.\s*", line):
+            has_q1 = True
+        if has_exam_type and has_q1:
+            return True
+    return False
+
+
+def _map_exam_type(raw_val: str) -> str:
+    low = raw_val.strip().lower()
+    if "3" in low:
+        return "3h"
+    if "2" in low:
+        return "2h"
+    return "1h"
+
+
+def parse_format_v1_lines(
+    line_records: list[dict[str, Any]],
+) -> tuple[list[QuestionDict], dict[str, Any]]:
+    """Parse Format V1 from ordered normalized line records ({text, page, y0, y1, x0, x1})."""
+    exam_meta: dict[str, Any] = {
+        "title": None,
+        "type": "1h",
+        "total_questions": None,
+        "marks_correct": 4.0,
+        "marks_negative": 0.0,
+    }
+    questions: list[dict[str, Any]] = []
+    key_map: dict[int, str] = {}
+    sol_map: dict[int, tuple[str, str]] = {}
+
+    section = "General"
+    mode = "questions"  # questions | key | solutions
+    current_q: dict[str, Any] | None = None
+    current_opt: str | None = None
+    current_sol_num: int | None = None
+    current_sol_ans: str = ""
+    current_sol_lines: list[str] = []
+
+    def _flush_sol() -> None:
+        nonlocal current_sol_num, current_sol_ans, current_sol_lines
+        if current_sol_num is not None:
+            sol_map[current_sol_num] = (current_sol_ans, "\n".join(current_sol_lines).strip())
+        current_sol_num = None
+        current_sol_ans = ""
+        current_sol_lines = []
+
+    def _flush_q() -> None:
+        nonlocal current_q, current_opt
+        if current_q is not None:
+            questions.append(current_q)
+        current_q = None
+        current_opt = None
+
+    for rec in line_records:
+        line = rec["text"]
+        if not line:
+            continue
+
+        if V1_KEY_MARKER_RE.match(line):
+            _flush_q()
+            mode = "key"
+            continue
+        if V1_SOL_MARKER_RE.match(line):
+            _flush_q()
+            mode = "solutions"
+            continue
+
+        if mode == "questions":
+            # Header fields (before Q1 or anytime before questions)
+            if current_q is None:
+                if m := V1_HEADER_TITLE_RE.match(line):
+                    exam_meta["title"] = m.group(1).strip()
+                    continue
+                if m := V1_HEADER_EXAM_TYPE_RE.match(line):
+                    exam_meta["type"] = _map_exam_type(m.group(1))
+                    continue
+                if m := V1_HEADER_TOTAL_RE.match(line):
+                    exam_meta["total_questions"] = int(m.group(1))
+                    continue
+                if m := V1_HEADER_MARKS_RE.match(line):
+                    exam_meta["marks_correct"] = float(m.group(1))
+                    continue
+                if m := V1_HEADER_NEG_RE.match(line):
+                    exam_meta["marks_negative"] = float(m.group(1))
+                    continue
+
+            if m := V1_SECTION_RE.match(line):
+                _flush_q()
+                section = m.group(1).strip() or "General"
+                continue
+
+            if m := V1_QUESTION_RE.match(line):
+                _flush_q()
+                q_num = int(m.group(1))
+                topic = (m.group(2) or "").strip() or "General"
+                difficulty = (m.group(3) or "").strip() or None
+                q_text = (m.group(4) or "").strip()
+                current_q = {
+                    "number": q_num,
+                    "subject": section,
+                    "topic": topic,
+                    "difficulty": difficulty,
+                    "text": q_text,
+                    "options": {},
+                    "page_number": rec.get("page", 1),
+                    "y0": rec.get("y0", 0.0),
+                    "y1": rec.get("y1", 0.0),
+                }
+                current_opt = None
+                continue
+
+            if current_q is not None:
+                if m := V1_OPTION_RE.match(line):
+                    opt_key = m.group(1)
+                    opt_val = m.group(2).strip()
+                    current_q["options"][opt_key] = opt_val
+                    current_opt = opt_key
+                    current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
+                    continue
+
+                if current_opt is not None:
+                    prev = current_q["options"].get(current_opt, "")
+                    current_q["options"][current_opt] = f"{prev}\n{line}".strip() if prev else line
+                else:
+                    prev = current_q["text"]
+                    current_q["text"] = f"{prev}\n{line}".strip() if prev else line
+                current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
+
+        elif mode == "key":
+            if m := V1_KEY_LINE_RE.match(line):
+                key_map[int(m.group(1))] = m.group(2)
+
+        elif mode == "solutions":
+            if m := V1_SOL_LINE_RE.match(line):
+                _flush_sol()
+                current_sol_num = int(m.group(1))
+                current_sol_ans = m.group(2)
+                rest = (m.group(3) or "").strip()
+                if rest:
+                    current_sol_lines.append(rest)
+            elif current_sol_num is not None:
+                current_sol_lines.append(line)
+
+    _flush_q()
+    _flush_sol()
+
+    # Validation
+    errors: list[str] = []
+    expected_total = exam_meta.get("total_questions")
+    if expected_total is not None and len(questions) != expected_total:
+        errors.append(f"Expected {expected_total} questions, found {len(questions)}")
+
+    q_nums = [q["number"] for q in questions]
+    if q_nums:
+        expected_seq = list(range(1, len(questions) + 1))
+        if q_nums != expected_seq:
+            missing = sorted(set(range(1, max(q_nums) + 1)) - set(q_nums))
+            if missing:
+                errors.append(f"Missing or non-continuous question numbers: {missing[:10]}")
+            else:
+                errors.append("Question numbering is not continuous starting at Q1")
+
+    for q in questions:
+        qn = q["number"]
+        opts = q["options"]
+        present = [k for k in ("A", "B", "C", "D") if opts.get(k, "").strip()]
+        if len(present) != 4:
+            errors.append(f"Q{qn} has {len(present)} options")
+        if key_map and qn not in key_map:
+            errors.append(f"Missing answer key for Q{qn}")
+        if sol_map and qn not in sol_map:
+            errors.append(f"Missing solution for Q{qn}")
+        if qn in key_map and qn in sol_map:
+            sol_ans = sol_map[qn][0]
+            if sol_ans != key_map[qn]:
+                errors.append(f"Q{qn} solution answer ({sol_ans}) mismatches answer key ({key_map[qn]})")
+
+    if not key_map:
+        errors.append("Missing === ANSWER KEY === entries")
+    if not sol_map:
+        errors.append("Missing === SOLUTIONS === entries")
+
+    normalized_qs: list[QuestionDict] = []
+    for q in questions:
+        qn = q["number"]
+        opts = {k: q["options"].get(k, "") for k in ("A", "B", "C", "D")}
+        correct = key_map.get(qn) or (sol_map[qn][0] if qn in sol_map else None)
+        explanation = sol_map[qn][1] if qn in sol_map else ""
+        has_4_opts = all(opts.get(k, "").strip() for k in ("A", "B", "C", "D"))
+        normalized_qs.append(
+            {
+                "number": qn,
+                "question_type": _detect_question_type(q["text"], opts, False),
+                "text": q["text"],
+                "options": opts,
+                "correct_option": correct,
+                "explanation": explanation,
+                "subject": q["subject"],
+                "topic": q["topic"],
+                "difficulty": q["difficulty"],
+                "passage": None,
+                "passage_id": None,
+                "confidence": 1.0 if has_4_opts else 0.65,
+                "image_path": None,
+                "page_image_path": None,
+                "page_thumb_path": None,
+                "is_snapshot": False,
+                "page_number": q["page_number"],
+                "low_confidence": not has_4_opts,
+                "warnings": [],
+            }
+        )
+
+    banner = "Format V1 verified" if not errors else "; ".join(errors[:8])
+    meta = {
+        "format": "v1",
+        "exam_meta": exam_meta,
+        "validation_banner": banner,
+        "v1_errors": errors,
+        "has_answer_key": bool(key_map),
+        "has_solutions": bool(sol_map),
+    }
+    return normalized_qs, meta
+
+
+# ---------------------------------------------------------------------------
+# Main Importer Class
+# ---------------------------------------------------------------------------
+
+
+class PdfImporter(BaseImporter):
+    """Extracts MCQs, tables, images, passages, answer keys, and solutions from PDFs."""
+
+    source_type = "pdf"
+
+    def __init__(
+        self,
+        upload_dir: str | Path | None = None,
+        job_id: str | None = None,
+        user_id: int | None = None,
+        ocr_lang: str = "eng",
+        progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        base_dir = Path(upload_dir) if upload_dir is not None else Path("uploads")
+        self.upload_dir = base_dir.resolve()
+        self.job_id = job_id or f"job_{uuid.uuid4().hex[:12]}"
+        self.user_id = user_id
+        self.ocr_lang = ocr_lang
+        self.rel_prefix = f"{user_id}/{self.job_id}" if user_id is not None else self.job_id
+        self.job_dir = self.upload_dir / self.rel_prefix
+        self.job_dir.mkdir(parents=True, exist_ok=True)
+        self.progress_cb = progress_cb
+        self.last_metadata: dict[str, Any] = {}
+
+    def _report(self, done: int, total: int, msg: str) -> None:
+        if self.progress_cb:
+            self.progress_cb({"pages_done": done, "total_pages": total, "message": msg})
+
+    def _extract_page_lines(
+        self,
+        page: pymupdf.Page,
+        page_num: int,
+        force_mode: str | None = None,
+    ) -> tuple[list[dict[str, Any]], str, bool, bool]:
+        """Extract normalized line records from a PDF page with column awareness & OCR fallback."""
+        pw, ph = page.rect.width, page.rect.height
+        raw_dict = page.get_text("dict")
+        blocks: list[dict[str, Any]] = []
+
+        for b in raw_dict.get("blocks", []):
+            if b.get("type") != 0:
+                continue
+            bx0, by0, bx1, by1 = b.get("bbox", (0, 0, pw, ph))
+            block_lines: list[dict[str, Any]] = []
+            for ln in b.get("lines", []):
+                spans_text = "".join(s.get("text", "") for s in ln.get("spans", []))
+                lx0, ly0, lx1, ly1 = ln.get("bbox", (bx0, by0, bx1, by1))
+                norm = normalize_text(spans_text)
+                if norm:
+                    block_lines.append({"text": norm, "x0": lx0, "y0": ly0, "x1": lx1, "y1": ly1})
+            if block_lines:
+                blocks.append({"x0": bx0, "y0": by0, "x1": bx1, "x2": bx1, "y1": by1, "lines": block_lines})
+
+        raw_joined = "\n".join(ln["text"] for b in blocks for ln in b["lines"])
+        garbled = is_garbled_text(raw_joined)
+        used_ocr = False
+
+        if force_mode == "ocr" or (len(raw_joined.strip()) < 30 and _ocr_available()):
+            try:
+                pix = _safe_get_pixmap(page, dpi=220)
+                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                ocr_txt = normalize_text(pytesseract.image_to_string(img) or "")
+                if force_mode == "ocr" or len(ocr_txt.strip()) > len(raw_joined.strip()):
+                    used_ocr = True
+                    garbled = is_garbled_text(ocr_txt)
+                    ocr_lines = [
+                        {"text": ln, "x0": 0.0, "y0": float(idx * 15), "x1": pw, "y1": float((idx + 1) * 15)}
+                        for idx, ln in enumerate(ocr_txt.splitlines())
+                        if ln.strip()
+                    ]
+                    return ocr_lines, "1col", garbled, used_ocr
+            except Exception as exc:
+                logger.warning("OCR fallback failed on page %d: %s", page_num, exc)
+
+        col_mode = force_mode if force_mode in {"1col", "2col"} else _detect_columns_x0(blocks, pw)
+        ordered_blocks = _order_blocks_column_aware(blocks, pw, col_mode)
+
+        lines_out: list[dict[str, Any]] = []
+        for b in ordered_blocks:
+            for ln in b["lines"]:
+                txt = ln["text"]
+                # B1: Remove page numbers ONLY in top 6% or bottom 6% of the page
+                in_margin = (ln["y0"] < ph * 0.06) or (ln["y1"] > ph * 0.94)
+                if in_margin and PAGE_NOISE_RE.match(txt):
+                    continue
+                lines_out.append(
+                    {
+                        "text": txt,
+                        "page": page_num,
+                        "x0": ln["x0"],
+                        "y0": ln["y0"],
+                        "x1": ln["x1"],
+                        "y1": ln["y1"],
+                        "page_height": ph,
+                        "page_width": pw,
+                    }
+                )
+        return lines_out, col_mode, garbled, used_ocr
+
+    def _strip_repeated_headers_footers(self, pages_lines: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
+        """B2: Remove repeated top/bottom 8% headers/footers, NEVER removing option or question lines."""
+        if len(pages_lines) < 2:
+            return pages_lines
+        counts: Counter[str] = Counter()
+        for page_recs in pages_lines:
+            seen_on_page: set[str] = set()
+            for rec in page_recs:
+                ph = rec.get("page_height", 800.0)
+                if rec["y0"] < ph * 0.08 or rec["y1"] > ph * 0.92:
+                    seen_on_page.add(rec["text"])
+            for txt in seen_on_page:
+                counts[txt] += 1
+
+        min_repeat = 2 if len(pages_lines) <= 4 else max(2, int(len(pages_lines) * 0.4))
+        repeated = {txt for txt, c in counts.items() if c >= min_repeat}
+        if not repeated:
+            return pages_lines
+
+        cleaned: list[list[dict[str, Any]]] = []
+        for page_recs in pages_lines:
+            out: list[dict[str, Any]] = []
+            for rec in page_recs:
+                txt = rec["text"]
+                ph = rec.get("page_height", 800.0)
+                in_edge = rec["y0"] < ph * 0.08 or rec["y1"] > ph * 0.92
+                is_protected = bool(
+                    QUESTION_START_RE.match(txt)
+                    or ALPHA_OPT_LINE_RE.match(txt)
+                    or NUM_OPT_LINE_RE.match(txt)
+                    or V1_QUESTION_RE.match(txt)
+                    or V1_OPTION_RE.match(txt)
+                )
+                if in_edge and txt in repeated and not is_protected:
+                    continue
+                out.append(rec)
+            cleaned.append(out)
+        return cleaned
+
+    def _save_page_images(self, doc: pymupdf.Document) -> tuple[list[str], list[str]]:
+        page_images: list[str] = []
+        page_thumbs: list[str] = []
+        for idx, page in enumerate(doc):
+            pnum = idx + 1
+            pix = _safe_get_pixmap(page, dpi=115)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            img_name = f"page_{pnum}.webp"
+            img.save(str(self.job_dir / img_name), format="WEBP", quality=80)
+            page_images.append(f"{self.rel_prefix}/{img_name}")
+
+            thumb = img.copy()
+            thumb.thumbnail((320, 440))
+            thumb_name = f"thumb_{pnum}.webp"
+            thumb.save(str(self.job_dir / thumb_name), format="WEBP", quality=75)
+            page_thumbs.append(f"{self.rel_prefix}/{thumb_name}")
+        return page_images, page_thumbs
+
+    def _extract_page_diagrams(self, doc: pymupdf.Document) -> dict[int, list[dict[str, Any]]]:
+        """Extract raster images (converted to PNG/WEBP) and vector diagram clusters per page."""
+        diagrams_by_page: dict[int, list[dict[str, Any]]] = {}
+        for idx, page in enumerate(doc):
+            pnum = idx + 1
+            items: list[dict[str, Any]] = []
+
+            # 1. Raster images on page (convert jpx/jb2/etc. to PNG)
+            for img_info in page.get_images(full=True):
+                xref = img_info[0]
+                try:
+                    rects = page.get_image_rects(xref)
+                    if not rects:
+                        continue
+                    r = rects[0]
+                    if r.width < 20 or r.height < 20:
+                        continue
+                    extracted = doc.extract_image(xref)
+                    if not extracted or not extracted.get("image"):
+                        continue
+                    # Always normalize to PNG via Pillow (no raw jpx/jb2)
+                    from io import BytesIO
+
+                    with Image.open(BytesIO(extracted["image"])) as pil_img:
+                        rgb = pil_img.convert("RGB") if pil_img.mode not in {"RGB", "RGBA"} else pil_img
+                        out_name = f"diag_p{pnum}_x{xref}.png"
+                        rgb.save(str(self.job_dir / out_name), format="PNG")
+                        items.append(
+                            {
+                                "rel_path": f"{self.rel_prefix}/{out_name}",
+                                "y0": float(r.y0),
+                                "y1": float(r.y1),
+                                "x0": float(r.x0),
+                                "x1": float(r.x1),
+                            }
+                        )
+                except Exception:
+                    continue
+
+            # 2. Vector diagram clusters (render crop at 200 DPI if no raster overlaps)
+            for v_idx, vrect in enumerate(_cluster_vector_diagrams(page)):
+                overlaps = any(
+                    pymupdf.Rect(it["x0"], it["y0"], it["x1"], it["y1"]).intersects(vrect) for it in items
+                )
+                if overlaps:
+                    continue
+                try:
+                    pix = _safe_get_pixmap(page, dpi=200, clip=vrect)
+                    out_name = f"vec_p{pnum}_{v_idx}.png"
+                    pix.save(str(self.job_dir / out_name))
+                    items.append(
+                        {
+                            "rel_path": f"{self.rel_prefix}/{out_name}",
+                            "y0": float(vrect.y0),
+                            "y1": float(vrect.y1),
+                            "x0": float(vrect.x0),
+                            "x1": float(vrect.x1),
+                        }
+                    )
+                except Exception:
+                    continue
+
+            if items:
+                diagrams_by_page[pnum] = items
+        return diagrams_by_page
+
+    def _render_question_bbox_snapshot(
+        self, page: pymupdf.Page, q_recs: list[dict[str, Any]], q_num: int, page_num: int
+    ) -> str:
+        """Render a 200 DPI crop of the question's own column-aware bounding box (never whole page)."""
+        pw, ph = page.rect.width, page.rect.height
+        if q_recs:
+            x0 = max(0.0, min(r["x0"] for r in q_recs) - 10.0)
+            y0 = max(0.0, min(r["y0"] for r in q_recs) - 8.0)
+            x1 = min(pw, max(r["x1"] for r in q_recs) + 10.0)
+            y1 = min(ph, max(r["y1"] for r in q_recs) + 10.0)
+            clip = pymupdf.Rect(x0, y0, max(x0 + 40.0, x1), max(y0 + 30.0, y1))
+        else:
+            clip = pymupdf.Rect(0, 0, pw, min(ph, ph * 0.35))
+
+        pix = _safe_get_pixmap(page, dpi=200, clip=clip)
+        out_name = f"snap_p{page_num}_q{q_num}_{uuid.uuid4().hex[:6]}.webp"
+        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+        img.save(str(self.job_dir / out_name), format="WEBP", quality=85)
+        return f"{self.rel_prefix}/{out_name}"
+
+    def _parse_generic_lines(
+        self,
+        doc: pymupdf.Document,
+        pages_lines: list[list[dict[str, Any]]],
+        garbled_pages: set[int],
+        page_images: list[str],
+        page_thumbs: list[str],
+        diagrams_by_page: dict[int, list[dict[str, Any]]],
+    ) -> tuple[list[QuestionDict], dict[str, Any]]:
+        """Parse non-V1 PDFs using fixed B1-B6 logic, shared passages, and bbox snapshots."""
+        flat_lines = [rec for page_recs in pages_lines for rec in page_recs]
+
+        # Extract embedded answer key section if present
+        embedded_key: dict[int, str] = {}
+        q_section_lines: list[dict[str, Any]] = []
+        in_key_section = False
+        key_lines_buf: list[str] = []
+        for rec in flat_lines:
+            if ANSWER_KEY_HEADER_RE.match(rec["text"]):
+                in_key_section = True
+                continue
+            if in_key_section:
+                key_lines_buf.append(rec["text"])
+            else:
+                q_section_lines.append(rec)
+        if key_lines_buf:
+            embedded_key = _parse_answer_lines(key_lines_buf)
+
+        questions: list[dict[str, Any]] = []
+        current_q: dict[str, Any] | None = None
+        current_opt: str | None = None
+        active_passage_id: str | None = None
+        active_passage_text: str | None = None
+        active_passage_range: tuple[int, int] | None = None
+        in_passage = False
+        passage_lines: list[str] = []
+
+        def _flush_passage() -> None:
+            nonlocal in_passage, active_passage_text, active_passage_id
+            if in_passage:
+                active_passage_text = "\n".join(passage_lines).strip() or None
+                active_passage_id = f"p_{uuid.uuid4().hex[:8]}" if active_passage_text else None
+                in_passage = False
+
+        def _flush_q() -> None:
+            nonlocal current_q, current_opt
+            if current_q is not None:
+                questions.append(current_q)
+            current_q = None
+            current_opt = None
+
+        def _restore_numbered_list_to_question() -> None:
+            nonlocal current_opt
+            if current_q is None or current_q["opt_style"] != "numeric":
+                return
+            numbered_items = [
+                f"{idx}. {current_q['options'][label].strip()}"
+                for idx, label in enumerate(("A", "B", "C", "D"), start=1)
+                if current_q["options"].get(label, "").strip()
+            ]
+            if not numbered_items:
+                return
+            current_q["text"] = "\n".join(
+                part for part in (current_q["text"], *numbered_items) if part
+            )
+            current_q["options"] = {}
+            current_q["opt_style"] = None
+            current_opt = None
+
+        for rec in q_section_lines:
+            line = rec["text"]
+            pnum = rec["page"]
+
+            # B4: Strict PASSAGE_HEADER_RE
+            if pm := PASSAGE_HEADER_RE.match(line):
+                _flush_q()
+                in_passage = True
+                passage_lines = []
+                active_passage_range = None
+                if rm := PASSAGE_RANGE_RE.search(line):
+                    active_passage_range = (int(rm.group(1)), int(rm.group(2)))
+                rest = (pm.group(1) or "").strip()
+                if rest:
+                    passage_lines.append(rest)
+                continue
+
+            # Question start check (check BEFORE numeric option if current_q uses alpha options -> B5)
+            qm = QUESTION_START_RE.match(line)
+            num_opt_m = NUM_OPT_LINE_RE.match(line)
+            alpha_opt_m = ALPHA_OPT_LINE_RE.match(line)
+
+            # B5: Disambiguate "2. ..." between numeric option vs new question
+            treat_as_num_opt = False
+            if num_opt_m and current_q is not None:
+                if current_q["opt_style"] == "numeric":
+                    treat_as_num_opt = True
+                elif current_q["opt_style"] is None and not qm:
+                    treat_as_num_opt = True
+                elif current_q["opt_style"] is None and (num_opt_m.group(1) or num_opt_m.group(2)) == "1" and not current_q["options"]:
+                    # Only if question already had text and starts option 1
+                    treat_as_num_opt = True
+
+            if qm and not alpha_opt_m and not treat_as_num_opt:
+                _flush_passage()
+                _flush_q()
+                q_num_str = next((g for g in qm.groups()[:5] if g is not None), None)
+                q_num = int(q_num_str) if q_num_str else (len(questions) + 1)
+                q_text = (qm.group(6) or "").strip()
+
+                p_txt = None
+                p_id = None
+                if active_passage_text:
+                    if active_passage_range is None or (
+                        active_passage_range[0] <= q_num <= active_passage_range[1]
+                    ):
+                        p_txt = active_passage_text
+                        p_id = active_passage_id
+
+                current_q = {
+                    "number": q_num,
+                    "text": q_text,
+                    "options": {},
+                    "opt_style": None,
+                    "passage": p_txt,
+                    "passage_id": p_id,
+                    "page_number": pnum,
+                    "recs": [rec],
+                    "garbled": pnum in garbled_pages,
+                }
+                current_opt = None
+                continue
+
+            if in_passage:
+                passage_lines.append(line)
+                continue
+
+            if current_q is not None:
+                current_q["recs"].append(rec)
+                if (
+                    alpha_opt_m
+                    and current_q["opt_style"] == "numeric"
+                    and (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper() == "A"
+                ):
+                    _restore_numbered_list_to_question()
+                # Check inline options first
+                inline = _split_inline_options(line, expected_style=current_q["opt_style"])
+                if inline:
+                    for style, label, val in inline:
+                        if current_q["opt_style"] is None:
+                            current_q["opt_style"] = style
+                        current_q["options"][label] = val
+                        current_opt = label
+                    continue
+
+                if alpha_opt_m and current_q["opt_style"] != "numeric":
+                    current_q["opt_style"] = "alpha"
+                    label = (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper()
+                    current_q["options"][label] = (alpha_opt_m.group(3) or "").strip()
+                    current_opt = label
+                    continue
+
+                if treat_as_num_opt and num_opt_m:
+                    current_q["opt_style"] = "numeric"
+                    label = _num_to_letter(num_opt_m.group(1) or num_opt_m.group(2))
+                    current_q["options"][label] = (num_opt_m.group(3) or "").strip()
+                    current_opt = label
+                    continue
+
+                if current_opt is not None:
+                    prev = current_q["options"].get(current_opt, "")
+                    current_q["options"][current_opt] = f"{prev}\n{line}".strip() if prev else line
+                else:
+                    prev = current_q["text"]
+                    current_q["text"] = f"{prev}\n{line}".strip() if prev else line
+
+        _flush_passage()
+        _flush_q()
+
+        # Table extraction ONLY on pages with ruling lines
+        table_pages: list[int] = []
+        for idx, page in enumerate(doc):
+            if _page_has_ruling_lines(page):
+                table_pages.append(idx + 1)
+        if table_pages:
+            try:
+                with pdfplumber.open(str(doc.name)) as pdoc:
+                    for pnum in table_pages:
+                        if 1 <= pnum <= len(pdoc.pages):
+                            _ = pdoc.pages[pnum - 1].extract_tables()
+            except Exception:
+                pass
+
+        out_questions: list[QuestionDict] = []
+        for q in questions:
+            pnum = q["page_number"]
+            page_obj = doc[pnum - 1]
+            opts = {k: q["options"].get(k, "") for k in ("A", "B", "C", "D")}
+            present_opts = sum(1 for v in opts.values() if v.strip())
+            warnings: list[str] = []
+            is_snap = False
+            image_path: str | None = None
+
+            # Attach nearby diagram on same page
+            page_diags = diagrams_by_page.get(pnum, [])
+            if page_diags and q["recs"]:
+                qy0 = min(r["y0"] for r in q["recs"]) - 25.0
+                qy1 = max(r["y1"] for r in q["recs"]) + 25.0
+                for d in page_diags:
+                    if not (d["y1"] < qy0 or d["y0"] > qy1):
+                        image_path = d["rel_path"]
+                        break
+
+            # Garbled text auto-snapshot with warning
+            if q["garbled"] or is_garbled_text(q["text"]):
+                is_snap = True
+                warnings.append("Garbled or unreadable font encoding detected; captured visual snapshot.")
+                image_path = self._render_question_bbox_snapshot(page_obj, q["recs"], q["number"], pnum)
+
+            qtype = _detect_question_type(q["text"], opts, bool(q["passage"]))
+            if is_snap:
+                conf = 0.5
+            elif qtype in {"single_correct", "multiple_correct", "passage"} and present_opts < 4:
+                conf = 0.55
+            else:
+                conf = 1.0 if present_opts == 4 else 0.72
+
+            out_questions.append(
+                {
+                    "number": q["number"],
+                    "question_type": qtype,
+                    "text": q["text"],
+                    "options": opts,
+                    "correct_option": embedded_key.get(q["number"]),
+                    "explanation": "",
+                    "subject": "General",
+                    "topic": "General",
+                    "difficulty": None,
+                    "passage": q["passage"],
+                    "passage_id": q["passage_id"],
+                    "confidence": conf,
+                    "image_path": image_path,
+                    "page_image_path": page_images[pnum - 1] if 1 <= pnum <= len(page_images) else None,
+                    "page_thumb_path": page_thumbs[pnum - 1] if 1 <= pnum <= len(page_thumbs) else None,
+                    "is_snapshot": is_snap,
+                    "page_number": pnum,
+                    "low_confidence": conf < 0.7,
+                    "warnings": warnings,
+                }
+            )
+
+        # Fallback: if a garbled/scanned page yielded 0 questions, create a column-aware bbox snapshot
+        if not out_questions and len(doc) > 0:
+            for idx, page in enumerate(doc):
+                pnum = idx + 1
+                snap_path = self._render_question_bbox_snapshot(page, [], pnum, pnum)
+                out_questions.append(
+                    {
+                        "number": pnum,
+                        "question_type": "single_correct",
+                        "text": f"[Visual Snapshot — Page {pnum}]",
+                        "options": {"A": "", "B": "", "C": "", "D": ""},
+                        "correct_option": None,
+                        "explanation": "",
+                        "subject": "General",
+                        "topic": "General",
+                        "difficulty": None,
+                        "passage": None,
+                        "passage_id": None,
+                        "confidence": 0.4,
+                        "image_path": snap_path,
+                        "page_image_path": page_images[idx] if idx < len(page_images) else None,
+                        "page_thumb_path": page_thumbs[idx] if idx < len(page_thumbs) else None,
+                        "is_snapshot": True,
+                        "page_number": pnum,
+                        "low_confidence": True,
+                        "warnings": ["No extractable text found; captured visual snapshot."],
+                    }
+                )
+
+        meta = {
+            "format": "generic",
+            "exam_meta": None,
+            "validation_banner": None,
+            "has_answer_key": bool(embedded_key),
+        }
+        return out_questions, meta
+
+    def parse(self, source: str | Path, max_pages: int = MAX_PDF_PAGES) -> list[QuestionDict]:
+        """Parse a PDF into normalized QuestionDicts and populate self.last_metadata."""
+        path = validate_pdf_file(source, max_pages=max_pages)
+        doc = pymupdf.open(str(path))
+        try:
+            total_pages = len(doc)
+            self._report(0, total_pages, "Rendering page previews...")
+            page_images, page_thumbs = self._save_page_images(doc)
+            diagrams_by_page = self._extract_page_diagrams(doc)
+
+            pages_lines: list[list[dict[str, Any]]] = []
+            garbled_pages: set[int] = set()
+            for idx, page in enumerate(doc):
+                pnum = idx + 1
+                self._report(pnum, total_pages, f"Extracting page {pnum} of {total_pages}...")
+                recs, _col_mode, garbled, _used_ocr = self._extract_page_lines(page, pnum)
+                if garbled:
+                    garbled_pages.add(pnum)
+                pages_lines.append(recs)
+
+            pages_lines = self._strip_repeated_headers_footers(pages_lines)
+            full_text = "\n".join(r["text"] for page_recs in pages_lines for r in page_recs)
+
+            if is_format_v1(full_text):
+                flat = [r for page_recs in pages_lines for r in page_recs]
+                questions, v1_meta = parse_format_v1_lines(flat)
+                for q in questions:
+                    pnum = int(q.get("page_number") or 1)
+                    if 1 <= pnum <= len(page_images):
+                        q["page_image_path"] = page_images[pnum - 1]
+                        q["page_thumb_path"] = page_thumbs[pnum - 1]
+                report = build_validation_report(questions)
+                self.last_metadata = {
+                    **v1_meta,
+                    "parser_version": PARSER_VERSION,
+                    "page_count": total_pages,
+                    "page_images": page_images,
+                    "page_thumbs": page_thumbs,
+                    "validation": report,
+                }
+                return questions
+
+            questions, gen_meta = self._parse_generic_lines(
+                doc, pages_lines, garbled_pages, page_images, page_thumbs, diagrams_by_page
+            )
+            report = build_validation_report(questions)
+            self.last_metadata = {
+                **gen_meta,
+                "parser_version": PARSER_VERSION,
+                "page_count": total_pages,
+                "page_images": page_images,
+                "page_thumbs": page_thumbs,
+                "validation": report,
+            }
+            return questions
+        finally:
+            doc.close()
+
+    def parse_single_page(self, pdf_path: str | Path, page_number: int, mode: str = "1col") -> list[QuestionDict]:
+        """Re-parse a single page of a PDF using explicit '1col', '2col', or 'ocr' mode."""
+        path = validate_pdf_file(pdf_path)
+        doc = pymupdf.open(str(path))
+        try:
+            if page_number < 1 or page_number > len(doc):
+                raise ValueError(f"Page {page_number} is out of range (1..{len(doc)}).")
+            page = doc[page_number - 1]
+            pix = _safe_get_pixmap(page, dpi=115)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            img_name = f"reparse_p{page_number}_{mode}.webp"
+            img.save(str(self.job_dir / img_name), format="WEBP", quality=80)
+            page_rel = f"{self.rel_prefix}/{img_name}"
+
+            recs, _col, garbled, _ocr = self._extract_page_lines(page, page_number, force_mode=mode)
+            garbled_set = {page_number} if garbled else set()
+            questions, _meta = self._parse_generic_lines(
+                doc, [recs], garbled_set, [page_rel], [page_rel], {}
+            )
+            for q in questions:
+                q["page_image_path"] = page_rel
+                q["page_thumb_path"] = page_rel
+            return questions
+        finally:
+            doc.close()
+
+    @staticmethod
+    def parse_answer_key_pdf(pdf_path: str | Path, expected_count: int | None = None) -> dict[int, str]:
+        """Parse an Answer Key PDF (supports Format V1 and standard formats). Enforces >=50% coverage if expected_count given."""
+        path = validate_pdf_file(pdf_path)
+        doc = pymupdf.open(str(path))
+        full_lines: list[str] = []
+        try:
+            for page in doc:
+                txt = normalize_text(page.get_text("text") or "")
+                if len(txt.strip()) < 20 and _ocr_available():
+                    try:
+                        pix = _safe_get_pixmap(page, dpi=220)
+                        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                        ocr_txt = normalize_text(pytesseract.image_to_string(img) or "")
+                        if len(ocr_txt.strip()) > len(txt.strip()):
+                            txt = ocr_txt
+                    except Exception:
+                        pass
+                full_lines.extend(txt.splitlines())
+        finally:
+            doc.close()
+
+        # Check if Format V1 === ANSWER KEY === section is present
+        in_v1_key = False
+        v1_key_lines: list[str] = []
+        for ln in full_lines:
+            if V1_KEY_MARKER_RE.match(ln):
+                in_v1_key = True
+                continue
+            if V1_SOL_MARKER_RE.match(ln):
+                break
+            if in_v1_key:
+                v1_key_lines.append(ln)
+
+        if v1_key_lines:
+            answers: dict[int, str] = {}
+            for ln in v1_key_lines:
+                if m := V1_KEY_LINE_RE.match(ln.strip()):
+                    answers[int(m.group(1))] = m.group(2)
+        else:
+            answers = _parse_answer_lines(full_lines)
+
+        if expected_count and expected_count > 0:
+            coverage = len(answers) / expected_count
+            if coverage < 0.5:
+                raise ValueError(
+                    f"Answer key coverage too low ({len(answers)}/{expected_count} questions, < 50%). "
+                    "Please check the file format."
+                )
+        return answers
+
+    @staticmethod
+    def parse_solutions_pdf(
+        pdf_path: str | Path, upload_dir: str | Path | None = None, job_id: str | None = None, user_id: int | None = None
+    ) -> dict[str, Any]:
+        """Parse a Solutions PDF (supports Format V1 and B6 guarded solution splitting)."""
+        path = validate_pdf_file(pdf_path)
+        job = job_id or f"sol_{uuid.uuid4().hex[:10]}"
+        rel_prefix = f"{user_id}/{job}" if user_id is not None else job
+        job_dir = (Path(upload_dir) / rel_prefix) if upload_dir else None
+        if job_dir:
+            job_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            doc = pymupdf.open(str(path))
+        except Exception as exc:
+            raise ValueError("This Solutions PDF appears to be damaged or unreadable.") from exc
+
+        all_lines: list[str] = []
+        page_images: list[str] = []
+        try:
+            for page_idx, page in enumerate(doc):
+                page_num = page_idx + 1
+                if job_dir:
+                    pix = _safe_get_pixmap(page, dpi=115)
+                    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                    img_name = f"sol_page_{page_num}.webp"
+                    img.save(str(job_dir / img_name), format="WEBP", quality=80)
+                    page_images.append(f"{rel_prefix}/{img_name}")
+
+                txt = normalize_text(page.get_text("text") or "")
+                if len(txt.strip()) < 25 and _ocr_available():
+                    try:
+                        ocr_pix = _safe_get_pixmap(page, dpi=220)
+                        img = Image.frombytes("RGB", [ocr_pix.width, ocr_pix.height], ocr_pix.samples)
+                        ocr_txt = normalize_text(pytesseract.image_to_string(img) or "")
+                        if len(ocr_txt.strip()) > len(txt.strip()):
+                            txt = ocr_txt
+                    except Exception:
+                        pass
+                all_lines.extend(txt.splitlines())
+        finally:
+            doc.close()
+
+        # Check for Format V1 === SOLUTIONS ===
+        sol_start_idx = next((i for i, ln in enumerate(all_lines) if V1_SOL_MARKER_RE.match(ln)), None)
+        if sol_start_idx is not None:
+            all_lines = all_lines[sol_start_idx + 1 :]
+
+        # B6: Detect if document uses explicit S/Sol/Solution prefixes
+        has_prefixed = any(SOLUTION_PREFIXED_RE.match(ln.strip()) or V1_SOL_LINE_RE.match(ln.strip()) for ln in all_lines)
+
+        solutions: dict[int, str] = {}
+        current_q: int | None = None
+
+        for raw_line in all_lines:
+            line = raw_line.strip()
+            if not line or PAGE_NOISE_RE.match(line):
+                continue
+
+            if vm := V1_SOL_LINE_RE.match(line):
+                current_q = int(vm.group(1))
+                solutions[current_q] = (vm.group(3) or "").strip()
+                continue
+
+            if pm := SOLUTION_PREFIXED_RE.match(line):
+                q_num = int(pm.group(1) or pm.group(2))
+                current_q = q_num
+                solutions[current_q] = (pm.group(3) or "").strip()
+                continue
+
+            # Bare "2. ..." only starts a new solution if document does NOT use S/Sol prefixes
+            # AND number equals expected next (current_q + 1, or 1 if none yet)
+            if not has_prefixed:
+                if bm := SOLUTION_BARE_NUM_RE.match(line):
+                    num = int(bm.group(1))
+                    expected_next = (current_q + 1) if current_q is not None else 1
+                    if num == expected_next:
+                        current_q = num
+                        solutions[current_q] = (bm.group(2) or "").strip()
+                        continue
+
+            if current_q is not None:
+                prev = solutions.get(current_q, "")
+                solutions[current_q] = f"{prev}\n{line}".strip() if prev else line
+
+        return {"solutions": solutions, "page_images": page_images}

@@ -1,0 +1,37 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local application data, backups, logs and user uploads
+instance/
+uploads/
+cache/
+backups/
+logs/
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend / Audit / Deploy artifacts
+node_modules/
+audit_report/screens/
+deploy_report/
+*.zip
+*.ics
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/

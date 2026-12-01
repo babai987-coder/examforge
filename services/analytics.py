@@ -1,0 +1,390 @@
+"""Per-user analytics using SQL aggregates, timezone conversion, and demo/retry exclusion."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import case, func
+from sqlalchemy.orm import joinedload
+
+from models import Attempt, ErrorEntry, Exam, Question, Response, Setting, db, utcnow
+
+REVIEW_INTERVALS_DAYS = [1, 3, 7, 21]
+
+
+def get_zone(tz_name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name or "UTC")
+    except (ZoneInfoNotFoundError, Exception):
+        return ZoneInfo("UTC")
+
+
+def to_local_date(dt: datetime | None, tz: ZoneInfo) -> date:
+    base = dt or utcnow()
+    return base.replace(tzinfo=timezone.utc).astimezone(tz).date()
+
+
+def to_local_dt(dt: datetime | None, tz: ZoneInfo) -> datetime:
+    base = dt or utcnow()
+    return base.replace(tzinfo=timezone.utc).astimezone(tz)
+
+
+def compute_next_review_at(times_retried: int, base_time: datetime | None = None) -> datetime:
+    now = base_time or utcnow()
+    idx = min(max(times_retried, 0), len(REVIEW_INTERVALS_DAYS) - 1)
+    return now + timedelta(days=REVIEW_INTERVALS_DAYS[idx])
+
+
+def estimate_question_difficulty(time_spent_sec: int, ideal_sec: float, is_correct: bool | None) -> str:
+    if is_correct is True:
+        if time_spent_sec <= ideal_sec * 0.85:
+            return "Easy"
+        if time_spent_sec <= ideal_sec * 1.4:
+            return "Medium"
+        return "Hard"
+    if is_correct is False:
+        return "Medium" if time_spent_sec < ideal_sec * 0.6 else "Hard"
+    return "Medium"
+
+
+def _compute_streak_dates(active_days: set[date], today_local: date) -> int:
+    if not active_days:
+        return 0
+    cursor = today_local if today_local in active_days else (today_local - timedelta(days=1))
+    if cursor not in active_days:
+        return 0
+    streak = 0
+    while cursor in active_days:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
+
+
+def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: str = "UTC") -> dict:
+    """Build hero stats, charts, heatmap, and insights via SQL aggregates (excludes is_retry & is_demo)."""
+    tz = get_zone(user_tz_name)
+    today_local = datetime.now(timezone.utc).astimezone(tz).date()
+
+    att_query = (
+        Attempt.query.join(Exam)
+        .options(joinedload(Attempt.exam))
+        .filter(
+            Attempt.user_id == user_id,
+            Attempt.status == "submitted",
+            Attempt.is_retry.is_(False),
+            Exam.is_demo.is_(False),
+        )
+    )
+    if exam_type in {"1h", "2h", "3h"}:
+        att_query = att_query.filter(Exam.type == exam_type)
+    attempts = att_query.order_by(Attempt.submitted_at.asc()).all()
+
+    tests_taken = len(attempts)
+    total_study_time_sec = sum(a.time_spent_sec or 0 for a in attempts)
+    att_ids = [a.id for a in attempts]
+
+    # SQL aggregate for response counts & timings across filtered attempts
+    correct_total = 0
+    wrong_total = 0
+    skipped_total = 0
+    avg_correct_time = 0.0
+    avg_wrong_time = 0.0
+    avg_time_per_q = 0.0
+    subject_accuracy = []
+    difficulty_accuracy = []
+    topic_misses: dict[str, int] = {}
+
+    if att_ids:
+        agg = (
+            db.session.query(
+                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
+                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
+                func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
+                func.avg(case((Response.is_correct.is_(True) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
+                func.avg(case((Response.chosen_option.isnot(None) & Response.is_correct.is_(False) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
+                func.avg(case((Response.chosen_option.isnot(None) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
+            )
+            .filter(Response.attempt_id.in_(att_ids))
+            .one()
+        )
+        correct_total = int(agg[0] or 0)
+        wrong_total = int(agg[1] or 0)
+        skipped_total = int(agg[2] or 0)
+        avg_correct_time = round(float(agg[3] or 0.0), 1)
+        avg_wrong_time = round(float(agg[4] or 0.0), 1)
+        avg_time_per_q = round(float(agg[5] or 0.0), 1)
+
+        subj_rows = (
+            db.session.query(
+                Question.subject,
+                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
+                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
+                func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
+            )
+            .join(Question, Response.question_id == Question.id)
+            .filter(Response.attempt_id.in_(att_ids))
+            .group_by(Question.subject)
+            .order_by(Question.subject)
+            .all()
+        )
+        for subj, c_cnt, w_cnt, s_cnt in subj_rows:
+            c_i, w_i, s_i = int(c_cnt or 0), int(w_cnt or 0), int(s_cnt or 0)
+            att_cnt = c_i + w_i
+            subject_accuracy.append({
+                "subject": subj,
+                "accuracy_pct": round((c_i / att_cnt) * 100, 1) if att_cnt else 0.0,
+                "correct": c_i,
+                "wrong": w_i,
+                "skipped": s_i,
+                "attempted": att_cnt,
+            })
+
+        topic_rows = (
+            db.session.query(Question.subject, Question.topic, func.count(Response.id))
+            .join(Question, Response.question_id == Question.id)
+            .filter(Response.attempt_id.in_(att_ids), Response.chosen_option.isnot(None), Response.is_correct.is_(False))
+            .group_by(Question.subject, Question.topic)
+            .all()
+        )
+        for subj, top, cnt in topic_rows:
+            topic_misses[f"{subj}: {top}"] = int(cnt)
+
+        diff_rows = (
+            db.session.query(
+                Question.difficulty,
+                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
+                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
+                func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
+            )
+            .join(Question, Response.question_id == Question.id)
+            .filter(Response.attempt_id.in_(att_ids), Question.difficulty.isnot(None))
+            .group_by(Question.difficulty)
+            .all()
+        )
+        diff_order = {"Easy": 0, "Medium": 1, "Hard": 2}
+        for diff, c_cnt, w_cnt, s_cnt in sorted(diff_rows, key=lambda r: diff_order.get(r[0], 99)):
+            c_i, w_i, s_i = int(c_cnt or 0), int(w_cnt or 0), int(s_cnt or 0)
+            att_cnt = c_i + w_i
+            difficulty_accuracy.append({
+                "difficulty": diff,
+                "accuracy_pct": round((c_i / att_cnt) * 100, 1) if att_cnt else 0.0,
+                "correct": c_i,
+                "wrong": w_i,
+                "skipped": s_i,
+                "attempted": att_cnt,
+            })
+
+    # Per-attempt counts for trend & recent_attempts in one SQL query
+    per_att_counts: dict[int, tuple[int, int, int]] = {}
+    if att_ids:
+        for aid, c_cnt, w_cnt, att_cnt in (
+            db.session.query(
+                Response.attempt_id,
+                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
+                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
+                func.count(Response.id),
+            )
+            .filter(Response.attempt_id.in_(att_ids))
+            .group_by(Response.attempt_id)
+            .all()
+        ):
+            per_att_counts[aid] = (int(c_cnt or 0), int(w_cnt or 0), int(att_cnt or 0))
+
+    score_pcts: list[float] = []
+    score_trend: list[dict] = []
+    ideal_times: list[float] = []
+    for att in attempts:
+        pct = round((att.score / att.max_score) * 100, 1) if att.max_score else 0.0
+        score_pcts.append(pct)
+        dt_label = to_local_dt(att.submitted_at or att.started_at, tz).strftime("%b %d")
+        score_trend.append({
+            "attempt_id": att.id,
+            "label": f"{att.exam.title[:18]} ({dt_label})",
+            "date": dt_label,
+            "score_pct": pct,
+            "score": round(att.score, 2),
+            "max_score": round(att.max_score, 2),
+            "exam_type": att.exam.type,
+        })
+        q_cnt = max(per_att_counts.get(att.id, (0, 0, 1))[2], 1)
+        ideal_times.append((att.exam.duration_min * 60) / q_cnt)
+
+    attempted_total = correct_total + wrong_total
+    avg_score_pct = round(sum(score_pcts) / len(score_pcts), 1) if score_pcts else 0.0
+    accuracy_pct = round((correct_total / attempted_total) * 100, 1) if attempted_total else 0.0
+    ideal_time_per_q = round(sum(ideal_times) / len(ideal_times), 1) if ideal_times else 90.0
+
+    # All non-demo, non-retry submitted attempts for streak, heatmap & today's count (in user's TZ)
+    all_sub_rows = (
+        db.session.query(
+            Attempt.id,
+            Attempt.submitted_at,
+            Attempt.started_at,
+            func.sum(case((Response.chosen_option.isnot(None), 1), else_=0)),
+        )
+        .join(Exam, Attempt.exam_id == Exam.id)
+        .outerjoin(Response, Response.attempt_id == Attempt.id)
+        .filter(
+            Attempt.user_id == user_id,
+            Attempt.status == "submitted",
+            Attempt.is_retry.is_(False),
+            Exam.is_demo.is_(False),
+        )
+        .group_by(Attempt.id)
+        .all()
+    )
+    day_counts: dict[date, int] = defaultdict(int)
+    today_q_count = 0
+    for _aid, sub_at, st_at, answered_cnt in all_sub_rows:
+        d_local = to_local_date(sub_at or st_at, tz)
+        cnt = int(answered_cnt or 0)
+        day_counts[d_local] += max(cnt, 1)
+        if d_local == today_local:
+            today_q_count += cnt
+
+    streak_days = _compute_streak_dates(set(day_counts.keys()), today_local)
+    goal_row = Setting.query.filter_by(user_id=user_id, key="daily_goal_questions").first()
+    daily_goal = int(goal_row.value) if goal_row and goal_row.value.isdigit() else 30
+
+    heatmap = [{"date": (today_local - timedelta(days=o)).isoformat(), "count": day_counts.get(today_local - timedelta(days=o), 0)} for o in range(89, -1, -1)]
+
+    insights: list[dict[str, str]] = []
+    if topic_misses:
+        worst_topic, worst_cnt = max(topic_misses.items(), key=lambda kv: kv[1])
+        insights.append({"type": "warning", "title": "Biggest Mark Leak", "text": f"You lose most marks in {worst_topic} ({worst_cnt} wrong answers)."})
+    if avg_correct_time > 0 and avg_wrong_time > avg_correct_time * 1.15:
+        pct_longer = round(((avg_wrong_time - avg_correct_time) / avg_correct_time) * 100)
+        insights.append({"type": "info", "title": "Pacing Signal", "text": f"Your wrong answers take {pct_longer}% longer ({avg_wrong_time:.0f}s) than your correct ones ({avg_correct_time:.0f}s)."})
+    if len(score_pcts) >= 2:
+        delta = round(score_pcts[-1] - score_pcts[-2], 1)
+        if delta > 0:
+            insights.append({"type": "success", "title": "Upward Momentum", "text": f"Your latest score improved by +{delta}% compared to your previous test."})
+        elif delta < 0:
+            insights.append({"type": "warning", "title": "Recent Dip", "text": f"Your latest score was {abs(delta)}% lower than your previous test."})
+
+    # Spaced repetition due count using user's local end-of-day
+    local_eod_utc = datetime.combine(today_local + timedelta(days=1), datetime.min.time(), tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
+    due_count = ErrorEntry.query.filter(
+        ErrorEntry.user_id == user_id,
+        ErrorEntry.status != "Mastered",
+        (ErrorEntry.next_review_at.is_(None)) | (ErrorEntry.next_review_at < local_eod_utc),
+    ).count()
+    if due_count > 0:
+        insights.append({"type": "primary", "title": "Spaced Revision Due", "text": f"You have {due_count} error-notebook question{'s' if due_count != 1 else ''} scheduled for revision today."})
+    if not insights:
+        insights.append({"type": "info", "title": "Ready to Build Momentum", "text": "Complete a timed test to unlock personalized pacing and topic-level insights."})
+
+    in_progress = (
+        Attempt.query.join(Exam)
+        .filter(Attempt.user_id == user_id, Attempt.status == "in_progress", Attempt.is_retry.is_(False))
+        .order_by(Attempt.started_at.desc())
+        .first()
+    )
+
+    recent_out = []
+    for a in reversed(attempts[-5:]):
+        c_cnt, w_cnt, tot_cnt = per_att_counts.get(a.id, (0, 0, 0))
+        recent_out.append({
+            "id": a.id,
+            "exam_id": a.exam_id,
+            "exam_title": a.exam.title if a.exam else "",
+            "exam_type": a.exam.type if a.exam else "1h",
+            "score": round(float(a.score or 0.0), 2),
+            "max_score": round(float(a.max_score or 0.0), 2),
+            "correct_count": c_cnt,
+            "wrong_count": w_cnt,
+            "total_questions": tot_cnt,
+            "is_retry": False,
+        })
+
+    return {
+        "hero": {
+            "tests_taken": tests_taken,
+            "avg_score_pct": avg_score_pct,
+            "accuracy_pct": accuracy_pct,
+            "total_study_time_sec": total_study_time_sec,
+            "streak_days": streak_days,
+            "today_questions": today_q_count,
+            "daily_goal_questions": daily_goal,
+        },
+        "charts": {
+            "score_trend": score_trend,
+            "subject_accuracy": subject_accuracy,
+            "difficulty_accuracy": difficulty_accuracy,
+            "time_comparison": {
+                "avg_time_per_q": avg_time_per_q,
+                "ideal_time_per_q": ideal_time_per_q,
+                "avg_correct_time": avg_correct_time,
+                "avg_wrong_time": avg_wrong_time,
+            },
+            "breakdown": {"correct": correct_total, "wrong": wrong_total, "skipped": skipped_total},
+        },
+        "heatmap": heatmap,
+        "insights": insights,
+        "resume_attempt": in_progress.to_dict() if in_progress else None,
+        "recent_attempts": recent_out,
+    }
+
+
+def get_attempt_deep_analysis(attempt_id: int, user_id: int) -> dict:
+    attempt = (
+        Attempt.query.options(joinedload(Attempt.exam), joinedload(Attempt.responses).joinedload(Response.question))
+        .filter_by(id=attempt_id, user_id=user_id)
+        .first_or_404()
+    )
+    exam = attempt.exam
+    responses = sorted(attempt.responses, key=lambda r: r.question.number if r.question else 0)
+    q_count = max(len(responses), 1)
+    ideal_sec = (exam.duration_min * 60) / q_count
+
+    silly_mistakes = 0
+    concept_gaps = 0
+    question_rows = []
+
+    for r in responses:
+        q = r.question
+        difficulty = estimate_question_difficulty(r.time_spent_sec, ideal_sec, r.is_correct)
+        mistake_type = None
+        if r.is_correct is False:
+            if r.time_spent_sec < ideal_sec * 0.75:
+                mistake_type = "Silly mistake"
+                silly_mistakes += 1
+            else:
+                mistake_type = "Concept gap"
+                concept_gaps += 1
+
+        question_rows.append({
+            "question_id": q.id if q else r.question_id,
+            "number": q.number if q else 0,
+            "subject": q.subject if q else "General",
+            "topic": q.topic if q else "General",
+            "chosen_option": r.chosen_option,
+            "correct_option": q.correct_option if q else None,
+            "is_correct": r.is_correct,
+            "time_spent_sec": r.time_spent_sec,
+            "ideal_sec": round(ideal_sec, 1),
+            "difficulty": difficulty,
+            "mistake_type": mistake_type,
+        })
+
+    other_attempts = (
+        Attempt.query.join(Exam)
+        .filter(Attempt.user_id == user_id, Attempt.status == "submitted", Attempt.is_retry.is_(False), Exam.is_demo.is_(False), Attempt.id != attempt.id)
+        .all()
+    )
+    hist_pcts = [(a.score / a.max_score) * 100 for a in other_attempts if a.max_score]
+    current_pct = round((attempt.score / attempt.max_score) * 100, 1) if attempt.max_score else 0.0
+    hist_avg_pct = round(sum(hist_pcts) / len(hist_pcts), 1) if hist_pcts else current_pct
+
+    return {
+        "attempt": attempt.to_dict(),
+        "ideal_sec_per_q": round(ideal_sec, 1),
+        "current_pct": current_pct,
+        "historical_avg_pct": hist_avg_pct,
+        "delta_vs_history": round(current_pct - hist_avg_pct, 1),
+        "silly_mistakes": silly_mistakes,
+        "concept_gaps": concept_gaps,
+        "questions": question_rows,
+    }

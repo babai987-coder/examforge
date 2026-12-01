@@ -1,0 +1,83 @@
+# ExamForge
+
+A student-friendly mock-test platform that extracts MCQs from PDFs, lets you review & fix them side-by-side, runs timed exams with autosave, grades against uploaded answer keys & solutions PDFs, and automatically builds an Error Analysis notebook with spaced-repetition review.
+
+## Setup & Installation
+
+1. Create and activate a Python 3.11+ virtual environment:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   ```
+
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+   *(Optional for scanned PDFs: ensure `tesseract` is installed on your system, e.g. `brew install tesseract` on macOS.)*
+
+3. Run the application (production WSGI server via Waitress):
+   ```bash
+   waitress-serve --host=127.0.0.1 --port=5050 --call app:create_app
+   ```
+   Or for local development:
+   ```bash
+   python app.py
+   ```
+   Open [http://127.0.0.1:5050](http://127.0.0.1:5050) in your browser. A 20-question demo exam and sample attempt are seeded automatically on first run.
+
+## Running Quality Checks
+
+```bash
+python run_checks.py
+```
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `SECRET_KEY` | *(required)* | Strong random Flask session key |
+| `INVITE_CODE` | *(auto-generated)* | Sign-up invite code for new accounts |
+| `ADMIN_USERNAME` | `admin` | Username auto-promoted to Admin on sign-up |
+| `PERSISTENT_DIR` | `instance` | Persistent data folder for DB, uploads, cache, backups, logs |
+| `DATABASE_URL` | *(empty = SQLite)* | Optional SQLAlchemy DB URL |
+| `UPLOAD_DIR` | `instance/uploads` | Override path for uploaded PDFs and page images |
+| `MAX_UPLOAD_MB` | `25` | Single-upload size limit (MB) |
+| `STORAGE_QUOTA_MB` | `200` | Per-user upload storage limit (MB) |
+| `MAX_TOTAL_STORAGE_MB` | `450` | Server-wide upload cap across all users; warns at 80% |
+| `BACKUP_RETENTION_DAYS` | `7` | Days of daily SQLite snapshots to keep |
+| `PARSE_EXECUTOR` | `process` | PDF parse mode: `process`, `thread`, or `inline` |
+| `MAX_PDF_PAGES` | `200` | Page limit enforced on uploads (and `inline` executor) |
+| `OCR_ENABLED` | `true` | Enable/disable Tesseract OCR fallback |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
+| `FLASK_DEBUG` | `false` | Flask debug mode (`false` in production) |
+| `HOST` | `127.0.0.1` | Server bind address |
+| `PORT` | `5050` | Server port |
+| `CORS_ORIGINS` | `http://127.0.0.1:5050,http://localhost:5050` | Comma-separated allowed API origins |
+
+## Staying Online on the Free Plan
+
+Free PythonAnywhere accounts disable web apps roughly every 3 months (or monthly depending on plan) unless you sign in and click **Run until 3 months from today** on the Web tab, and free plans block outbound email. ExamForge reminds the admin inside the app without storing any PythonAnywhere credentials:
+
+- Set `PARSE_EXECUTOR=thread` (or `inline` for single-worker environments where process pools are restricted) and `MAX_TOTAL_STORAGE_MB=450` in `.env` so the 512 MB free disk quota never fills unexpectedly.
+- Open the **Dashboard** (or **Admin -> Hosting & Backups**) to set your PythonAnywhere expiry date, subscribe to an `.ics` calendar reminder, and download one-click **Full Backup ZIPs** (`examforge.db` + `uploads/` + `RESTORE.txt`).
+- You can also promote/demote admins or check hosting status from the CLI:
+  ```bash
+  flask make-admin <username>
+  flask remove-admin <username>
+  flask hosting-status
+  flask set-hosting --provider pythonanywhere --expiry 2026-12-31 --extend-url https://www.pythonanywhere.com/user/<name>/webapps/
+  ```
+
+## How to Use
+
+1. **Dashboard**: View your hero stats, score trends, subject accuracy, pacing vs ideal time, 90-day activity heatmap, and per-test deep analysis. Filter by `1 Hour`, `2 Hour`, `3 Hour`, or `All`.
+2. **Take Test**:
+   - Choose `1 Hour Test`, `2 Hour Test`, or `3 Hour Test`.
+   - Drag & drop any question-paper PDF (up to 25 MB).
+   - Use the **Review & Fix** side-by-side screen (original PDF page on the left, parsed questions on the right) to edit text, options, or subject tags, then click **Publish Test**.
+   - During the test, use keyboard shortcuts (`A`–`D` select, `N` next, `P` previous, `M` mark for review, `C` clear). Progress autosaves every 5 seconds.
+3. **Answers & Solutions**: Select any submitted attempt, upload an Answer Key PDF (or use the Manual Key Grid) and Solutions PDF, star important questions, and add study notes.
+4. **Error Analysis**: Wrong and skipped questions are added automatically. Tag error reasons, track `Unresolved` / `Revised` / `Mastered`, launch **Retry Mode** quizzes, or export a printable A4 PDF.
+5. **Settings**: Customize theme (Light / Low-Glare Dark), accent palette (`Indigo`, `Emerald`, `Purple`, `Amber`), default marking scheme, daily goal, and JSON backup/restore.
+

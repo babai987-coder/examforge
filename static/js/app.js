@@ -1,0 +1,170 @@
+/* Root Vue 3 Application — Auth, Onboarding Tour, Search & PWA Install */
+
+const app = Vue.createApp({
+  setup() {
+    const { ref, reactive, computed, onMounted } = Vue;
+    const route = VueRouter.useRoute();
+    const routerInst = VueRouter.useRouter();
+
+    const searchQuery = ref("");
+    const searchResults = ref([]);
+    const searchOpen = ref(false);
+    const searchLoading = ref(false);
+    const searchInputRef = ref(null);
+    const shortcutsModalOpen = ref(false);
+
+    // Auth form state
+    const authMode = ref("login");
+    const authLoading = ref(false);
+    const authError = ref("");
+    const showPassword = ref(false);
+    const authForm = reactive({ username: "", password: "", invite_code: "" });
+    const pwForm = reactive({ current_password: "", new_password: "" });
+    const pwError = ref("");
+
+    // 4-Step Onboarding Tour state
+    const onboardingStep = ref(0);
+    const onboardingSteps = [
+      { title: "1. Upload Any Question PDF", text: "Go to Take Test, pick 1 Hour, 2 Hour, or 3 Hour, and upload your PDF. Review and fix questions side-by-side before starting." },
+      { title: "2. Take Your Timed Test", text: "Your progress autosaves every 5 seconds and the timer runs cleanly in the background until time ends." },
+      { title: "3. Upload Answer Key & Solutions", text: "After the test finishes, open Answers & Solutions to upload the answer key PDF (or use the quick grid) and view explanations." },
+      { title: "4. Master Mistakes in Error Analysis", text: "Every wrong or skipped question is saved automatically. Tag your mistake reason and practice only your errors with Retry Mode!" },
+    ];
+
+    let searchTimer = null;
+    const isExamFocusMode = computed(() => Boolean(route.meta && route.meta.focusMode));
+
+    async function submitAuth() {
+      authError.value = "";
+      authLoading.value = true;
+      try {
+        const endpoint = authMode.value === "register" ? "/api/auth/register" : "/api/auth/login";
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const res = await api.post(endpoint, Object.assign({}, authForm, { timezone: tz }));
+        if (res.csrf_token) api.csrfToken = res.csrf_token;
+        store.user = res.user;
+        await store.loadSettings();
+        store.toast(`Welcome, ${res.user.username}!`, "success");
+        await store.loadHosting(true);
+      } catch (err) {
+        authError.value = err.message;
+      } finally {
+        authLoading.value = false;
+      }
+    }
+
+    async function submitForceChangePw() {
+      pwError.value = "";
+      try {
+        const res = await api.post("/api/auth/change-password", pwForm);
+        store.user = res.user;
+        pwForm.current_password = "";
+        pwForm.new_password = "";
+        store.toast("Password updated!", "success");
+      } catch (err) {
+        pwError.value = err.message;
+      }
+    }
+
+    async function finishOnboarding() {
+      try {
+        await api.post("/api/auth/onboarding-done", {});
+      } catch (_) {}
+      if (store.user) store.user.onboarding_done = true;
+    }
+
+    function installPwa() {
+      if (!store.installPrompt) return;
+      store.installPrompt.prompt();
+      store.installPrompt.userChoice?.finally(() => { store.installPrompt = null; });
+    }
+
+    function onSearchInput() {
+      clearTimeout(searchTimer);
+      const q = searchQuery.value.trim();
+      if (!q) {
+        searchResults.value = [];
+        return;
+      }
+      searchLoading.value = true;
+      searchOpen.value = true;
+      searchTimer = setTimeout(async () => {
+        try {
+          const res = await api.get(`/api/search?q=${encodeURIComponent(q)}`);
+          searchResults.value = res.results || [];
+        } catch (_) {
+          searchResults.value = [];
+        } finally {
+          searchLoading.value = false;
+        }
+      }, 220);
+    }
+
+    function openSearchResult(_item) {
+      searchOpen.value = false;
+      routerInst.push("/solutions");
+    }
+
+    onMounted(async () => {
+      await store.checkAuth();
+      if (store.user) {
+        await store.loadSettings();
+        await store.loadHosting(true);
+      }
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        store.installPrompt = e;
+      });
+      window.addEventListener("keydown", (e) => {
+        if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+          if (e.key === "Escape") {
+            searchOpen.value = false;
+            document.activeElement.blur();
+          }
+          return;
+        }
+        if (e.key === "?") {
+          e.preventDefault();
+          shortcutsModalOpen.value = !shortcutsModalOpen.value;
+        } else if (e.key === "/") {
+          e.preventDefault();
+          searchInputRef.value?.focus();
+        } else if (e.key === "Escape") {
+          shortcutsModalOpen.value = false;
+          searchOpen.value = false;
+        }
+      });
+    });
+
+    return {
+      store,
+      isExamFocusMode,
+      authMode,
+      authLoading,
+      authError,
+      showPassword,
+      authForm,
+      submitAuth,
+      pwForm,
+      pwError,
+      submitForceChangePw,
+      onboardingStep,
+      onboardingSteps,
+      finishOnboarding,
+      installPwa,
+      searchQuery,
+      searchResults,
+      searchOpen,
+      searchLoading,
+      searchInputRef,
+      shortcutsModalOpen,
+      onSearchInput,
+      openSearchResult,
+    };
+  },
+});
+
+app.component("ef-modal", EfModal);
+app.component("not-found-view", NotFoundView);
+app.use(router);
+app.mount("#app");
