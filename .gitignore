@@ -30,8 +30,7 @@ tests/private_fixtures/
 
 # Frontend / Audit / Deploy artifacts
 node_modules/
-audit_report/screens/
-audit_report/screenshots/
+audit_report/
 deploy_report/
 *.zip
 *.ics

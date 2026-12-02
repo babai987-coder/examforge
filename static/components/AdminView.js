@@ -3,11 +3,35 @@
 const AdminView = {
   template: `
     <not-found-view v-if="!store.user || !store.user.is_admin" />
+    <div v-else-if="!store.adminPin.unlocked" id="adminLockedGate" class="ef-card text-center py-5">
+      <i class="bi bi-lock-fill fs-1 text-warning mb-3 d-block" aria-hidden="true"></i>
+      <h1 class="h3 mb-2">Admin Console Locked</h1>
+      <p class="text-muted small mb-4">
+        Enter your Admin PIN to access user management, hosting controls, backups, and security logs.
+      </p>
+      <div class="d-flex justify-content-center gap-2">
+        <button type="button" id="adminUnlockTriggerBtn" class="btn btn-ef-primary" @click="unlockAdminPanel">
+          <i class="bi bi-unlock-fill me-1" aria-hidden="true"></i>Unlock with Admin PIN
+        </button>
+        <router-link to="/" class="btn btn-outline-secondary">Dashboard</router-link>
+      </div>
+    </div>
     <div v-else>
+      <div id="adminUnlockedBar" class="ef-card border-success py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-unlock-fill text-success" aria-hidden="true"></i>
+          <strong>Unlocked for {{ unlockedMmSs }}</strong>
+          <span class="text-muted">(15m idle / 60m max)</span>
+        </div>
+        <button type="button" id="adminLockNowBtn" class="btn btn-danger btn-sm py-0 px-2" @click="lockAdminNow">
+          <i class="bi bi-lock-fill me-1" aria-hidden="true"></i>Lock now
+        </button>
+      </div>
+
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
           <h1 class="h2 mb-1"><i class="bi bi-shield-lock me-2" aria-hidden="true"></i>Admin Console</h1>
-          <p class="text-muted mb-0">Manage users, invite codes, PythonAnywhere hosting reminders, full backups, and server storage.</p>
+          <p class="text-muted mb-0">Manage users, invite codes, PythonAnywhere hosting reminders, full backups, server storage, and security logs.</p>
         </div>
         <router-link to="/settings" class="btn btn-outline-secondary btn-sm">
           <i class="bi bi-sliders me-1" aria-hidden="true"></i>Back to Settings
@@ -15,7 +39,7 @@ const AdminView = {
       </div>
 
       <!-- Accessible Tabs -->
-      <div class="btn-group mb-4" role="tablist" aria-label="Admin sections">
+      <div class="btn-group mb-4 flex-wrap" role="tablist" aria-label="Admin sections">
         <button
           id="adminTabUsers"
           type="button"
@@ -50,6 +74,17 @@ const AdminView = {
         >
           <i class="bi bi-hdd-stack me-1" aria-hidden="true"></i>Storage
         </button>
+        <button
+          id="adminTabSecurity"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'security'"
+          class="btn btn-sm"
+          :class="activeTab === 'security' ? 'btn-ef-primary' : 'btn-outline-secondary'"
+          @click="activeTab = 'security'; loadSecurityLogs()"
+        >
+          <i class="bi bi-shield-check me-1" aria-hidden="true"></i>Security log
+        </button>
       </div>
 
       <!-- TAB 1: USERS -->
@@ -70,7 +105,7 @@ const AdminView = {
             <code class="fs-6 ms-1">{{ tempPasswordInfo.temporary_password }}</code>
             (share once; user will be asked to change it on login)
           </div>
-          <div class="table-responsive">
+          <div class="table-responsive" tabindex="0" role="region" aria-label="User accounts table">
             <table class="table table-sm align-middle mb-0">
               <thead>
                 <tr>
@@ -195,15 +230,15 @@ const AdminView = {
                 <button type="button" class="btn btn-outline-primary btn-sm" @click="openExtendModal">
                   <i class="bi bi-calendar-check me-1" aria-hidden="true"></i>I've extended it
                 </button>
-                <a href="/api/admin/hosting/calendar.ics" download="examforge-hosting.ics" class="btn btn-outline-secondary btn-sm">
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="downloadAdminAsset('/api/admin/hosting/calendar.ics', 'examforge-hosting.ics')">
                   <i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Add to calendar (.ics)
-                </a>
-                <a href="/api/admin/backup/full" download="examforge-full-backup.zip" @click="onBackupClick" class="btn btn-outline-secondary btn-sm">
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="downloadAdminAsset('/api/admin/backup/full', 'examforge-full-backup.zip', true)">
                   <i class="bi bi-cloud-download me-1" aria-hidden="true"></i>Download full backup (ZIP)
-                </a>
-                <a href="/api/admin/backup" download="examforge_backup.db" class="btn btn-outline-secondary btn-sm">
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="downloadAdminAsset('/api/admin/backup', 'examforge_backup.db')">
                   <i class="bi bi-database-down me-1" aria-hidden="true"></i>Download DB snapshot (.db)
-                </a>
+                </button>
               </div>
             </div>
           </div>
@@ -269,7 +304,7 @@ const AdminView = {
 
         <div class="ef-card">
           <h2 class="h5 mb-3">Storage by User</h2>
-          <div class="table-responsive">
+          <div class="table-responsive" tabindex="0" role="region" aria-label="User accounts table">
             <table class="table table-sm align-middle mb-0">
               <thead>
                 <tr>
@@ -289,6 +324,47 @@ const AdminView = {
                       {{ u.is_active ? 'Active' : 'Disabled' }}
                     </span>
                   </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: SECURITY LOG -->
+      <div v-if="activeTab === 'security'" role="tabpanel" aria-labelledby="adminTabSecurity">
+        <div class="ef-card">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h5 mb-0">Admin PIN Security Log (Last 50 Events)</h2>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadSecurityLogs">
+              <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Refresh
+            </button>
+          </div>
+          <div class="table-responsive" tabindex="0" role="region" aria-label="Admin PIN security log table">
+            <table class="table table-sm align-middle mb-0 small">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Status</th>
+                  <th>IP Hash Prefix</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="entry in securityLogs" :key="entry.id">
+                  <td class="ef-mono">{{ (entry.at || '').replace('T', ' ').slice(0, 19) }}</td>
+                  <td>{{ entry.username || 'cli' }}</td>
+                  <td><span class="badge bg-body-secondary text-body border">{{ entry.action }}</span></td>
+                  <td>
+                    <span class="badge" :class="entry.ok ? 'ef-badge-ok' : 'bg-danger'">
+                      {{ entry.ok ? 'Success' : 'Failed' }}
+                    </span>
+                  </td>
+                  <td class="ef-mono text-muted">{{ entry.ip_hash_prefix || '—' }}</td>
+                </tr>
+                <tr v-if="securityLogs.length === 0">
+                  <td colspan="5" class="text-center text-muted py-3">No Admin PIN security events recorded yet.</td>
                 </tr>
               </tbody>
             </table>
@@ -325,16 +401,34 @@ const AdminView = {
   `,
 
   setup() {
-    const { ref, reactive, computed, onMounted } = Vue;
+    const { ref, reactive, computed, watch, onMounted, onUnmounted } = Vue;
     const activeTab = ref("users");
     const users = ref([]);
     const inviteCode = ref("");
     const tempPasswordInfo = ref(null);
     const hosting = ref(null);
+    const securityLogs = ref([]);
     const savingHosting = ref(false);
     const deleteTargetUser = ref(null);
     const extendModalOpen = ref(false);
     const extendedModalDate = ref("");
+
+    const unlockedMmSs = computed(() => {
+      const s = Math.max(0, Number(store.adminPin.unlockExpiresIn || 0));
+      const m = String(Math.floor(s / 60)).padStart(2, "0");
+      const r = String(s % 60).padStart(2, "0");
+      return `${m}:${r}`;
+    });
+
+    function clearAdminState() {
+      users.value = [];
+      inviteCode.value = "";
+      tempPasswordInfo.value = null;
+      hosting.value = null;
+      securityLogs.value = [];
+      deleteTargetUser.value = null;
+      extendModalOpen.value = false;
+    }
 
     const hostingForm = reactive({
       provider: "none",
@@ -472,12 +566,69 @@ const AdminView = {
       store.toast("User deleted.", "info");
     }
 
-    onMounted(async () => {
-      if (!store.user || !store.user.is_admin) return;
+    async function loadSecurityLogs() {
+      const res = await api.get("/api/admin/security-log");
+      securityLogs.value = res.logs || [];
+    }
+
+    async function loadAllAdminData() {
+      if (!store.user || !store.user.is_admin || !store.adminPin.unlocked) return;
       try {
-        await Promise.all([loadUsers(), loadHosting()]);
+        await Promise.all([loadUsers(), loadHosting(), loadSecurityLogs()]);
+      } catch (err) {
+        if (err && err.code !== "admin_locked") {
+          store.toast(err.message, "error");
+        }
+      }
+    }
+
+    async function unlockAdminPanel() {
+      const ok = await store.promptAdminPinUnlock();
+      if (ok) await loadAllAdminData();
+    }
+
+    async function lockAdminNow() {
+      clearAdminState();
+      await store.lockAdmin();
+    }
+
+    async function downloadAdminAsset(url, filename, refreshAfter = false) {
+      try {
+        const downloaded = await api.downloadProtected(url, filename);
+        if (downloaded && refreshAfter) onBackupClick();
       } catch (err) {
         store.toast(err.message, "error");
+      }
+    }
+
+    watch(
+      () => store.adminPin.unlocked,
+      (isUnlocked) => {
+        if (isUnlocked) {
+          loadAllAdminData();
+        } else {
+          clearAdminState();
+        }
+      }
+    );
+
+    const onAdminLockedEvt = () => clearAdminState();
+
+    onMounted(async () => {
+      if (!store.user || !store.user.is_admin) return;
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("ef-admin-locked", onAdminLockedEvt);
+      }
+      await store.refreshAdminPinStatus();
+      if (store.adminPin.unlocked) {
+        await loadAllAdminData();
+      }
+    });
+
+    onUnmounted(() => {
+      clearAdminState();
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("ef-admin-locked", onAdminLockedEvt);
       }
     });
 
@@ -489,6 +640,8 @@ const AdminView = {
       inviteCode,
       tempPasswordInfo,
       hosting,
+      securityLogs,
+      unlockedMmSs,
       hostingForm,
       savingHosting,
       deleteTargetUser,
@@ -508,6 +661,10 @@ const AdminView = {
       toggleUser,
       promptDeleteUser,
       confirmDeleteUser,
+      loadSecurityLogs,
+      unlockAdminPanel,
+      lockAdminNow,
+      downloadAdminAsset,
     };
   },
 };

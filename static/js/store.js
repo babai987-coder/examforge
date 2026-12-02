@@ -5,7 +5,20 @@ const store = Vue.reactive({
   authChecked: false,
   installPrompt: null,
   hostingStatus: null,
+  hostingReminder: null,
   hostingToastShown: false,
+  adminPin: {
+    checked: false,
+    pinSet: false,
+    unlocked: false,
+    unlockExpiresIn: 0,
+    lockedOutFor: 0,
+    modalOpen: false,
+    error: "",
+    _resolvers: [],
+    _expiresTimer: null,
+    _lockoutTimer: null,
+  },
   quotaModalOpen: false,
   quotaModalMessage: "",
   theme: localStorage.getItem("ef_theme") || "system",
@@ -145,16 +158,169 @@ const store = Vue.reactive({
     } catch (_) {}
     this.user = null;
     this.hostingStatus = null;
+    this.hostingReminder = null;
     this.hostingToastShown = false;
+    this._resetAdminPinState();
+  },
+
+  _emitAdminLocked() {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("ef-admin-locked"));
+    }
+  },
+
+  _clearAdminPinTimers() {
+    if (this.adminPin._expiresTimer) {
+      clearInterval(this.adminPin._expiresTimer);
+      this.adminPin._expiresTimer = null;
+    }
+    if (this.adminPin._lockoutTimer) {
+      clearInterval(this.adminPin._lockoutTimer);
+      this.adminPin._lockoutTimer = null;
+    }
+  },
+
+  _resetAdminPinState() {
+    this._clearAdminPinTimers();
+    this.adminPin.checked = false;
+    this.adminPin.pinSet = false;
+    this.adminPin.unlocked = false;
+    this.adminPin.unlockExpiresIn = 0;
+    this.adminPin.lockedOutFor = 0;
+    this.adminPin.modalOpen = false;
+    this.adminPin.error = "";
+    this.closeAdminPinModal(false);
+  },
+
+  _startUnlockCountdown() {
+    if (this.adminPin._expiresTimer) {
+      clearInterval(this.adminPin._expiresTimer);
+      this.adminPin._expiresTimer = null;
+    }
+    if (this.adminPin.unlocked && this.adminPin.unlockExpiresIn > 0) {
+      this.adminPin._expiresTimer = setInterval(() => {
+        if (this.adminPin.unlockExpiresIn > 1) {
+          this.adminPin.unlockExpiresIn -= 1;
+        } else {
+          this.adminPin.unlockExpiresIn = 0;
+          this.adminPin.unlocked = false;
+          clearInterval(this.adminPin._expiresTimer);
+          this.adminPin._expiresTimer = null;
+          this._emitAdminLocked();
+        }
+      }, 1000);
+    }
+  },
+
+  setAdminLockoutCountdown(seconds) {
+    if (this.adminPin._lockoutTimer) {
+      clearInterval(this.adminPin._lockoutTimer);
+      this.adminPin._lockoutTimer = null;
+    }
+    this.adminPin.lockedOutFor = Math.max(0, Number(seconds || 0));
+    if (this.adminPin.lockedOutFor > 0) {
+      this.adminPin._lockoutTimer = setInterval(() => {
+        if (this.adminPin.lockedOutFor > 1) {
+          this.adminPin.lockedOutFor -= 1;
+        } else {
+          this.adminPin.lockedOutFor = 0;
+          clearInterval(this.adminPin._lockoutTimer);
+          this.adminPin._lockoutTimer = null;
+        }
+      }, 1000);
+    }
+  },
+
+  applyAdminUnlockState(res) {
+    if (!res) return;
+    this.adminPin.checked = true;
+    this.adminPin.pinSet = Boolean(res.pin_set);
+    const wasUnlocked = this.adminPin.unlocked;
+    this.adminPin.unlocked = Boolean(res.unlocked);
+    this.adminPin.unlockExpiresIn = Number(res.unlock_expires_in || 0);
+    this.adminPin.error = "";
+    this._startUnlockCountdown();
+    this.setAdminLockoutCountdown(res.locked_out_for || 0);
+    if (wasUnlocked && !this.adminPin.unlocked) {
+      this._emitAdminLocked();
+    }
+  },
+
+  handleAdminLockedResponse(data) {
+    this.adminPin.unlocked = false;
+    this.adminPin.unlockExpiresIn = 0;
+    if (data && typeof data.pin_set === "boolean") {
+      this.adminPin.pinSet = data.pin_set;
+    }
+    this._startUnlockCountdown();
+    this._emitAdminLocked();
+  },
+
+  async refreshAdminPinStatus() {
+    if (!this.user || !this.user.is_admin) {
+      this._resetAdminPinState();
+      return null;
+    }
+    try {
+      const res = await api.get("/api/admin/pin/status");
+      this.applyAdminUnlockState(res);
+      return res;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  promptAdminPinUnlock() {
+    return new Promise((resolve) => {
+      this.adminPin._resolvers.push(resolve);
+      this.adminPin.error = "";
+      this.refreshAdminPinStatus().finally(() => {
+        if (this.adminPin.unlocked) {
+          this.closeAdminPinModal(true);
+        } else {
+          this.adminPin.modalOpen = true;
+        }
+      });
+    });
+  },
+
+  closeAdminPinModal(success) {
+    this.adminPin.modalOpen = false;
+    const pending = this.adminPin._resolvers.splice(0, this.adminPin._resolvers.length);
+    for (const r of pending) {
+      try {
+        r(Boolean(success));
+      } catch (_) {}
+    }
+  },
+
+  async lockAdmin() {
+    try {
+      await api.post("/api/admin/pin/lock", {});
+    } catch (_) {}
+    this.adminPin.unlocked = false;
+    this.adminPin.unlockExpiresIn = 0;
+    this._startUnlockCountdown();
+    this.hostingStatus = null;
+    this._emitAdminLocked();
+    await this.loadHosting(false);
+    this.toast("Admin console locked.", "info");
   },
 
   async loadHosting(showToast = false) {
     if (!this.user || !this.user.is_admin) {
       this.hostingStatus = null;
+      this.hostingReminder = null;
       return null;
     }
     try {
-      const h = await api.get("/api/admin/hosting");
+      await this.refreshAdminPinStatus();
+      const h = this.adminPin.unlocked
+        ? await api.get("/api/admin/hosting")
+        : Object.assign({ _reminderOnly: true }, await api.get("/api/admin/hosting/reminder"));
+      if (!this.adminPin.unlocked) {
+        this.hostingReminder = h;
+      }
       this.hostingStatus = h;
       if (showToast && !this.hostingToastShown) {
         const needsHosting = ["soon", "urgent", "overdue"].includes(h.state);

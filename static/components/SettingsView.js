@@ -214,9 +214,9 @@ const SettingsView = {
             <p v-else class="small text-muted mb-0">No question images currently stored in this browser for your account.</p>
           </div>
 
-          <!-- Administration Shortcut (Admin Only) -->
+          <!-- Administration Shortcut & Admin PIN (Admin Only) -->
           <div class="ef-card mt-4" v-if="store.user?.is_admin">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
               <div>
                 <h2 class="h5 mb-1"><i class="bi bi-shield-lock me-2" aria-hidden="true"></i>Administration</h2>
                 <p class="text-muted small mb-0">Manage user accounts, invite codes, PythonAnywhere hosting reminders, backups, and storage.</p>
@@ -224,6 +224,27 @@ const SettingsView = {
               <router-link to="/admin" class="btn btn-ef-primary btn-sm">
                 Go to Admin <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
               </router-link>
+            </div>
+            <div class="border-top pt-3">
+              <h3 class="h6 mb-2">Change admin PIN</h3>
+              <p class="small text-muted mb-2">4–12 characters (6 or more digits recommended). Changing the PIN clears active unlocks.</p>
+              <form v-if="store.adminPin.pinSet" @submit.prevent="changeAdminPin" class="row g-2 align-items-end">
+                <div class="col-sm-4">
+                  <label for="settingsCurPin" class="form-label small fw-semibold mb-1">Current PIN</label>
+                  <input id="settingsCurPin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" minlength="4" class="form-control form-control-sm" v-model="adminPinForm.current_pin" required placeholder="Current PIN" />
+                </div>
+                <div class="col-sm-4">
+                  <label for="settingsNewPin" class="form-label small fw-semibold mb-1">New PIN</label>
+                  <input id="settingsNewPin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" minlength="4" class="form-control form-control-sm" v-model="adminPinForm.new_pin" required placeholder="6+ digits recommended" />
+                </div>
+                <div class="col-sm-4">
+                  <button type="submit" id="settingsChangePinBtn" class="btn btn-outline-primary btn-sm w-100">Change admin PIN</button>
+                </div>
+              </form>
+              <div v-else class="d-flex align-items-center justify-content-between gap-2">
+                <span class="small text-muted">No Admin PIN configured yet.</span>
+                <button type="button" id="settingsCreatePinBtn" class="btn btn-outline-primary btn-sm" @click="store.promptAdminPinUnlock()">Create admin PIN</button>
+              </div>
             </div>
           </div>
         </div>
@@ -293,6 +314,7 @@ const SettingsView = {
     const { ref, reactive, computed, onMounted } = Vue;
     const diagnostics = ref(null);
     const pwForm = reactive({ current_password: "", new_password: "" });
+    const adminPinForm = reactive({ current_pin: "", new_pin: "" });
 
     const form = reactive({
       theme: store.theme,
@@ -549,6 +571,21 @@ const SettingsView = {
       }
     }
 
+    async function changeAdminPin() {
+      try {
+        await api.post("/api/admin/pin/change", {
+          current_pin: adminPinForm.current_pin,
+          new_pin: adminPinForm.new_pin,
+        });
+        adminPinForm.current_pin = "";
+        adminPinForm.new_pin = "";
+        store.handleAdminLockedResponse({ pin_set: true });
+        store.toast("Admin PIN updated. Re-unlock when opening Admin.", "success");
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
+
     async function changePw() {
       try {
         await api.post("/api/auth/change-password", pwForm);
@@ -643,6 +680,8 @@ const SettingsView = {
       saveSettings,
       changePw,
       pwForm,
+      adminPinForm,
+      changeAdminPin,
       exportBackup,
       importBackup,
       removeDemoData,

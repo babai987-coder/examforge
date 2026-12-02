@@ -28,6 +28,7 @@ from routes.helpers import (
     _get_csrf_token,
     _get_or_init_invite_code,
 )
+from services.admin_pin import clear_unlock_cookie, revoke_unlock
 
 bp = Blueprint('auth', __name__)
 
@@ -81,14 +82,20 @@ def login():
     if body.timezone:
         user.timezone = str(get_zone(body.timezone))
         db.session.commit()
+    revoke_unlock(user_id=user.id)
     login_user(user, remember=True)
-    return jsonify({"user": user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]), "csrf_token": _get_csrf_token()})
+    resp = jsonify({"user": user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]), "csrf_token": _get_csrf_token()})
+    clear_unlock_cookie(resp)
+    return resp
 
 @bp.post("/api/auth/logout")
 @login_required
 def logout():
+    revoke_unlock(user_id=current_user.id)
     logout_user()
-    return jsonify({"logged_out": True})
+    resp = jsonify({"logged_out": True})
+    clear_unlock_cookie(resp)
+    return resp
 
 @bp.post("/api/auth/change-password")
 @login_required
@@ -99,7 +106,10 @@ def change_password():
     current_user.set_password(body.new_password)
     current_user.must_change_password = False
     db.session.commit()
-    return jsonify({"changed": True, "user": current_user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"])})
+    revoke_unlock(user_id=current_user.id)
+    resp = jsonify({"changed": True, "user": current_user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"])})
+    clear_unlock_cookie(resp)
+    return resp
 
 @bp.get("/api/auth/me")
 def auth_me():

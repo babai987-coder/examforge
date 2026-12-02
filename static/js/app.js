@@ -165,6 +165,7 @@ const app = Vue.createApp({
 });
 
 app.component("ef-modal", EfModal);
+app.component("ef-pin-modal", EfPinModal);
 app.component("ef-asset", EfAsset);
 app.component("not-found-view", NotFoundView);
 app.use(router);

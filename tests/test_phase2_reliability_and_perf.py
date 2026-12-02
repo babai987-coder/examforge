@@ -195,7 +195,12 @@ def test_7_8_9_zip_backup_roundtrip_patch_marks_and_admin_delete(app, tmp_path):
     info = ensure_daily_backup(app.config["DB_FILE_PATH"], bdir)
     assert not old_file.exists() and info["backup_count"] >= 1
 
-    # Item 8: Admin delete user with full data present
+    # Item 8: Admin delete user with full data present (requires Admin PIN unlock)
+    import secrets
+
+    rand_pin = f"{secrets.randbelow(900000) + 100000}"
+    pin_res = admin.post("/api/admin/pin/set", json={"new_pin": rand_pin, "account_password": "password12"})
+    assert pin_res.status_code == 200
     del_u = admin.delete(f"/api/admin/users/{u1_reg['id']}")
     assert del_u.status_code == 200 and del_u.get_json()["deleted"] is True
 

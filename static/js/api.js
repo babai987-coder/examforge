@@ -33,12 +33,31 @@ const api = {
           data = { error: txt || res.statusText };
         }
 
-        if (res.status === 401 && !url.includes("/api/auth/")) {
+        if (res.status === 401 && !url.includes("/api/auth/") && !url.includes("/api/admin/pin/")) {
           if (typeof store !== "undefined") {
             store.user = null;
             store.toast("Your session expired. Please sign in again.", "error");
           }
           throw new Error(data.error || "Please sign in to continue.");
+        }
+
+        if (
+          res.status === 423 &&
+          data.code === "admin_locked" &&
+          !/\/api\/admin\/pin\/(?:status|unlock|lock|set)/.test(url) &&
+          !options._pinRetried &&
+          typeof store !== "undefined" &&
+          typeof store.promptAdminPinUnlock === "function"
+        ) {
+          store.handleAdminLockedResponse(data);
+          const ok = await store.promptAdminPinUnlock();
+          if (ok) {
+            return await this.request(url, Object.assign({}, options, { _pinRetried: true }));
+          }
+          const cancelErr = new Error("Admin PIN unlock cancelled.");
+          cancelErr.status = 423;
+          cancelErr.code = "admin_locked";
+          throw cancelErr;
         }
 
         if (!res.ok) {
@@ -109,6 +128,40 @@ const api = {
       method: "POST",
       body: formData,
     });
+  },
+
+  async downloadProtected(url, fallbackName, retried = false) {
+    const res = await fetch(url);
+    if (res.status === 423 && !retried && typeof store !== "undefined" && typeof store.promptAdminPinUnlock === "function") {
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {}
+      store.handleAdminLockedResponse(data);
+      const ok = await store.promptAdminPinUnlock();
+      if (ok) {
+        return await this.downloadProtected(url, fallbackName, true);
+      }
+      return false;
+    }
+    if (!res.ok) {
+      let msg = `Download failed (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j.error) msg = j.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fallbackName || "download";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objUrl);
+    return true;
   },
 };
 

@@ -5,7 +5,7 @@ const DashboardView = {
     <div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
-          <h2 class="mb-1">Dashboard &amp; Performance</h2>
+          <h1 class="h2 mb-1">Dashboard &amp; Performance</h1>
           <p class="text-muted mb-0">Track your mock-test scores, pacing, and daily study streak.</p>
         </div>
         <div class="btn-group" role="group" aria-label="Filter by exam duration">
@@ -22,13 +22,44 @@ const DashboardView = {
       <!-- Admin-Only Hosting & Backups Card (Top of Dashboard) -->
       <section
         v-if="store.user && store.user.is_admin && hosting"
+        id="dashboardHostingCard"
         class="ef-card mb-4 ef-hosting-card"
         :class="['ef-hosting-' + hosting.state, hosting.state === 'ok' ? 'py-2 px-3' : '']"
         role="region"
         aria-label="Hosting and Backups"
       >
-        <!-- UNSET State -->
-        <div v-if="hosting.state === 'unset'" class="d-flex flex-column gap-2">
+        <!-- LOCKED COMPACT REMINDER ONLY (never exposes URLs, expiry dates, MBs, or full data while locked) -->
+        <div v-if="hosting._reminderOnly || !store.adminPin.unlocked" class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <i
+              class="bi"
+              :class="hosting.state === 'ok' ? 'bi-check-circle-fill text-success' : hosting.state === 'soon' ? 'bi-exclamation-triangle-fill fs-5' : hosting.state === 'unset' ? 'bi-info-circle-fill fs-5' : 'bi-exclamation-octagon-fill fs-5'"
+              aria-hidden="true"
+            ></i>
+            <span class="small fw-semibold">
+              Hosting state: {{ hosting.state }}<template v-if="hosting.days_left !== null && hosting.days_left !== undefined"> · {{ hosting.days_left }} day(s) left</template>
+            </span>
+            <span class="badge" :class="backupBadgeClass(hosting.backup_state)">Backup: {{ hosting.backup_state }}</span>
+            <span v-if="hosting.disk_state && hosting.disk_state !== 'ok'" class="badge bg-warning">Disk: {{ hosting.disk_state }}</span>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <button type="button" class="btn btn-sm ef-hosting-btn-primary" @click="unlockAndRun('extend_url')">
+              <i class="bi bi-lock-fill me-1" aria-hidden="true"></i>Extend now
+            </button>
+            <button type="button" class="btn btn-sm ef-hosting-btn" @click="unlockAndRun('extended_modal')">
+              <i class="bi bi-calendar-check me-1" aria-hidden="true"></i>I've extended it
+            </button>
+            <button type="button" class="btn btn-sm ef-hosting-btn" @click="unlockAndRun('ics')">
+              <i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Add to calendar
+            </button>
+            <button type="button" class="btn btn-sm ef-hosting-btn" @click="unlockAndRun('backup')">
+              <i class="bi bi-cloud-download me-1" aria-hidden="true"></i>Download full backup
+            </button>
+          </div>
+        </div>
+
+        <!-- UNSET State (Unlocked) -->
+        <div v-else-if="hosting.state === 'unset'" class="d-flex flex-column gap-2">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div class="d-flex align-items-center gap-2">
               <i class="bi bi-info-circle-fill fs-5" aria-hidden="true"></i>
@@ -45,23 +76,23 @@ const DashboardView = {
               <span class="badge" :class="backupBadgeClass(hosting.backup_state)">
                 <i class="bi me-1" :class="backupIcon(hosting.backup_state)" aria-hidden="true"></i>{{ backupText(hosting) }}
               </span>
-              <span class="ef-mono">Disk: {{ hosting.disk.used_mb }} / {{ hosting.disk.limit_mb }} MB ({{ hosting.disk.pct }}%)</span>
-              <span v-if="hosting.disk.state !== 'ok'" class="badge" :class="hosting.disk.state === 'full' ? 'bg-danger' : 'bg-warning'">
+              <span class="ef-mono" v-if="hosting.disk">Disk: {{ hosting.disk.used_mb }} / {{ hosting.disk.limit_mb }} MB ({{ hosting.disk.pct }}%)</span>
+              <span v-if="hosting.disk && hosting.disk.state !== 'ok'" class="badge" :class="hosting.disk.state === 'full' ? 'bg-danger' : 'bg-warning'">
                 <i class="bi me-1" :class="hosting.disk.state === 'full' ? 'bi-exclamation-octagon-fill' : 'bi-exclamation-triangle-fill'" aria-hidden="true"></i>{{ hosting.disk.state === 'full' ? 'Disk nearly full' : 'Disk >= 80%' }}
               </span>
             </div>
             <div class="d-flex flex-wrap gap-2">
-              <a href="/api/admin/hosting/calendar.ics" download="examforge-hosting.ics" class="btn btn-sm ef-hosting-btn">
+              <button type="button" @click="downloadProtectedHosting('/api/admin/hosting/calendar.ics', 'examforge-hosting.ics')" class="btn btn-sm ef-hosting-btn">
                 <i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Add to calendar
-              </a>
-              <a href="/api/admin/backup/full" download="examforge-full-backup.zip" @click="onBackupClick" class="btn btn-sm ef-hosting-btn">
+              </button>
+              <button type="button" @click="downloadProtectedHosting('/api/admin/backup/full', 'examforge-full-backup.zip', true)" class="btn btn-sm ef-hosting-btn">
                 <i class="bi bi-cloud-download me-1" aria-hidden="true"></i>Download full backup
-              </a>
+              </button>
             </div>
           </div>
         </div>
 
-        <!-- OK / SOON / URGENT / OVERDUE States -->
+        <!-- OK / SOON / URGENT / OVERDUE States (Unlocked) -->
         <div v-else class="d-flex flex-column gap-2">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div class="d-flex align-items-center gap-2">
@@ -96,12 +127,12 @@ const DashboardView = {
               <button type="button" class="btn btn-sm ef-hosting-btn" @click="openExtendModal">
                 <i class="bi bi-calendar-check me-1" aria-hidden="true"></i>I've extended it
               </button>
-              <a href="/api/admin/hosting/calendar.ics" download="examforge-hosting.ics" class="btn btn-sm ef-hosting-btn">
+              <button type="button" @click="downloadProtectedHosting('/api/admin/hosting/calendar.ics', 'examforge-hosting.ics')" class="btn btn-sm ef-hosting-btn">
                 <i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Add to calendar
-              </a>
-              <a href="/api/admin/backup/full" download="examforge-full-backup.zip" @click="onBackupClick" class="btn btn-sm ef-hosting-btn">
+              </button>
+              <button type="button" @click="downloadProtectedHosting('/api/admin/backup/full', 'examforge-full-backup.zip', true)" class="btn btn-sm ef-hosting-btn">
                 <i class="bi bi-cloud-download me-1" aria-hidden="true"></i>Download full backup
-              </a>
+              </button>
             </div>
           </div>
 
@@ -110,11 +141,11 @@ const DashboardView = {
               <span class="badge" :class="backupBadgeClass(hosting.backup_state)">
                 <i class="bi me-1" :class="backupIcon(hosting.backup_state)" aria-hidden="true"></i>{{ backupText(hosting) }}
               </span>
-              <span v-if="hosting.disk.state !== 'ok'" class="badge" :class="hosting.disk.state === 'full' ? 'bg-danger' : 'bg-warning'">
+              <span v-if="hosting.disk && hosting.disk.state !== 'ok'" class="badge" :class="hosting.disk.state === 'full' ? 'bg-danger' : 'bg-warning'">
                 <i class="bi me-1" :class="hosting.disk.state === 'full' ? 'bi-exclamation-octagon-fill' : 'bi-exclamation-triangle-fill'" aria-hidden="true"></i>{{ hosting.disk.state === 'full' ? 'Disk >= 95%' : 'Disk >= 80%' }}
               </span>
             </div>
-            <div class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 320px;">
+            <div v-if="hosting.disk" class="d-flex align-items-center gap-2 flex-grow-1" style="max-width: 320px;">
               <span class="small ef-mono text-nowrap">Disk: {{ hosting.disk.used_mb }}/{{ hosting.disk.limit_mb }} MB</span>
               <div
                 class="progress flex-grow-1"
@@ -215,31 +246,31 @@ const DashboardView = {
         <div class="row g-3 mb-4" v-if="summary.hero.tests_taken > 0">
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h6 class="mb-3">Score Trend (%)</h6>
+              <h2 class="h6 mb-3">Score Trend (%)</h2>
               <div style="height: 240px;"><canvas ref="trendCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h6 class="mb-3">Accuracy by Subject (%)</h6>
+              <h2 class="h6 mb-3">Accuracy by Subject (%)</h2>
               <div style="height: 240px;"><canvas ref="subjectCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h6 class="mb-3">Time per Question vs Ideal (sec)</h6>
+              <h2 class="h6 mb-3">Time per Question vs Ideal (sec)</h2>
               <div style="height: 220px;"><canvas ref="timeCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h6 class="mb-3">Response Breakdown</h6>
+              <h2 class="h6 mb-3">Response Breakdown</h2>
               <div style="height: 220px;"><canvas ref="donutCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-12" v-if="summary.charts.difficulty_accuracy && summary.charts.difficulty_accuracy.length">
             <div class="ef-card">
-              <h6 class="mb-3">Accuracy by Difficulty</h6>
+              <h2 class="h6 mb-3">Accuracy by Difficulty</h2>
               <div class="row g-3">
                 <div class="col-md-4" v-for="d in summary.charts.difficulty_accuracy" :key="d.difficulty">
                   <div class="d-flex justify-content-between small mb-1">
@@ -262,7 +293,7 @@ const DashboardView = {
         <!-- Empty State if no tests taken -->
         <div v-else class="ef-card text-center py-5 mb-4">
           <i class="bi bi-bar-chart-line fs-1 text-muted d-block mb-2"></i>
-          <h5>No Completed Tests Yet</h5>
+          <h2 class="h5">No Completed Tests Yet</h2>
           <p class="text-muted mb-3">Take your first mock test to see score trends, subject accuracy, and pacing insights.</p>
           <router-link to="/take-test" class="btn btn-ef-primary">Go to Take Test</router-link>
         </div>
@@ -271,7 +302,7 @@ const DashboardView = {
         <div class="row g-3">
           <div class="col-lg-5">
             <div class="ef-card h-100">
-              <h6 class="mb-2">90-Day Study Activity</h6>
+              <h2 class="h6 mb-2">90-Day Study Activity</h2>
               <p class="text-muted small mb-3">Each square represents one day of practice.</p>
               <div class="ef-heatmap">
                 <div
@@ -286,7 +317,7 @@ const DashboardView = {
           </div>
           <div class="col-lg-7">
             <div class="ef-card h-100">
-              <h6 class="mb-3">Recent Attempts</h6>
+              <h2 class="h6 mb-3">Recent Attempts</h2>
               <div v-if="summary.recent_attempts.length === 0" class="text-muted small">No attempts recorded yet.</div>
               <div v-else class="table-responsive">
                 <table class="table table-sm align-middle mb-0">
@@ -327,7 +358,7 @@ const DashboardView = {
         <div class="ef-modal-card shadow-lg" style="max-width: 780px;">
           <div class="d-flex justify-content-between align-items-center mb-3">
             <div>
-              <h5 class="mb-0">{{ deepAnalysis.attempt.exam_title }} — Deep Analysis</h5>
+              <h2 class="h5 mb-0">{{ deepAnalysis.attempt.exam_title }} — Deep Analysis</h2>
               <small class="text-muted">Ideal pace: {{ deepAnalysis.ideal_sec_per_q }}s / question</small>
             </div>
             <button class="btn-close" @click="deepAnalysis = null"></button>
@@ -434,13 +465,46 @@ const DashboardView = {
     async function loadHostingCard() {
       if (!store.user || !store.user.is_admin) return;
       try {
-        const res = await api.get("/api/admin/hosting");
-        hosting.value = res;
-        store.hostingStatus = res;
-        if (!quickExpiryDate.value) {
-          quickExpiryDate.value = addDaysIso(res.extend_days || 30);
+        await store.refreshAdminPinStatus();
+        if (store.adminPin.unlocked) {
+          const res = await api.get("/api/admin/hosting");
+          hosting.value = res;
+          store.hostingStatus = res;
+          if (!quickExpiryDate.value) {
+            quickExpiryDate.value = addDaysIso(res.extend_days || 30);
+          }
+        } else {
+          const rem = await api.get("/api/admin/hosting/reminder");
+          const cardObj = Object.assign({ _reminderOnly: true }, rem);
+          hosting.value = cardObj;
+          store.hostingReminder = rem;
+          store.hostingStatus = cardObj;
         }
       } catch (_) {}
+    }
+
+    async function unlockAndRun(actionName) {
+      const ok = await store.promptAdminPinUnlock();
+      if (!ok) return;
+      await loadHostingCard();
+      if (actionName === "extend_url") {
+        window.open(hosting.value?.extend_url || "https://www.pythonanywhere.com/", "_blank", "noopener,noreferrer");
+      } else if (actionName === "extended_modal") {
+        openExtendModal();
+      } else if (actionName === "ics") {
+        await downloadProtectedHosting("/api/admin/hosting/calendar.ics", "examforge-hosting.ics");
+      } else if (actionName === "backup") {
+        await downloadProtectedHosting("/api/admin/backup/full", "examforge-full-backup.zip", true);
+      }
+    }
+
+    async function downloadProtectedHosting(url, filename, refreshAfter = false) {
+      try {
+        const downloaded = await api.downloadProtected(url, filename);
+        if (downloaded && refreshAfter) onBackupClick();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
     }
 
     async function saveQuickExpiry() {
@@ -643,17 +707,20 @@ const DashboardView = {
     }
 
     const onThemeChange = () => renderCharts();
+    const onAdminLocked = () => loadHostingCard();
     onMounted(() => {
       load();
       loadHostingCard();
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("ef-theme-change", onThemeChange);
+        window.addEventListener("ef-admin-locked", onAdminLocked);
       }
     });
     onUnmounted(() => {
       destroyCharts();
       if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
         window.removeEventListener("ef-theme-change", onThemeChange);
+        window.removeEventListener("ef-admin-locked", onAdminLocked);
       }
     });
 
@@ -674,6 +741,8 @@ const DashboardView = {
       openExtendModal,
       submitExtended,
       onBackupClick,
+      unlockAndRun,
+      downloadProtectedHosting,
       goalPct,
       trendCanvas,
       subjectCanvas,

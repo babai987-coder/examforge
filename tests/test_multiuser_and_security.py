@@ -47,6 +47,12 @@ def test_invite_code_auth_bcrypt_and_admin_bootstrap(app, anon_client):
         assert u.password_hash != "adminpass123"
         assert u.password_hash.startswith("$2")
 
+    # Set & unlock runtime Admin PIN before calling PIN-protected admin routes
+    import secrets as _sec
+
+    rand_pin = f"{_sec.randbelow(900000) + 100000}"
+    assert anon_client.post("/api/admin/pin/set", json={"new_pin": rand_pin, "account_password": "adminpass123"}).status_code == 200
+
     # Admin regenerates invite code
     regen = anon_client.post("/api/admin/invite-code/regenerate", json={})
     assert regen.status_code == 200

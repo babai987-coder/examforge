@@ -67,11 +67,21 @@ const EfModal = {
       }
     }
 
+    function onWindowEscape(e) {
+      if (props.open && e.key === "Escape") {
+        e.preventDefault();
+        emit("close");
+      }
+    }
+
     watch(
       () => props.open,
       async (isOpen) => {
         if (isOpen) {
           previousFocus = typeof document !== "undefined" ? document.activeElement : null;
+          if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+            window.addEventListener("keydown", onWindowEscape);
+          }
           await nextTick();
           const focusables = getFocusable();
           if (focusables.length > 0 && typeof focusables[0].focus === "function") {
@@ -79,14 +89,22 @@ const EfModal = {
           } else if (cardRef.value && typeof cardRef.value.focus === "function") {
             cardRef.value.focus();
           }
-        } else if (previousFocus && typeof previousFocus.focus === "function") {
-          previousFocus.focus();
-          previousFocus = null;
+        } else {
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("keydown", onWindowEscape);
+          }
+          if (previousFocus && typeof previousFocus.focus === "function") {
+            previousFocus.focus();
+            previousFocus = null;
+          }
         }
       }
     );
 
     onUnmounted(() => {
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("keydown", onWindowEscape);
+      }
       if (previousFocus && typeof previousFocus.focus === "function") {
         previousFocus.focus();
       }

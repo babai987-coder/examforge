@@ -69,12 +69,15 @@ Free PythonAnywhere accounts disable web apps roughly every 3 months (or monthly
 
 - Set `PARSE_EXECUTOR=thread` (or `inline` for single-worker environments where process pools are restricted) and `MAX_TOTAL_STORAGE_MB=450` in `.env` so the 512 MB free disk quota never fills unexpectedly.
 - Open the **Dashboard** (or **Admin -> Hosting & Backups**) to set your PythonAnywhere expiry date, subscribe to an `.ics` calendar reminder, and download one-click **Full Backup ZIPs** (`examforge.db` + `uploads/` + `RESTORE.txt`).
-- You can also promote/demote admins or check hosting status from the CLI:
+- You can also promote/demote admins, configure hosting, or set/reset your Admin PIN from the CLI (do not put your PIN in the repo or `.env`):
   ```bash
   flask make-admin <username>
   flask remove-admin <username>
   flask hosting-status
   flask set-hosting --provider pythonanywhere --expiry 2026-12-31 --extend-url https://www.pythonanywhere.com/user/<name>/webapps/
+  cd ~/examforge && source .venv/bin/activate && FLASK_APP=wsgi:app flask set-admin-pin
+  # Emergency console reset if you forget the Admin PIN:
+  cd ~/examforge && source .venv/bin/activate && FLASK_APP=wsgi:app flask clear-admin-pin
   ```
 
 ## How to Use

@@ -91,11 +91,22 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
             page = ctx_adm.new_page()
             _signup_user(page, base_url, "admin_user", "AdminStrong123!")
 
-            # Admin nav item is visible; card starts in UNSET state
+            # Admin nav item is visible; Dashboard card starts locked in compact reminder state
             page.wait_for_selector("aside .ef-nav-item:has-text('Admin')", timeout=10000)
             region = page.locator("[role='region'][aria-label='Hosting and Backups']")
             region.wait_for(state="visible", timeout=10000)
-            assert region.locator("text=Set your hosting expiry date").is_visible()
+            assert region.locator("text=Hosting state: unset").is_visible()
+
+            # Unlock via PIN setup modal so full Hosting card & /admin actions become active
+            import secrets as _sec
+            rand_pin = f"{_sec.randbelow(900000) + 100000}"
+            region.locator("button:has-text(\"I've extended it\")").click()
+            page.wait_for_selector("#efPinCreate1", timeout=5000)
+            page.fill("#efPinCreate1", rand_pin)
+            page.fill("#efPinCreate2", rand_pin)
+            page.fill("#efPinAcctPw", "AdminStrong123!")
+            page.locator("#efPinSubmitBtn").click()
+            page.wait_for_selector("text=Set your hosting expiry date", timeout=8000)
             _assert_zero_axe(axe, page, "dashboard_hosting_unset_light", "[aria-label='Hosting and Backups']")
 
             # Cycle through +20 (ok), +4 (soon), +1 (urgent), -2 (overdue) via API
@@ -165,7 +176,7 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
 
             # .ics download
             with page.expect_download() as ics_dl_info:
-                region.locator("a:has-text('Add to calendar')").click()
+                region.locator("button:has-text('Add to calendar')").click()
             ics_dl = ics_dl_info.value
             ics_path = Path(ics_dl.path())
             ics_txt = ics_path.read_text(encoding="utf-8")
@@ -174,7 +185,7 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
 
             # Full backup ZIP download, unzip, and verify
             with page.expect_download() as zip_dl_info:
-                region.locator("a:has-text('Download full backup')").click()
+                region.locator("button:has-text('Download full backup')").click()
             zip_dl = zip_dl_info.value
             zip_path = Path(zip_dl.path())
             with zipfile.ZipFile(zip_path, "r") as zf:

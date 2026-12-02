@@ -52,7 +52,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -547,6 +547,53 @@ def create_app(test_config: dict | None = None) -> Flask:
             tz_name=get_admin_timezone_name(),
         )
         click.echo(f"Hosting updated: provider={st['provider']}, expiry={st['expiry_date'] or 'unset'}, state={st['state']}")
+
+    @app.cli.command("set-admin-pin")
+    def cli_set_admin_pin():
+        """Set or replace the Admin PIN interactively via hidden getpass prompt."""
+        import getpass
+        from services.admin_pin import (
+            compute_ip_hash,
+            hash_pin,
+            record_admin_audit,
+            reset_all_pin_attempts,
+            revoke_unlock,
+            set_stored_pin_hash,
+            validate_pin_rules,
+        )
+
+        p1 = getpass.getpass("Enter new Admin PIN (4-12 chars; 6+ digits recommended): ")
+        p2 = getpass.getpass("Confirm new Admin PIN: ")
+        if p1 != p2:
+            click.echo("Error: PINs did not match.", err=True)
+            raise SystemExit(1)
+        ok, err_msg = validate_pin_rules(p1)
+        if not ok:
+            click.echo(f"Error: {err_msg}", err=True)
+            raise SystemExit(1)
+
+        set_stored_pin_hash(hash_pin(p1))
+        revoke_unlock(all_users=True)
+        reset_all_pin_attempts()
+        record_admin_audit(None, "set", compute_ip_hash("cli"), True)
+        click.echo("Admin PIN updated. All active admin unlocks have been cleared.")
+
+    @app.cli.command("clear-admin-pin")
+    def cli_clear_admin_pin():
+        """Emergency console reset: remove the Admin PIN and revoke active unlocks."""
+        from services.admin_pin import (
+            clear_stored_pin_hash,
+            compute_ip_hash,
+            record_admin_audit,
+            reset_all_pin_attempts,
+            revoke_unlock,
+        )
+
+        clear_stored_pin_hash()
+        revoke_unlock(all_users=True)
+        reset_all_pin_attempts()
+        record_admin_audit(None, "clear", compute_ip_hash("cli"), True)
+        click.echo("Admin PIN cleared and all active unlocks revoked.")
 
     return app
 

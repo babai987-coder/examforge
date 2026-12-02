@@ -1383,6 +1383,7 @@ const TakeTestView = {
       const qs = reviewDraft.value.questions;
       const nextNum = qs.length ? qs[qs.length - 1].number + 1 : 1;
       qs.push({
+        _uid: `blank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         number: nextNum,
         question_type: "single_correct",
         text: "",
@@ -1399,6 +1400,7 @@ const TakeTestView = {
       const qs = reviewDraft.value.questions;
       const nextNum = qs.length ? qs[qs.length - 1].number + 1 : 1;
       qs.push({
+        _uid: `blank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         number: nextNum,
         question_type: "single_correct",
         text: `Snapshot Question ${nextNum}`,

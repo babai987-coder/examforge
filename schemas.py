@@ -526,3 +526,17 @@ class AlignKeySchema(BaseModel):
     raw_entries: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
     preview: bool = False
     mark_verified: bool = True
+
+
+class AdminPinUnlockSchema(BaseModel):
+    pin: str = Field(default="", max_length=64)
+
+
+class AdminPinSetSchema(BaseModel):
+    new_pin: str = Field(default="", max_length=64)
+    account_password: str = Field(default="", max_length=200)
+
+
+class AdminPinChangeSchema(BaseModel):
+    current_pin: str = Field(default="", max_length=64)
+    new_pin: str = Field(default="", max_length=64)

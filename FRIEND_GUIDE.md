@@ -35,3 +35,6 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - ExamForge keeps your exam diagrams/page snapshots on your device in **Settings -> Device storage** so the site stays fast and light.
 - Export a backup ZIP from **Settings** every few weeks—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local images.
 
+## 7. Server Admin PIN (Site Owner Only)
+- If you host your own ExamForge instance as Admin, protect the **Admin** console by running `cd ~/examforge && source .venv/bin/activate && FLASK_APP=wsgi:app flask set-admin-pin` on the server (or clearing a forgotten PIN via `flask clear-admin-pin`). Never share your Admin PIN or save it in `.env` or the repository.
+

@@ -40,7 +40,7 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "7b4e91c2a304"
+BACKUP_SCHEMA_REVISION = "a3c9e41b8d20"
 
 
 @bp.get("/api/backup/export")

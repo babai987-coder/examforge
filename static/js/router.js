@@ -17,3 +17,20 @@ const router = VueRouter.createRouter({
   routes,
 });
 
+router.beforeEach(async (to, from) => {
+  if (to.path === "/admin" && typeof store !== "undefined" && store.user && store.user.is_admin) {
+    await store.refreshAdminPinStatus();
+    if (!store.adminPin.unlocked) {
+      const cameFromMatched = Array.isArray(from.matched) && from.matched.length > 0 && from.path !== "/admin";
+      if (cameFromMatched) {
+        const ok = await store.promptAdminPinUnlock();
+        if (!ok) return false;
+      } else {
+        // Direct URL load on #/admin renders the locked Admin gate card and prompts the PIN modal automatically
+        store.promptAdminPinUnlock();
+      }
+    }
+  }
+  return true;
+});
+

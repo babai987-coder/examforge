@@ -96,7 +96,7 @@ def test_user_backup_manifest_v2_and_roundtrip_500char_and_device_assets(client,
 
     manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     assert manifest["manifest_version"] == 2
-    assert manifest["schema_revision"] == "7b4e91c2a304"
+    assert manifest["schema_revision"] == "a3c9e41b8d20"
     assert manifest["counts"]["exams"] >= 1
     assert manifest["counts"]["assets"] == 1
 
@@ -200,16 +200,22 @@ def test_backup_rejects_future_manifest_and_accepts_legacy_v1(client):
 
 def test_admin_full_backup_manifest_v2(client, app):
     """Admin full server backup ZIP includes manifest_version=2 and schema_revision."""
+    import secrets
+    from services.admin_pin import hash_pin, set_stored_pin_hash
+
     me = client.get("/api/auth/me").get_json()["user"]
+    rand_pin = f"{secrets.randbelow(900000) + 100000}"
     with app.app_context():
         u = User.query.filter_by(id=me["id"]).first()
         u.is_admin = True
         db.session.commit()
+        set_stored_pin_hash(hash_pin(rand_pin))
 
+    assert client.post("/api/admin/pin/unlock", json={"pin": rand_pin}).status_code == 200
     res = client.get("/api/admin/backup/full")
     assert res.status_code == 200
     zf = zipfile.ZipFile(io.BytesIO(res.data))
     assert "manifest.json" in zf.namelist()
     manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     assert manifest["manifest_version"] == 2
-    assert manifest["schema_revision"] == "7b4e91c2a304"
+    assert manifest["schema_revision"] == "a3c9e41b8d20"

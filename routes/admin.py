@@ -12,6 +12,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, send_file,
 from flask_login import current_user
 
 from models import (
+    AdminAudit,
     Asset,
     Attempt,
     ErrorEntry,
@@ -25,8 +26,31 @@ from models import (
     db,
 )
 from schemas import (
+    AdminPinChangeSchema,
+    AdminPinSetSchema,
+    AdminPinUnlockSchema,
     HostingExtendedSchema,
     HostingUpdateSchema,
+)
+from services.admin_pin import (
+    ADMIN_UNLOCK_COOKIE,
+    MAX_LIFETIME_SEC,
+    IDLE_TIMEOUT_SEC,
+    clear_unlock_cookie,
+    compute_ip_hash,
+    create_unlock,
+    format_mm_ss,
+    get_lockout_state,
+    get_stored_pin_hash,
+    get_unlock_state,
+    hash_pin,
+    record_admin_audit,
+    record_pin_attempt,
+    revoke_unlock,
+    set_stored_pin_hash,
+    set_unlock_cookie,
+    validate_pin_rules,
+    verify_pin_constant_time,
 )
 from services.backup import create_safe_snapshot
 from services.hosting import (
@@ -40,6 +64,7 @@ from services.hosting import (
 from routes.helpers import (
     APP_VERSION,
     _get_or_init_invite_code,
+    admin_pin_required,
     admin_required,
 )
 
@@ -47,7 +72,7 @@ bp = Blueprint('admin', __name__)
 
 
 @bp.get("/api/admin/users")
-@admin_required
+@admin_pin_required
 def admin_list_users():
     users = User.query.order_by(User.created_at.asc()).all()
     return jsonify({
@@ -56,7 +81,7 @@ def admin_list_users():
     })
 
 @bp.post("/api/admin/users/<int:uid>/toggle")
-@admin_required
+@admin_pin_required
 def admin_toggle_user(uid: int):
     u = db.session.get(User, uid)
     if not u:
@@ -68,7 +93,7 @@ def admin_toggle_user(uid: int):
     return jsonify({"user": u.to_dict(current_app.config["STORAGE_QUOTA_BYTES"])})
 
 @bp.delete("/api/admin/users/<int:uid>")
-@admin_required
+@admin_pin_required
 def admin_delete_user(uid: int):
     u = db.session.get(User, uid)
     if not u:
@@ -87,13 +112,14 @@ def admin_delete_user(uid: int):
     Exam.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     Setting.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ParseJob.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    revoke_unlock(user_id=u.id)
     db.session.delete(u)
     db.session.commit()
     shutil.rmtree(Path(current_app.config["UPLOAD_FOLDER"]) / str(uid), ignore_errors=True)
     return jsonify({"deleted": True})
 
 @bp.post("/api/admin/users/<int:uid>/reset-password")
-@admin_required
+@admin_pin_required
 def admin_reset_password(uid: int):
     u = db.session.get(User, uid)
     if not u:
@@ -101,18 +127,19 @@ def admin_reset_password(uid: int):
     temp_pw = secrets.token_urlsafe(9)
     u.set_password(temp_pw)
     u.must_change_password = True
+    revoke_unlock(user_id=u.id)
     db.session.commit()
     return jsonify({"username": u.username, "temporary_password": temp_pw})
 
 @bp.post("/api/admin/invite-code/regenerate")
-@admin_required
+@admin_pin_required
 def admin_regen_invite():
     new_code = f"EF-{secrets.token_urlsafe(6).upper()}"
     Setting.set_many(None, {"invite_code": new_code})
     return jsonify({"invite_code": new_code})
 
 @bp.get("/api/admin/backup")
-@admin_required
+@admin_pin_required
 def admin_download_backup():
     db_file = Path(current_app.config["DB_FILE_PATH"])
     if not db_file.exists():
@@ -139,14 +166,31 @@ def _build_admin_hosting_payload() -> dict:
     return data
 
 
-@bp.get("/api/admin/hosting")
+@bp.get("/api/admin/hosting/reminder")
 @admin_required
+def admin_get_hosting_reminder():
+    """Minimal 4-field reminder status safe for admins before PIN unlock."""
+    data = get_hosting_status(
+        upload_root=current_app.config["UPLOAD_FOLDER"],
+        max_total_storage_mb=int(current_app.config.get("MAX_TOTAL_STORAGE_MB", 450)),
+        tz_name=get_admin_timezone_name(),
+    )
+    return jsonify({
+        "state": data["state"],
+        "days_left": data["days_left"],
+        "backup_state": data["backup_state"],
+        "disk_state": data["disk"]["state"],
+    })
+
+
+@bp.get("/api/admin/hosting")
+@admin_pin_required
 def admin_get_hosting():
     return jsonify(_build_admin_hosting_payload())
 
 
 @bp.put("/api/admin/hosting")
-@admin_required
+@admin_pin_required
 def admin_put_hosting():
     raw = request.get_json(silent=True) or {}
     body = HostingUpdateSchema.model_validate(raw)
@@ -160,7 +204,7 @@ def admin_put_hosting():
 
 
 @bp.post("/api/admin/hosting/extended")
-@admin_required
+@admin_pin_required
 def admin_mark_hosting_extended():
     raw = request.get_json(silent=True) or {}
     body = HostingExtendedSchema.model_validate(raw)
@@ -172,7 +216,7 @@ def admin_mark_hosting_extended():
 
 
 @bp.get("/api/admin/hosting/calendar.ics")
-@admin_required
+@admin_pin_required
 def admin_hosting_calendar_ics():
     status = get_hosting_status(
         upload_root=current_app.config["UPLOAD_FOLDER"],
@@ -191,7 +235,7 @@ def admin_hosting_calendar_ics():
 
 
 @bp.get("/api/admin/backup/full")
-@admin_required
+@admin_pin_required
 def admin_download_full_backup():
     gen = stream_full_backup_zip(
         app_version=APP_VERSION,
@@ -208,6 +252,167 @@ def admin_download_full_backup():
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@bp.get("/api/admin/pin/status")
+@admin_required
+def admin_pin_status():
+    ip_hash = compute_ip_hash()
+    pin_set = bool(get_stored_pin_hash())
+    st = get_unlock_state(current_user.id, request.cookies.get(ADMIN_UNLOCK_COOKIE), slide=False)
+    lock = get_lockout_state(current_user.id, ip_hash)
+    return jsonify({
+        "pin_set": pin_set,
+        "unlocked": st["unlocked"],
+        "unlock_expires_in": st["unlock_expires_in"],
+        "locked_out_for": lock["locked_for"],
+    })
+
+
+@bp.post("/api/admin/pin/unlock")
+@admin_required
+def admin_pin_unlock():
+    body = AdminPinUnlockSchema.model_validate(request.get_json(silent=True) or {})
+    ip_hash = compute_ip_hash()
+    stored_hash = get_stored_pin_hash()
+    lock = get_lockout_state(current_user.id, ip_hash)
+
+    if lock["locked_for"] > 0:
+        verify_pin_constant_time(body.pin, stored_hash)
+        record_admin_audit(current_user.id, "unlock", ip_hash, False)
+        return jsonify({
+            "error": f"Too many attempts. Try again in {format_mm_ss(lock['locked_for'])}.",
+            "locked_out_for": lock["locked_for"],
+            "code": "admin_pin_locked",
+        }), 429
+
+    if not stored_hash:
+        verify_pin_constant_time(body.pin, None)
+        return jsonify({
+            "error": "No admin PIN is set yet. Create your admin PIN first.",
+            "pin_set": False,
+        }), 400
+
+    if not verify_pin_constant_time(body.pin, stored_hash):
+        record_pin_attempt(current_user.id, ip_hash, False)
+        new_lock = get_lockout_state(current_user.id, ip_hash)
+        record_admin_audit(current_user.id, "unlock", ip_hash, False)
+        if new_lock["locked_for"] > 0:
+            return jsonify({
+                "error": f"Too many attempts. Try again in {format_mm_ss(new_lock['locked_for'])}.",
+                "locked_out_for": new_lock["locked_for"],
+                "code": "admin_pin_locked",
+            }), 429
+        return jsonify({
+            "error": f"Incorrect PIN. {new_lock['attempts_left']} attempts left.",
+            "attempts_left": new_lock["attempts_left"],
+        }), 401
+
+    record_pin_attempt(current_user.id, ip_hash, True)
+    raw_token = create_unlock(current_user.id)
+    record_admin_audit(current_user.id, "unlock", ip_hash, True)
+    resp = jsonify({
+        "pin_set": True,
+        "unlocked": True,
+        "unlock_expires_in": min(IDLE_TIMEOUT_SEC, MAX_LIFETIME_SEC),
+        "locked_out_for": 0,
+    })
+    set_unlock_cookie(resp, raw_token)
+    return resp
+
+
+@bp.post("/api/admin/pin/lock")
+@admin_required
+def admin_pin_lock():
+    ip_hash = compute_ip_hash()
+    revoke_unlock(user_id=current_user.id)
+    record_admin_audit(current_user.id, "lock", ip_hash, True)
+    resp = jsonify({"unlocked": False})
+    clear_unlock_cookie(resp)
+    return resp
+
+
+@bp.post("/api/admin/pin/set")
+@admin_required
+def admin_pin_set():
+    ip_hash = compute_ip_hash()
+    if get_stored_pin_hash():
+        return jsonify({"error": "An admin PIN is already configured. Use Change PIN instead."}), 409
+
+    body = AdminPinSetSchema.model_validate(request.get_json(silent=True) or {})
+    if not current_user.check_password(body.account_password or ""):
+        record_admin_audit(current_user.id, "set", ip_hash, False)
+        return jsonify({"error": "Account password is incorrect."}), 401
+
+    ok, err_msg = validate_pin_rules(body.new_pin, usernames=[current_user.username])
+    if not ok:
+        return jsonify({"error": err_msg}), 400
+
+    set_stored_pin_hash(hash_pin(body.new_pin))
+    revoke_unlock(all_users=True)
+    record_pin_attempt(current_user.id, ip_hash, True)
+    raw_token = create_unlock(current_user.id)
+    record_admin_audit(current_user.id, "set", ip_hash, True)
+    resp = jsonify({
+        "pin_set": True,
+        "unlocked": True,
+        "unlock_expires_in": min(IDLE_TIMEOUT_SEC, MAX_LIFETIME_SEC),
+        "locked_out_for": 0,
+    })
+    set_unlock_cookie(resp, raw_token)
+    return resp
+
+
+@bp.post("/api/admin/pin/change")
+@admin_pin_required
+def admin_pin_change():
+    body = AdminPinChangeSchema.model_validate(request.get_json(silent=True) or {})
+    ip_hash = compute_ip_hash()
+    stored_hash = get_stored_pin_hash()
+    lock = get_lockout_state(current_user.id, ip_hash)
+
+    if lock["locked_for"] > 0:
+        verify_pin_constant_time(body.current_pin, stored_hash)
+        record_admin_audit(current_user.id, "change", ip_hash, False)
+        return jsonify({
+            "error": f"Too many attempts. Try again in {format_mm_ss(lock['locked_for'])}.",
+            "locked_out_for": lock["locked_for"],
+            "code": "admin_pin_locked",
+        }), 429
+
+    if not verify_pin_constant_time(body.current_pin, stored_hash):
+        record_pin_attempt(current_user.id, ip_hash, False)
+        new_lock = get_lockout_state(current_user.id, ip_hash)
+        record_admin_audit(current_user.id, "change", ip_hash, False)
+        if new_lock["locked_for"] > 0:
+            return jsonify({
+                "error": f"Too many attempts. Try again in {format_mm_ss(new_lock['locked_for'])}.",
+                "locked_out_for": new_lock["locked_for"],
+                "code": "admin_pin_locked",
+            }), 429
+        return jsonify({
+            "error": f"Incorrect PIN. {new_lock['attempts_left']} attempts left.",
+            "attempts_left": new_lock["attempts_left"],
+        }), 401
+
+    ok, err_msg = validate_pin_rules(body.new_pin, usernames=[current_user.username])
+    if not ok:
+        return jsonify({"error": err_msg}), 400
+
+    set_stored_pin_hash(hash_pin(body.new_pin))
+    revoke_unlock(all_users=True)
+    record_pin_attempt(current_user.id, ip_hash, True)
+    record_admin_audit(current_user.id, "change", ip_hash, True)
+    resp = jsonify({"changed": True, "unlocked": False})
+    clear_unlock_cookie(resp)
+    return resp
+
+
+@bp.get("/api/admin/security-log")
+@admin_pin_required
+def admin_security_log():
+    rows = AdminAudit.query.order_by(AdminAudit.at.desc(), AdminAudit.id.desc()).limit(50).all()
+    return jsonify({"logs": [r.to_dict() for r in rows]})
 
 # ------------------------------------------------------------------
 # Diagnostics & PDF Import

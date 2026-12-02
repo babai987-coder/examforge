@@ -23,7 +23,9 @@ from tests.conftest import CSRFClient
 
 
 def _register_admin_and_user(app):
-    """Register one admin ('admin_user') and one regular user ('alice')."""
+    """Register one admin ('admin_user'), set & unlock a random PIN, and register ('alice')."""
+    import secrets
+
     admin_c = CSRFClient(app.test_client())
     r1 = admin_c.post(
         "/api/auth/register",
@@ -31,6 +33,10 @@ def _register_admin_and_user(app):
     )
     assert r1.status_code == 201
     assert r1.get_json()["user"]["is_admin"] is True
+
+    rand_pin = f"{secrets.randbelow(900000) + 100000}"
+    pin_res = admin_c.post("/api/admin/pin/set", json={"new_pin": rand_pin, "account_password": "AdminPass123!"})
+    assert pin_res.status_code == 200
 
     user_c = CSRFClient(app.test_client())
     r2 = user_c.post(
@@ -212,9 +218,15 @@ def test_full_backup_zip_streaming_200mb_low_ram_and_completion_only_timestamp(a
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:
-        # Obtain authenticated session cookie from test client and copy into urllib request
-        cookies = admin_c.raw.get_cookie("session")
-        headers = {"Cookie": f"session={cookies.value}"} if cookies else {}
+        # Obtain authenticated session & admin unlock cookies from test client and copy into urllib request
+        sess_c = admin_c.raw.get_cookie("session")
+        pin_c = admin_c.raw.get_cookie("ef_admin_unlock")
+        cookie_parts = []
+        if sess_c:
+            cookie_parts.append(f"session={sess_c.value}")
+        if pin_c:
+            cookie_parts.append(f"ef_admin_unlock={pin_c.value}")
+        headers = {"Cookie": "; ".join(cookie_parts)} if cookie_parts else {}
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/admin/backup/full", headers=headers)
         with urllib.request.urlopen(req, timeout=15) as resp:
             _first_chunk = resp.read(16384)

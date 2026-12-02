@@ -7,10 +7,11 @@ import secrets
 from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import Flask, jsonify, session
+from flask import Flask, jsonify, request, session
 from flask_login import current_user, login_required
 
 from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, utcnow
+from services.admin_pin import ADMIN_UNLOCK_COOKIE, get_stored_pin_hash, get_unlock_state
 from services.analytics import compute_next_review_at
 from services.grading import (
     TYPED_QUESTION_TYPES,
@@ -19,7 +20,7 @@ from services.grading import (
     resolve_question_marks,
 )
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -229,6 +230,25 @@ def admin_required(fn):
     def wrapper(*args, **kwargs):
         if not current_user.is_admin:
             return jsonify({"error": "Only the administrator can perform this action."}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def admin_pin_required(fn):
+    @wraps(fn)
+    @login_required
+    def wrapper(*args, **kwargs):
+        if not current_user.is_admin:
+            return jsonify({"error": "Only the administrator can perform this action."}), 403
+        raw_tok = request.cookies.get(ADMIN_UNLOCK_COOKIE)
+        st = get_unlock_state(current_user.id, raw_tok, slide=True)
+        if not st["unlocked"]:
+            pin_set = bool(get_stored_pin_hash())
+            return jsonify({
+                "code": "admin_locked",
+                "error": "Admin PIN unlock required.",
+                "pin_set": pin_set,
+            }), 423
         return fn(*args, **kwargs)
     return wrapper
 

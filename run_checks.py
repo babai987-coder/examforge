@@ -18,7 +18,7 @@ def main() -> int:
                 (
                     'const fs=require("fs"),vm=require("vm");'
                     'const files=["static/js/api.js","static/js/localdb.js","static/js/store.js","static/components/EfModal.js",'
-                    '"static/components/EfAsset.js","static/components/DashboardView.js","static/components/TakeTestView.js",'
+                    '"static/components/EfPinModal.js","static/components/EfAsset.js","static/components/DashboardView.js","static/components/TakeTestView.js",'
                     '"static/components/ExamRunnerView.js","static/components/SolutionsView.js",'
                     '"static/components/ErrorNotebookView.js","static/components/HelpView.js","static/components/SettingsView.js",'
                     '"static/components/NotFoundView.js","static/components/AdminView.js",'
@@ -26,10 +26,10 @@ def main() -> int:
                     'const ctx=vm.createContext({window:{matchMedia:()=>({matches:false,addEventListener:()=>{}}),addEventListener:()=>{},dispatchEvent:()=>{}},'
                     'document:{documentElement:{setAttribute:()=>{},classList:{add:()=>{},remove:()=>{}}}},localStorage:{getItem:()=>null,setItem:()=>{}},'
                     'Vue:{reactive:(o)=>o,computed:(f)=>f,ref:(v)=>({value:v}),watch:()=>{},createApp:()=>({component:()=>{},use:()=>{},mount:()=>{}}),onMounted:()=>{},onUnmounted:()=>{},nextTick:()=>Promise.resolve()},'
-                    'VueRouter:{createRouter:()=>({}),createWebHashHistory:()=>({}),useRoute:()=>({meta:{}}),useRouter:()=>({push:()=>{}})},'
+                    'VueRouter:{createRouter:()=>({beforeEach:()=>{}}),createWebHashHistory:()=>({}),useRoute:()=>({meta:{}}),useRouter:()=>({push:()=>{}})},'
                     'fetch:()=>Promise.resolve({ok:true,headers:{get:()=>"application/json"},json:()=>({})}),setTimeout:()=>{},clearTimeout:()=>{},setInterval:()=>{},clearInterval:()=>{}});'
                     'for(const f of files) vm.runInContext(fs.readFileSync(f,"utf8"),ctx,{filename:f});'
-                    'console.log("All 14 JS files verified.");'
+                    'console.log("All 15 JS files verified.");'
                 ),
             ],
         ),

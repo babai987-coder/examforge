@@ -666,3 +666,54 @@ class Asset(db.Model):
             "acked_at": self.acked_at.isoformat() if self.acked_at else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+class AdminPinAttempt(db.Model):
+    """Per-user and per-IP hashed attempt ledger for Admin PIN brute-force protection."""
+
+    __tablename__ = "admin_pin_attempts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    ip_hash = db.Column(db.String(64), nullable=False, index=True)
+    ok = db.Column(db.Boolean, nullable=False, default=False)
+    at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+
+class AdminUnlock(db.Model):
+    """Active single-session SHA-256 token hash for unlocked Admin access."""
+
+    __tablename__ = "admin_unlocks"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+
+
+class AdminAudit(db.Model):
+    """Security audit trail for Admin PIN events."""
+
+    __tablename__ = "admin_audit"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    action = db.Column(db.String(64), nullable=False, index=True)
+    ip_hash = db.Column(db.String(64), nullable=False, default="")
+    ok = db.Column(db.Boolean, nullable=False, default=True)
+    at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+    user = db.relationship("User", foreign_keys=[user_id], lazy=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "username": self.user.username if self.user else "cli",
+            "action": self.action,
+            "ip_hash_prefix": (self.ip_hash or "")[:12],
+            "ok": bool(self.ok),
+            "at": self.at.isoformat() if self.at else None,
+        }

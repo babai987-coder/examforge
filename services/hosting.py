@@ -461,7 +461,7 @@ def stream_full_backup_zip(
 
         manifest = {
             "manifest_version": 2,
-            "schema_revision": "7b4e91c2a304",
+            "schema_revision": "a3c9e41b8d20",
             "app_version": app_version,
             "date": now_dt.isoformat() + "Z",
             "created_at": now_dt.isoformat() + "Z",
