@@ -40,7 +40,7 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "1852ef034c16"
+BACKUP_SCHEMA_REVISION = "7b4e91c2a304"
 
 
 @bp.get("/api/backup/export")
@@ -215,6 +215,8 @@ def import_backup():
 
         if ed.get("marks_by_type"):
             exam.marks_by_type = validate_marks_by_type(ed.get("marks_by_type"))
+        if isinstance(ed.get("key_meta"), dict):
+            exam.key_meta = ed.get("key_meta")
         db.session.add(exam)
         db.session.flush()
         if ed.get("id"):
@@ -227,6 +229,7 @@ def import_backup():
             q = Question(
                 exam_id=exam.id,
                 number=int(qd.get("number", 1)),
+                source_number=int(qd["source_number"]) if qd.get("source_number") is not None else None,
                 question_type=qtype,
                 text=str(qd.get("text", "")),
                 image_path=_remap_img(qd.get("image_path")),
@@ -234,6 +237,7 @@ def import_backup():
                 is_snapshot=bool(qd.get("is_snapshot", False)),
                 option_label_style=str(qd.get("option_label_style") or "alpha"),
                 correct_option=qd.get("correct_option"),
+                answer_source=str(qd.get("answer_source") or "manual")[:40],
                 answer_kind=akind,
                 abs_tol=float(qd.get("abs_tol", 0.0) or 0.0),
                 rel_tol=float(qd.get("rel_tol", 0.0) or 0.0),

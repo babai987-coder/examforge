@@ -104,7 +104,12 @@ const ErrorNotebookView = {
           </div>
 
           <div class="fw-medium mb-2" style="white-space: pre-line;">
-            <strong>Q{{ err.question?.number }}.</strong> {{ err.question?.text }}
+            <strong>Q{{ err.question?.number }}.</strong>
+            <span
+              v-if="err.question?.source_number && err.question.source_number !== err.question.number"
+              class="badge bg-body-secondary text-body border ms-1 me-1"
+            >printed as Q{{ err.question.source_number }}</span>
+            {{ err.question?.text }}
           </div>
 
           <div class="row g-2 mb-2" v-if="questionOptionKeys(err.question).length > 0">

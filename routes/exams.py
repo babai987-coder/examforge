@@ -25,6 +25,7 @@ from models import (
 from schemas import (
     CHOICE_QUESTION_TYPES,
     AcceptAlternativeSchema,
+    AlignKeySchema,
     AnswerKeyGridSchema,
     PublishExamSchema,
     UpdateExamSchema,
@@ -43,6 +44,7 @@ from services.job_manager import (
     compute_sha256,
     recompute_user_storage,
 )
+from services.key_alignment import build_alignment_preview, entries_to_map
 from routes.helpers import (
     DURATION_MAP,
     finalize_expired_attempts,
@@ -89,6 +91,7 @@ def publish_exam():
         pdf_filename=payload.pdf_filename,
     )
     exam.marks_by_type = payload.marks_by_type
+    exam.key_meta = payload.key_meta or {}
     db.session.add(exam)
     db.session.flush()
 
@@ -97,6 +100,7 @@ def publish_exam():
         q = Question(
             exam_id=exam.id,
             number=qd.number,
+            source_number=qd.source_number if qd.source_number is not None else qd.number,
             question_type=qd.question_type,
             text=qd.text.strip() or f"Question {qd.number}",
             image_path=qd.image_path,
@@ -104,6 +108,7 @@ def publish_exam():
             is_snapshot=qd.is_snapshot,
             option_label_style=qd.option_label_style,
             correct_option=(qd.correct_option or "").strip() or None,
+            answer_source=qd.answer_source or "manual",
             answer_kind=qd.answer_kind or "text",
             abs_tol=float(qd.abs_tol or 0.0),
             rel_tol=float(qd.rel_tol or 0.0),
@@ -355,10 +360,13 @@ def apply_answer_key(exam_id: int):
         return jsonify({"error": "Test not found."}), 404
     answers: dict[int, str] = {}
 
+    uploaded_entries: list[dict] = []
+    source_is_pdf = False
     if request.is_json:
         body = AnswerKeyGridSchema.model_validate(request.get_json(silent=True) or {})
         answers = {int(k): v for k, v in body.answers.items()}
     elif "file" in request.files:
+        source_is_pdf = True
         file = request.files["file"]
         safe_name = secure_filename(file.filename or "answer_key.pdf")
         tmp_path = Path(current_app.config["UPLOAD_FOLDER"]) / str(current_user.id) / f"ak_{uuid.uuid4().hex[:8]}_{safe_name}"
@@ -366,7 +374,8 @@ def apply_answer_key(exam_id: int):
         file.save(str(tmp_path))
         try:
             active_q_count = len([q for q in exam.questions if q.deleted_at is None])
-            answers = PdfImporter.parse_answer_key_pdf(tmp_path, expected_count=active_q_count or None)
+            uploaded_entries = PdfImporter.parse_answer_key_entries_pdf(tmp_path, expected_count=active_q_count or None)
+            answers = entries_to_map(uploaded_entries)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         finally:
@@ -389,6 +398,7 @@ def apply_answer_key(exam_id: int):
                     q_obj.options,
                     had_numeric_labels=(q_obj.option_label_style == "numeric"),
                     question_number=q_num,
+                    allow_low_confidence=bool(q_obj.low_confidence),
                 )
                 if norm_val is not None:
                     normalized_answers[q_num] = norm_val
@@ -401,6 +411,7 @@ def apply_answer_key(exam_id: int):
     for q in exam.questions:
         if q.deleted_at is None and q.number in normalized_answers:
             q.correct_option = normalized_answers[q.number]
+            q.answer_source = "pdf_unverified" if source_is_pdf else "verified"
             if (q.question_type or "") in TYPED_QUESTION_TYPES:
                 had_acc = bool(q.accepted_answers)
                 parsed_ak = parse_answer_key_expression(
@@ -416,6 +427,17 @@ def apply_answer_key(exam_id: int):
                     q.answer_kind = parsed_ak["answer_kind"]
             updated += 1
 
+    if source_is_pdf and uploaded_entries:
+        km = dict(exam.key_meta or {})
+        km["raw_entries"] = uploaded_entries
+        km["strategy"] = km.get("strategy") or "BY_NUMBER"
+        km["unverified"] = True
+        exam.key_meta = km
+    elif not source_is_pdf:
+        km = dict(exam.key_meta or {})
+        km["unverified"] = False
+        exam.key_meta = km
+
     # Re-score ONLY non-retry submitted attempts and adjust ErrorEntry accordingly
     for att in exam.attempts:
         if att.status == "submitted" and not att.is_retry:
@@ -423,7 +445,129 @@ def apply_answer_key(exam_id: int):
             sync_error_entries_for_attempt(att, is_rescore=True)
 
     db.session.commit()
-    return jsonify({"updated_questions": updated, "answers": normalized_answers})
+    return jsonify({"updated_questions": updated, "answers": normalized_answers, "key_meta": exam.key_meta})
+
+
+@bp.post("/api/exams/<int:exam_id>/align-key")
+@login_required
+def align_exam_answer_key(exam_id: int):
+    """Preview or apply key alignment (BY_NUMBER vs POSITIONAL, global/range shifts, edits) to a published test."""
+    exam = Exam.query.filter_by(id=exam_id, user_id=current_user.id).filter(Exam.deleted_at.is_(None)).first()
+    if not exam:
+        return jsonify({"error": "Test not found."}), 404
+
+    active_qs = sorted(
+        [q for q in exam.questions if q.deleted_at is None],
+        key=lambda item: (item.number, item.id),
+    )
+    if not active_qs:
+        return jsonify({"error": "This test has no active questions."}), 400
+
+    km = dict(exam.key_meta or {})
+    if "file" in request.files:
+        file = request.files["file"]
+        safe_name = secure_filename(file.filename or "answer_key.pdf")
+        tmp_path = Path(current_app.config["UPLOAD_FOLDER"]) / str(current_user.id) / f"align_{uuid.uuid4().hex[:8]}_{safe_name}"
+        tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        file.save(str(tmp_path))
+        try:
+            raw_entries = PdfImporter.parse_answer_key_entries_pdf(tmp_path, expected_count=None)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        q_dicts = [q.to_dict(include_answer=True) for q in active_qs]
+        preview_data = build_alignment_preview(q_dicts, raw_entries)
+        km["raw_entries"] = raw_entries
+        km["unverified"] = True
+        exam.key_meta = km
+        db.session.commit()
+        return jsonify({"alignment": preview_data, "key_meta": exam.key_meta})
+
+    body = AlignKeySchema.model_validate(request.get_json(silent=True) or {})
+    raw_entries = (
+        body.raw_entries
+        if body.raw_entries is not None
+        else list(km.get("raw_entries") or km.get("key_entries") or [])
+    )
+    if not raw_entries:
+        use_pos_num = km.get("strategy") == "POSITIONAL"
+        raw_entries = [
+            {
+                "index": idx,
+                "key_num": int(q.number if use_pos_num else (q.source_number or q.number)),
+                "raw_answer": q.correct_option,
+            }
+            for idx, q in enumerate(active_qs)
+            if q.correct_option
+        ]
+
+    q_dicts = [q.to_dict(include_answer=True) for q in active_qs]
+    preview_data = build_alignment_preview(
+        q_dicts,
+        raw_entries,
+        strategy=body.strategy,
+        global_shift=body.global_shift,
+        range_shifts=body.range_shifts,
+        overrides=body.overrides,
+    )
+    if body.preview:
+        return jsonify({"alignment": preview_data})
+
+    rows = preview_data.get("rows") or []
+    updated = 0
+    for q, row in zip(active_qs, rows):
+        raw_val = row.get("proposed_answer")
+        if raw_val:
+            try:
+                norm_val = validate_answer_for_question(
+                    raw_val,
+                    q.question_type or "single_correct",
+                    q.options,
+                    had_numeric_labels=(q.option_label_style == "numeric"),
+                    question_number=q.number,
+                    allow_low_confidence=True,
+                )
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            q.correct_option = norm_val
+            q.answer_source = "verified" if body.mark_verified else "pdf_unverified"
+            if (q.question_type or "") in TYPED_QUESTION_TYPES and q.correct_option:
+                had_acc = bool(q.accepted_answers)
+                parsed_ak = parse_answer_key_expression(
+                    q.correct_option,
+                    question_type=q.question_type,
+                    hint_answer_kind=q.answer_kind if had_acc else None,
+                )
+                q.accepted_answers = parsed_ak["accepted_answers"]
+                if parsed_ak["abs_tol"] > 0:
+                    q.abs_tol = parsed_ak["abs_tol"]
+                q.blank_count = max(int(q.blank_count or 1), parsed_ak["blank_count"])
+                if not had_acc:
+                    q.answer_kind = parsed_ak["answer_kind"]
+            updated += 1
+        else:
+            q.correct_option = None
+            q.accepted_answers = []
+            q.answer_source = "manual"
+
+    km["raw_entries"] = raw_entries
+    km["strategy"] = preview_data.get("strategy") or body.strategy or "BY_NUMBER"
+    km["unverified"] = not body.mark_verified
+    km["summary"] = preview_data.get("summary")
+    exam.key_meta = km
+
+    for att in exam.attempts:
+        if att.status == "submitted" and not att.is_retry:
+            score_attempt_responses(att)
+            sync_error_entries_for_attempt(att, is_rescore=True)
+
+    db.session.commit()
+    return jsonify({
+        "updated_questions": updated,
+        "alignment": preview_data,
+        "exam": exam.to_dict(include_questions=True),
+    })
 
 @bp.post("/api/exams/<int:exam_id>/solutions")
 @login_required
@@ -552,6 +696,7 @@ def update_question(question_id: int):
                 q.options,
                 had_numeric_labels=(q.option_label_style == "numeric"),
                 question_number=q.number,
+                allow_low_confidence=bool(q.low_confidence),
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -581,6 +726,10 @@ def update_question(question_id: int):
         q.topic = body.topic.strip() or "General"
     if body.low_confidence is not None:
         q.low_confidence = bool(body.low_confidence)
+    if body.answer_source is not None:
+        q.answer_source = body.answer_source
+    if body.source_number is not None:
+        q.source_number = body.source_number
     if body.parse_warnings is not None:
         q.parse_warnings = [str(w).strip()[:300] for w in body.parse_warnings if str(w).strip()][:30]
     if body.note is not None:

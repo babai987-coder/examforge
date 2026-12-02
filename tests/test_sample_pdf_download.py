@@ -43,6 +43,7 @@ def test_sample_v1_1_pdf_and_prompt_endpoints_and_parse_roundtrip(app, client, t
     assert "FORMAT: V1.1" in prompt_txt
     assert "=== ANSWER KEY ===" in prompt_txt
     assert "[Type:" in prompt_txt
+    assert "Number questions 1 to N continuously" in prompt_txt
 
     sample_file = tmp_path / "downloaded_sample.pdf"
     sample_file.write_bytes(res_pdf.data)
@@ -50,34 +51,65 @@ def test_sample_v1_1_pdf_and_prompt_endpoints_and_parse_roundtrip(app, client, t
     imp = PdfImporter(upload_dir=tmp_path / "u", job_id="samp-rt", user_id=1)
     qs = imp.parse(sample_file)
 
-    assert len(qs) == 10
+    assert len(qs) == 24
     assert imp.last_metadata["format"] == "v1.1"
     assert imp.last_metadata["validation_banner"] == "Format V1.1 verified"
     assert imp.last_metadata["v1_errors"] == []
+    assert imp.last_metadata["coverage"]["overall_pct"] == pytest.approx(100.0)
+    assert imp.last_metadata["unassigned_blocks"] == []
     assert all(not q["low_confidence"] for q in qs)
     assert all(q["confidence"] == 1.0 for q in qs)
+    assert all(bool(q["explanation"]) for q in qs)
+    assert all(bool(q["correct_option"]) for q in qs)
+
+    assert len({q["subject"] for q in qs}) == 3
+    assert len({q["passage_id"] for q in qs[:3]}) == 1
+    assert qs[0]["passage"] and qs[0]["passage"].startswith("Coastal kelp forests")
+    assert "Instructions [4-5]" in qs[3]["text"]
+    assert "Instructions [4-5]" in qs[4]["text"]
 
     assert [q["question_type"] for q in qs] == [
+        "passage",
+        "passage",
+        "passage",
+        "single_correct",
+        "single_correct",
+        "true_false",
+        "single_correct",
         "single_correct",
         "multiple_correct",
-        "true_false",
+        "single_correct",
         "assertion_reason",
         "match_following",
         "single_correct",
+        "single_correct",
+        "tita",
+        "tita",
         "tita",
         "tita",
         "tita",
         "fill_blank",
+        "fill_blank",
+        "single_correct",
+        "single_correct",
+        "tita",
     ]
-    assert qs[0]["marks_correct"] == 3.0
-    assert qs[0]["marks_negative"] == 0.75
-    assert list(qs[1]["options"].keys()) == ["A", "B", "C", "D", "E"]
-    assert qs[1]["correct_option"] == "A,B,D"
-    assert list(qs[5]["options"].keys()) == ["A", "B", "C", "D", "E", "F"]
-    assert qs[7]["abs_tol"] == pytest.approx(0.05)
-    assert qs[8]["accepted_answers"] == [["0.75", "3/4"]]
-    assert qs[9]["blank_count"] == 2
-    assert qs[9]["accepted_answers"] == [["sunlight", "light"], ["plant", "leaf"]]
+    assert qs[3]["marks_correct"] == 3.0
+    assert qs[3]["marks_negative"] == 0.75
+    assert list(qs[5]["options"].keys()) == ["A", "B"]
+    assert list(qs[6]["options"].keys()) == ["A", "B", "C"]
+    assert list(qs[7]["options"].keys()) == ["A", "B"]
+    assert list(qs[8]["options"].keys()) == ["A", "B", "C", "D", "E"]
+    assert qs[8]["correct_option"] == "A,B,D"
+    assert list(qs[9]["options"].keys()) == ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+    assert qs[9]["correct_option"] == "J"
+    assert qs[15]["abs_tol"] == pytest.approx(0.05)
+    assert qs[16]["abs_tol"] == pytest.approx(0.02)
+    assert qs[17]["accepted_answers"] == [["0.75", "3/4"]]
+    assert qs[19]["blank_count"] == 2
+    assert qs[19]["accepted_answers"] == [["sunlight", "light"], ["plant", "leaf"]]
+    assert qs[20]["blank_count"] == 2
+    assert qs[20]["accepted_answers"] == [["water", "liquid water"], ["steam", "water vapor"]]
 
     # Verify full publish works seamlessly
     pub = client.post(
@@ -91,7 +123,7 @@ def test_sample_v1_1_pdf_and_prompt_endpoints_and_parse_roundtrip(app, client, t
     )
     assert pub.status_code == 201
     ex = pub.get_json()["exam"]
-    assert len(ex["questions"]) == 10
+    assert len(ex["questions"]) == 24
 
 
 def test_sample_pdf_download_ui_and_axe_playwright(tmp_path, monkeypatch):

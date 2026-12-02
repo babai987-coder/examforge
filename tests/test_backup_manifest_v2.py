@@ -96,7 +96,7 @@ def test_user_backup_manifest_v2_and_roundtrip_500char_and_device_assets(client,
 
     manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     assert manifest["manifest_version"] == 2
-    assert manifest["schema_revision"] == "1852ef034c16"
+    assert manifest["schema_revision"] == "7b4e91c2a304"
     assert manifest["counts"]["exams"] >= 1
     assert manifest["counts"]["assets"] == 1
 
@@ -212,4 +212,4 @@ def test_admin_full_backup_manifest_v2(client, app):
     assert "manifest.json" in zf.namelist()
     manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     assert manifest["manifest_version"] == 2
-    assert manifest["schema_revision"] == "1852ef034c16"
+    assert manifest["schema_revision"] == "7b4e91c2a304"

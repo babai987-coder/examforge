@@ -30,12 +30,16 @@ const SolutionsView = {
               <h2 class="h5 mb-1">
                 {{ detail.exam.title }}
                 <span v-if="detail.attempt.is_retry" class="badge bg-info text-dark ms-2">Retry</span>
-              </h5>
+                <span v-if="hasUnverifiedPdfKey" class="badge ef-badge-info ms-2">Keys: from PDF, unverified</span>
+              </h2>
               <div class="small text-muted" v-if="detail.attempt.has_answer_key">
                 Score: <strong class="text-body">{{ detail.attempt.score }} / {{ detail.attempt.max_score }}</strong> ·
                 <span class="text-success-emphasis">{{ detail.attempt.correct_count }} Correct</span> ·
                 <span class="text-danger-emphasis">{{ detail.attempt.wrong_count }} Wrong</span> ·
                 <span>{{ detail.attempt.skipped_count }} Skipped</span>
+                <span v-if="detail.attempt.no_key_count > 0" class="ms-1 text-warning-emphasis fw-semibold">
+                  · {{ detail.attempt.no_key_count }} Unscored (no key)
+                </span>
               </div>
               <div class="d-flex flex-wrap gap-2 mt-2" v-if="detail.section_totals && detail.section_totals.length > 0 && detail.attempt.has_answer_key">
                 <span v-for="st in detail.section_totals" :key="st.subject" class="badge bg-body-secondary text-body border">
@@ -53,6 +57,9 @@ const SolutionsView = {
               </label>
               <button class="btn btn-outline-secondary btn-sm" @click="openManualKeyModal">
                 <i class="bi bi-grid-3x3-gap me-1"></i>Manual Key Grid
+              </button>
+              <button type="button" id="reopenAlignKeyBtn" class="btn btn-outline-secondary btn-sm" @click="openAlignModal">
+                <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Align Answer Key
               </button>
               <label class="btn btn-ef-primary btn-sm mb-0">
                 <i class="bi bi-file-earmark-text me-1"></i>Upload Solutions PDF
@@ -79,7 +86,14 @@ const SolutionsView = {
             <div class="d-flex justify-content-between align-items-center mb-2">
               <div class="d-flex flex-wrap align-items-center gap-2">
                 <span class="badge ef-badge-accent">Q{{ q.number }}</span>
+                <span
+                  v-if="q.source_number && q.source_number !== q.number"
+                  class="badge bg-body-secondary text-body border"
+                >printed as Q{{ q.source_number }}</span>
                 <span class="badge" :class="statusChipClass(q)">{{ statusLabel(q) }}</span>
+                <span v-if="!hasQuestionKey(q)" class="badge ef-badge-warn">no key</span>
+                <span v-else-if="q.key_may_not_be_scoreable" class="badge ef-badge-warn">key may not be scoreable</span>
+                <span v-if="q.answer_source === 'pdf_unverified'" class="badge ef-badge-info">from PDF, unverified</span>
                 <span
                   v-if="q.low_confidence"
                   class="badge ef-badge-warn"
@@ -235,6 +249,90 @@ const SolutionsView = {
           </div>
         </div>
       </div>
+
+      <!-- Reopenable Align Answer Key Modal -->
+      <div class="ef-modal-backdrop" v-if="alignModalOpen" @click.self="alignModalOpen = false" role="dialog" aria-modal="true" aria-label="Align Answer Key">
+        <div class="ef-modal-card shadow-lg" style="max-width: 920px; width: 96%;">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h5 mb-0">Align Answer Key</h2>
+            <button type="button" class="btn-close" aria-label="Close align key modal" @click="alignModalOpen = false"></button>
+          </div>
+          <div v-if="alignPreview" class="alert alert-info py-2 small mb-2" id="solutionsAlignSummary">
+            {{ alignPreview.summary }}
+          </div>
+          <div class="row g-2 align-items-end mb-2 small">
+            <div class="col-12 col-md-4">
+              <div class="d-flex gap-3">
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" id="solStratByNum" value="BY_NUMBER" v-model="alignForm.strategy" @change="refreshAlignPreview" />
+                  <label class="form-check-label" for="solStratByNum">By Printed #</label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" id="solStratPos" value="POSITIONAL" v-model="alignForm.strategy" @change="refreshAlignPreview" />
+                  <label class="form-check-label" for="solStratPos">By Position (1..N)</label>
+                </div>
+              </div>
+            </div>
+            <div class="col-4 col-md-2">
+              <label for="solAlignShift" class="form-label mb-0">Global Shift</label>
+              <input id="solAlignShift" type="number" class="form-control form-control-sm" v-model.number="alignForm.global_shift" @change="refreshAlignPreview" />
+            </div>
+            <div class="col-8 col-md-4">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="solAlignProblemsOnly" v-model="alignProblemsOnly" />
+                <label class="form-check-label" for="solAlignProblemsOnly">Problems only</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-2 text-end">
+              <label class="btn btn-outline-primary btn-sm mb-0 w-100">
+                Load Key PDF
+                <input type="file" accept=".pdf" class="d-none" @change="uploadAlignKeyPdf" />
+              </label>
+            </div>
+          </div>
+          <div class="table-responsive border rounded mb-3" style="max-height: 360px; overflow-y: auto;">
+            <table class="table table-sm table-hover align-middle mb-0 small">
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Printed</th>
+                  <th>Section</th>
+                  <th>Stem (first 80 chars)</th>
+                  <th>Proposed Key</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in filteredAlignRows" :key="row.position">
+                  <td class="fw-bold">{{ row.position }}</td>
+                  <td>Q{{ row.source_number }}</td>
+                  <td>{{ row.subject }}</td>
+                  <td>{{ row.stem_preview }}</td>
+                  <td style="width: 150px;">
+                    <div class="input-group input-group-sm">
+                      <input
+                        type="text"
+                        class="form-control"
+                        :aria-label="'Aligned answer for pos ' + row.position"
+                        :value="row.proposed_answer || ''"
+                        @change="editAlignRow(row.position, $event.target.value)"
+                      />
+                      <button type="button" class="btn btn-outline-secondary" title="Mark entry missing" @click="editAlignRow(row.position, '')">&empty;</button>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="badge" :class="row.status === 'ok' ? 'ef-badge-ok' : 'ef-badge-warn'">{{ row.status }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="alignModalOpen = false">Cancel</button>
+            <button type="button" id="applySolutionsAlignBtn" class="btn btn-ef-primary btn-sm" @click="applyAlignModal">Apply &amp; Re-score</button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
 
@@ -248,7 +346,28 @@ const SolutionsView = {
     const filter = ref("All");
     const manualKeyOpen = ref(false);
     const manualGrid = reactive({});
+    const alignModalOpen = ref(false);
+    const alignPreview = ref(null);
+    const alignProblemsOnly = ref(false);
+    const alignForm = reactive({
+      strategy: "BY_NUMBER",
+      global_shift: 0,
+      range_shifts: [],
+      overrides: {},
+    });
     const listRef = ref(null);
+
+    const hasUnverifiedPdfKey = computed(() => {
+      if (!detail.value) return false;
+      if (detail.value.exam?.key_meta?.unverified) return true;
+      return (detail.value.questions || []).some((q) => q.answer_source === "pdf_unverified");
+    });
+
+    const filteredAlignRows = computed(() => {
+      const rows = alignPreview.value?.rows || [];
+      if (alignProblemsOnly.value) return rows.filter((r) => r.status !== "ok");
+      return rows;
+    });
 
     const filteredQuestions = computed(() => {
       if (!detail.value) return [];
@@ -281,8 +400,13 @@ const SolutionsView = {
       renderMathIn(listRef.value);
     }
 
+    function hasQuestionKey(q) {
+      return Boolean(q && (q.correct_option || (Array.isArray(q.accepted_answers) && q.accepted_answers.length)));
+    }
+
     function statusLabel(q) {
       const r = q.response || {};
+      if (!hasQuestionKey(q) && r.override_correct == null) return "No Key";
       if (!r.chosen_option) return "Skipped";
       if (r.is_correct === true) return "Correct";
       if (r.is_correct === false) return "Wrong";
@@ -480,6 +604,75 @@ const SolutionsView = {
       }
     }
 
+    async function refreshAlignPreview() {
+      if (!detail.value?.exam?.id) return;
+      try {
+        const res = await api.post(`/api/exams/${detail.value.exam.id}/align-key`, {
+          strategy: alignForm.strategy,
+          global_shift: alignForm.global_shift,
+          range_shifts: alignForm.range_shifts,
+          overrides: alignForm.overrides,
+          preview: true,
+        });
+        alignPreview.value = res.alignment;
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
+
+    async function openAlignModal() {
+      const km = detail.value?.exam?.key_meta || {};
+      alignForm.strategy = km.strategy === "POSITIONAL" ? "POSITIONAL" : "BY_NUMBER";
+      alignForm.global_shift = 0;
+      alignForm.range_shifts = [];
+      Object.keys(alignForm.overrides).forEach((k) => delete alignForm.overrides[k]);
+      alignProblemsOnly.value = false;
+      alignModalOpen.value = true;
+      await refreshAlignPreview();
+    }
+
+    async function editAlignRow(pos, val) {
+      alignForm.overrides[String(pos)] = String(val || "").trim();
+      await refreshAlignPreview();
+    }
+
+    async function uploadAlignKeyPdf(e) {
+      const f = e.target.files?.[0];
+      if (!f || !detail.value?.exam?.id) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await api.upload(`/api/exams/${detail.value.exam.id}/align-key`, fd);
+        alignPreview.value = res.alignment;
+        if (res.alignment?.recommended_strategy) {
+          alignForm.strategy = res.alignment.recommended_strategy;
+        }
+        store.toast("Loaded key entries for alignment.", "info");
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+      e.target.value = "";
+    }
+
+    async function applyAlignModal() {
+      if (!detail.value?.exam?.id) return;
+      try {
+        const res = await api.post(`/api/exams/${detail.value.exam.id}/align-key`, {
+          strategy: alignForm.strategy,
+          global_shift: alignForm.global_shift,
+          range_shifts: alignForm.range_shifts,
+          overrides: alignForm.overrides,
+          preview: false,
+          mark_verified: true,
+        });
+        alignModalOpen.value = false;
+        store.toast(`Aligned ${res.updated_questions} answers & re-scored!`, "success");
+        await loadAttempts();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
+
     onMounted(loadAttempts);
 
     return {
@@ -490,6 +683,18 @@ const SolutionsView = {
       filteredQuestions,
       manualKeyOpen,
       manualGrid,
+      alignModalOpen,
+      alignPreview,
+      alignProblemsOnly,
+      alignForm,
+      filteredAlignRows,
+      hasUnverifiedPdfKey,
+      hasQuestionKey,
+      openAlignModal,
+      refreshAlignPreview,
+      editAlignRow,
+      uploadAlignKeyPdf,
+      applyAlignModal,
       listRef,
       loadAttempt,
       statusLabel,

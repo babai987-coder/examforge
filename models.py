@@ -104,6 +104,7 @@ class Exam(db.Model):
     shuffle_options = db.Column(db.Boolean, nullable=False, default=False)
     source = db.Column(db.String(20), nullable=False, default="pdf")
     pdf_filename = db.Column(db.String(255), nullable=True)
+    key_meta_json = db.Column(db.Text, nullable=False, default="{}")
     is_demo = db.Column(db.Boolean, nullable=False, default=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
@@ -126,6 +127,18 @@ class Exam(db.Model):
     @marks_by_type.setter
     def marks_by_type(self, value: dict | None) -> None:
         self.marks_by_type_json = json.dumps(value or {}, ensure_ascii=False)
+
+    @property
+    def key_meta(self) -> dict:
+        try:
+            parsed = json.loads(self.key_meta_json or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    @key_meta.setter
+    def key_meta(self, value: dict | None) -> None:
+        self.key_meta_json = json.dumps(value or {}, ensure_ascii=False)
 
     def to_dict(self, include_questions: bool = False) -> dict:
         from services.grading import resolve_question_marks
@@ -158,6 +171,7 @@ class Exam(db.Model):
             "max_score": max_sc,
             "in_progress_attempt_id": in_progress.id if in_progress else None,
             "has_answer_key": any(bool(q.correct_option or q.accepted_answers) for q in active_qs),
+            "key_meta": self.key_meta,
         }
         if include_questions:
             data["questions"] = [q.to_dict() for q in active_qs]
@@ -170,6 +184,7 @@ class Question(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     exam_id = db.Column(db.Integer, db.ForeignKey("exams.id"), nullable=False, index=True)
     number = db.Column(db.Integer, nullable=False, index=True)
+    source_number = db.Column(db.Integer, nullable=True)
     question_type = db.Column(db.String(30), nullable=False, default="single_correct")
     text = db.Column(db.Text, nullable=False)
     image_path = db.Column(db.String(255), nullable=True)
@@ -178,6 +193,7 @@ class Question(db.Model):
     options_json = db.Column(db.Text, nullable=False, default="{}")
     option_label_style = db.Column(db.String(20), nullable=False, default="alpha")
     correct_option = db.Column(db.Text, nullable=True)
+    answer_source = db.Column(db.String(40), nullable=False, default="manual")
     answer_kind = db.Column(db.String(20), nullable=False, default="text")
     accepted_answers_json = db.Column(db.Text, nullable=False, default="[]")
     abs_tol = db.Column(db.Float, nullable=False, default=0.0)
@@ -285,11 +301,26 @@ class Question(db.Model):
         uid = self.exam.user_id if self.exam else None
         img_key = img_asset.asset_key if img_asset else (compute_asset_key(uid, self.image_path) if uid and self.image_path else None)
         pg_key = page_asset.asset_key if page_asset else (compute_asset_key(uid, self.page_image_path) if uid and self.page_image_path else None)
+        opt_letters = "ABCDEFGHIJ"
+        qtype = self.question_type or "single_correct"
+        is_choice = qtype in {"single_correct", "multiple_correct", "assertion_reason", "match_following", "passage", "true_false"}
+        raw_key = str(self.correct_option or "").strip()
+        key_letters = [p.strip().upper() for p in raw_key.split(",") if p.strip().upper() in opt_letters] if (is_choice and raw_key) else []
+        visible_letters = {k for k, v in opts.items() if str(v or "").strip()}
+        key_may_not_be_scoreable = bool(is_choice and key_letters and any(k not in visible_letters for k in key_letters))
+        present_keys = [k for k in opt_letters if str(opts.get(k, "")).strip()]
+        has_gap = len(present_keys) < 2 or present_keys != list(opt_letters[: len(present_keys)])
+        min_render_options = len(opts)
+        if is_choice and (has_gap or key_may_not_be_scoreable):
+            max_idx = max([3] + [opt_letters.index(k) for k in present_keys] + [opt_letters.index(k) for k in key_letters])
+            min_render_options = max_idx + 1
+
         data = {
             "id": self.id,
             "exam_id": self.exam_id,
             "number": self.number,
-            "question_type": self.question_type or "single_correct",
+            "source_number": self.source_number,
+            "question_type": qtype,
             "text": self.text,
             "image_path": self.image_path,
             "image_asset_key": img_key,
@@ -302,8 +333,11 @@ class Question(db.Model):
             "is_snapshot": bool(self.is_snapshot),
             "options": opts,
             "option_count": len(opts),
+            "min_render_options": min_render_options,
             "option_label_style": self.option_label_style or "alpha",
             "answer_kind": self.answer_kind or "text",
+            "answer_source": self.answer_source or "manual",
+            "key_may_not_be_scoreable": key_may_not_be_scoreable,
             "blank_count": max(1, int(self.blank_count or 1)),
             "marks_correct": self.marks_correct,
             "marks_negative": self.marks_negative,
@@ -318,12 +352,18 @@ class Question(db.Model):
             "note": note_txt,
         }
         if include_answer:
+            has_q_key = bool(self.correct_option or self.accepted_answers)
             data["correct_option"] = self.correct_option
             data["accepted_answers"] = self.accepted_answers
             data["abs_tol"] = float(self.abs_tol or 0.0)
             data["rel_tol"] = float(self.rel_tol or 0.0)
             data["explanation"] = self.explanation or ""
             data["audit_log"] = self.audit_log
+            data["key_warning"] = (
+                "no key"
+                if not has_q_key
+                else ("key may not be scoreable" if key_may_not_be_scoreable else None)
+            )
         return data
 
 
@@ -403,6 +443,11 @@ class Attempt(db.Model):
         correct_count = sum(1 for r in self.responses if r.is_correct is True)
         wrong_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is False)
         unscored_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is None)
+        no_key_count = sum(
+            1
+            for r in self.responses
+            if r.question and r.question.deleted_at is None and not (r.question.correct_option or r.question.accepted_answers) and r.override_correct is None
+        )
         has_answer_key = any(bool(r.question and (r.question.correct_option or r.question.accepted_answers)) for r in self.responses)
         submit_locked, unlocks_in_sec, unlock_at = self.submit_lock_status(now=now_dt)
         return {
@@ -431,6 +476,7 @@ class Attempt(db.Model):
             "wrong_count": wrong_count,
             "skipped_count": skipped_count,
             "unscored_count": unscored_count,
+            "no_key_count": no_key_count,
             "has_answer_key": has_answer_key,
             "total_questions": len(self.responses),
         }

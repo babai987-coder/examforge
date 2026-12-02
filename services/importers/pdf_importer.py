@@ -20,6 +20,11 @@ from PIL import Image
 
 from services.grading import parse_answer_key_expression
 from services.importers.base import BaseImporter, QuestionDict
+from services.key_alignment import (
+    build_alignment_preview,
+    entries_to_map,
+    parse_key_entries,
+)
 
 logger = logging.getLogger("examforge.pdf_importer")
 
@@ -94,9 +99,9 @@ PAGE_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# B4: Require Passage/Comprehension followed by : or (Q, or Directions: with colon
+# B4: Require Passage/Comprehension followed by : or (Q...), or Directions: with colon
 PASSAGE_HEADER_RE = re.compile(
-    r"^\s*(?:(?:Passage|Comprehension)\s*(?:\d+\s*)?(?::|\(\s*Q)|Directions(?:\s*\([^)]*\))?\s*:)\s*(.*)$",
+    r"^\s*(?:(?:Passage|Comprehension)\s*(?:\d+\s*)?(?:\(\s*Q[^)]*\)\s*:?|:)|Directions(?:\s*\([^)]*\))?\s*:)\s*(.*)$",
     re.IGNORECASE,
 )
 PASSAGE_RANGE_RE = re.compile(r"(?:Q\.?\s*(?:Nos?\.?)?\s*)?(\d{1,3})\s*(?:to|[-–])\s*(\d{1,3})", re.IGNORECASE)
@@ -253,6 +258,103 @@ def _normalize_parsed_answer(
     if valid_keys and letter not in valid_keys:
         return None
     return letter
+
+
+def _join_line_text(prev: str, nxt: str) -> str:
+    """Append continuation line onto prev, repairing soft hyphenation across line breaks."""
+    if not prev:
+        return nxt
+    if not nxt:
+        return prev
+    if re.search(r"[A-Za-z]{2,}-$", prev) and re.match(r"^[a-z]{2,}", nxt):
+        return f"{prev[:-1]}{nxt}"
+    return f"{prev}\n{nxt}".strip()
+
+
+def _finalize_coverage_and_unassigned(
+    raw_pages_lines: list[list[dict[str, Any]]],
+    page_images: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compute per-page & overall character coverage and group remaining unassigned text blocks."""
+    per_page: list[dict[str, Any]] = []
+    total_chars = 0
+    assigned_chars = 0
+    unassigned_recs: list[dict[str, Any]] = []
+
+    for idx, recs in enumerate(raw_pages_lines):
+        pnum = idx + 1
+        p_tot = 0
+        p_ass = 0
+        for r in recs:
+            c = len(re.sub(r"\s+", "", str(r.get("text") or "")))
+            p_tot += c
+            if r.get("_assigned"):
+                p_ass += c
+            elif c > 0:
+                unassigned_recs.append(r)
+        total_chars += p_tot
+        assigned_chars += p_ass
+        pct = round((p_ass / p_tot) * 100.0, 2) if p_tot > 0 else 100.0
+        per_page.append(
+            {
+                "page": pnum,
+                "assigned_chars": p_ass,
+                "total_chars": p_tot,
+                "pct": pct,
+            }
+        )
+
+    overall_pct = round((assigned_chars / total_chars) * 100.0, 2) if total_chars > 0 else 100.0
+    low_pages = [p["page"] for p in per_page if p["total_chars"] > 0 and p["pct"] < 90.0]
+    below_threshold = (total_chars > 0 and overall_pct < 97.0) or bool(low_pages)
+
+    # Group consecutive unassigned records on same page within vertical proximity
+    unassigned_blocks: list[dict[str, Any]] = []
+    cur_blk: dict[str, Any] | None = None
+    for r in unassigned_recs:
+        pnum = int(r.get("page") or 1)
+        y0 = float(r.get("y0") or 0.0)
+        y1 = float(r.get("y1") or y0)
+        x0 = float(r.get("x0") or 0.0)
+        x1 = float(r.get("x1") or x0)
+        txt = str(r.get("text") or "").strip()
+        if (
+            cur_blk is not None
+            and cur_blk["page"] == pnum
+            and (y0 - cur_blk["y1"]) <= 28.0
+            and abs(x0 - cur_blk["x0"]) <= 120.0
+        ):
+            cur_blk["text"] = _join_line_text(cur_blk["text"], txt)
+            cur_blk["y1"] = max(cur_blk["y1"], y1)
+            cur_blk["x1"] = max(cur_blk["x1"], x1)
+            cur_blk["char_count"] += len(re.sub(r"\s+", "", txt))
+        else:
+            if cur_blk is not None:
+                unassigned_blocks.append(cur_blk)
+            pg_img = page_images[pnum - 1] if (page_images and 1 <= pnum <= len(page_images)) else None
+            cur_blk = {
+                "id": f"un_p{pnum}_{len(unassigned_blocks) + 1}",
+                "page": pnum,
+                "x0": round(x0, 1),
+                "y0": round(y0, 1),
+                "x1": round(x1, 1),
+                "y1": round(y1, 1),
+                "page_image_path": pg_img,
+                "text": txt,
+                "char_count": len(re.sub(r"\s+", "", txt)),
+            }
+    if cur_blk is not None:
+        unassigned_blocks.append(cur_blk)
+
+    coverage = {
+        "overall_pct": overall_pct,
+        "assigned_chars": assigned_chars,
+        "total_chars": total_chars,
+        "per_page": per_page,
+        "low_coverage_pages": low_pages,
+        "below_threshold": below_threshold,
+    }
+    return coverage, unassigned_blocks
 
 
 def normalize_text(text: str) -> str:
@@ -571,61 +673,8 @@ def _split_inline_options(line: str, expected_style: str | None = None) -> list[
 
 
 def _parse_answer_lines(lines: list[str]) -> dict[int, str]:
-    """Parse answer key lines strictly (B3): whole-line or <=40-char word-boundary grid, plus typed keys."""
-    answers: dict[int, str] = {}
-    valid_letters = set(OPTION_LETTERS)
-    typed_line_re = re.compile(r"^\s*(?:Q\.?\s*)?(\d{1,3})\s*[.):\-]\s*(.+?)\s*$", re.IGNORECASE)
-    typed_val_re = re.compile(
-        r"^(?:[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*/\s*\d+)?%?(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?)?|[^;\n|]{1,120}(?:\s*(?:\||;;)\s*[^;\n|]{1,120})+)$"
-    )
-
-    def _clean_tok(raw_tok: str) -> str | None:
-        tok = raw_tok.strip().upper()
-        if "," in tok:
-            parts = [p.strip().upper() for p in tok.split(",") if p.strip()]
-            if parts and all(p in valid_letters for p in parts):
-                return ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
-            return None
-        if tok in valid_letters:
-            return tok
-        if tok.isdigit() and 1 <= int(tok) <= 10:
-            return tok
-        return None
-
-    for raw in lines:
-        line = normalize_text(raw)
-        if not line:
-            continue
-        line, _issues = _extract_format_issues(line)
-        if not line:
-            continue
-        if len(line) <= 120:
-            tm = typed_line_re.match(line)
-            if tm and not ANSWER_PAIR_RE.match(line):
-                rhs = tm.group(2).strip()
-                if typed_val_re.match(rhs) and not re.match(r"^[A-Za-z]\s+and\s+", rhs, re.I):
-                    answers[int(tm.group(1))] = rhs
-                    continue
-        if len(line) > 40:
-            continue
-        m = ANSWER_PAIR_RE.match(line)
-        if m:
-            q_num = int(m.group(1))
-            ans = _clean_tok(m.group(2))
-            if ans:
-                answers[q_num] = ans
-            continue
-        # Table/grid style: only accept if the entire line is made up of pairs + whitespace
-        pairs = list(ANSWER_TABLE_PAIR_RE.finditer(line))
-        if len(pairs) >= 2:
-            covered = sum(len(p.group(0)) for p in pairs)
-            if covered + line.count(" ") + line.count("\t") >= len(line) - 2:
-                for p in pairs:
-                    q_num = int(p.group(1))
-                    ans = _clean_tok(p.group(2))
-                    if ans:
-                        answers[q_num] = ans
-    return answers
+    """Parse answer key lines strictly (B3) via unified ordered key parser."""
+    return entries_to_map(parse_key_entries(lines))
 
 
 def _page_has_ruling_lines(page: pymupdf.Page) -> bool:
@@ -727,11 +776,17 @@ def _order_blocks_column_aware(blocks: list[dict[str, Any]], page_width: float, 
         return sorted(blocks, key=lambda b: (round(b["y0"], 1), round(b["x0"], 1)))
 
     mid = page_width * 0.5
-    # Partition blocks into full-width anchors and column blocks
+    right_raw = [b for b in blocks if (b["x0"] + b["x1"]) / 2 > mid]
+    # Partition blocks into full-width anchors (plus narrow section/key banners below right col) and column blocks
     full_width: list[dict[str, Any]] = []
     col_blocks: list[dict[str, Any]] = []
     for b in blocks:
-        if b["x0"] < mid * 0.65 and b["x1"] > mid * 1.3:
+        b_txt = " ".join(str(ln.get("text", "")) for ln in b.get("lines", [])).strip()
+        is_key_or_sec_banner = bool(
+            ANSWER_KEY_HEADER_RE.match(b_txt) or re.match(r"^(?:===|SECTION\s*:|EXAM\s+TITLE\s*:)", b_txt, re.I)
+        )
+        overlaps_right = any(rb["y1"] >= b["y0"] and rb["y0"] <= b["y1"] + 6 for rb in right_raw if rb is not b)
+        if (b["x0"] < mid * 0.65 and b["x1"] > mid * 1.3) or (is_key_or_sec_banner and not overlaps_right):
             full_width.append(b)
         else:
             col_blocks.append(b)
@@ -808,12 +863,19 @@ def parse_format_v1_lines(
     section = "General"
     mode = "questions"  # questions | key | solutions
     uses_v1_1 = False
+    in_legend = False
     tag_errors: list[str] = []
     current_q: dict[str, Any] | None = None
     current_opt: str | None = None
+    active_passage_id: str | None = None
+    active_passage_text: str | None = None
+    active_passage_range: tuple[int, int] | None = None
+    in_passage = False
+    passage_lines: list[str] = []
     current_sol_num: int | None = None
     current_sol_ans: str = ""
     current_sol_lines: list[str] = []
+    key_entries: list[dict[str, Any]] = []
 
     def _flush_sol() -> None:
         nonlocal current_sol_num, current_sol_ans, current_sol_lines
@@ -822,6 +884,13 @@ def parse_format_v1_lines(
         current_sol_num = None
         current_sol_ans = ""
         current_sol_lines = []
+
+    def _flush_passage() -> None:
+        nonlocal in_passage, active_passage_text, active_passage_id
+        if in_passage and passage_lines:
+            active_passage_text = "\n".join(passage_lines).strip()
+            active_passage_id = uuid.uuid4().hex[:10]
+        in_passage = False
 
     def _flush_q() -> None:
         nonlocal current_q, current_opt
@@ -836,48 +905,85 @@ def parse_format_v1_lines(
             continue
 
         if V1_KEY_MARKER_RE.match(line):
+            _flush_passage()
             _flush_q()
+            rec["_assigned"] = "header_footer"
             mode = "key"
             continue
         if V1_SOL_MARKER_RE.match(line):
+            _flush_passage()
             _flush_q()
+            rec["_assigned"] = "header_footer"
             mode = "solutions"
             continue
 
         if mode == "questions":
             # Header fields (before Q1 or anytime before questions)
             if current_q is None:
+                if re.match(r"^\s*HOW\s+TO\s+WRITE\s+QUESTIONS\b", line, re.I):
+                    in_legend = True
+                    rec["_assigned"] = "header_footer"
+                    continue
                 if m := V1_HEADER_FORMAT_RE.match(line):
+                    in_legend = False
                     ver = m.group(1).strip()
                     if ver != "1":
                         uses_v1_1 = True
+                    rec["_assigned"] = "header_footer"
+                    continue
+                if in_legend:
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_TITLE_RE.match(line):
                     exam_meta["title"] = m.group(1).strip()
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_EXAM_TYPE_RE.match(line):
                     exam_meta["type"] = _map_exam_type(m.group(1))
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_TOTAL_RE.match(line):
                     exam_meta["total_questions"] = int(m.group(1))
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_MARKS_RE.match(line):
                     exam_meta["marks_correct"] = float(m.group(1))
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_NEG_RE.match(line):
                     exam_meta["marks_negative"] = float(m.group(1))
+                    rec["_assigned"] = "header_footer"
                     continue
                 if m := V1_HEADER_SUBMIT_UNLOCK_RE.match(line):
                     exam_meta["submit_unlock_minutes"] = max(0, int(m.group(1)))
+                    rec["_assigned"] = "header_footer"
                     continue
 
             if m := V1_SECTION_RE.match(line):
+                _flush_passage()
                 _flush_q()
                 section = m.group(1).strip() or "General"
+                rec["_assigned"] = "header_footer"
+                continue
+
+            if pm := PASSAGE_HEADER_RE.match(line):
+                _flush_q()
+                in_passage = True
+                passage_lines = []
+                active_passage_range = None
+                if rm := PASSAGE_RANGE_RE.search(line):
+                    active_passage_range = (int(rm.group(1)), int(rm.group(2)))
+                rest = (pm.group(1) or "").strip()
+                if rest:
+                    passage_lines.append(rest)
+                rec["_assigned"] = "question"
+                uses_v1_1 = True
                 continue
 
             if m := V1_QUESTION_RE.match(line):
+                _flush_passage()
                 _flush_q()
+                rec["_assigned"] = "question"
                 q_num = int(m.group(1))
                 raw_rest = (m.group(2) or "").strip()
                 topic = "General"
@@ -926,14 +1032,23 @@ def parse_format_v1_lines(
                             tag_errors.append(f"Q{q_num} invalid Negative tag '{tag_val}'")
 
                 q_text, fmt_issues = _extract_format_issues(V1_TAG_RE.sub("", raw_rest).strip())
+                p_txt = None
+                p_id = None
+                if active_passage_text:
+                    if active_passage_range is None or (active_passage_range[0] <= q_num <= active_passage_range[1]):
+                        p_txt = active_passage_text
+                        p_id = active_passage_id
                 current_q = {
                     "number": q_num,
+                    "source_number": q_num,
                     "subject": section,
                     "topic": topic,
                     "difficulty": difficulty,
                     "explicit_type": explicit_type,
                     "marks_correct": q_marks_correct,
                     "marks_negative": q_marks_negative,
+                    "passage": p_txt,
+                    "passage_id": p_id,
                     "text": q_text,
                     "options": {},
                     "dup_opts": set(),
@@ -946,7 +1061,13 @@ def parse_format_v1_lines(
                 current_opt = None
                 continue
 
+            if in_passage:
+                passage_lines.append(line)
+                rec["_assigned"] = "question"
+                continue
+
             if current_q is not None:
+                rec["_assigned"] = "question"
                 clean_line, fmt_issues = _extract_format_issues(line)
                 if fmt_issues:
                     current_q["format_issues"].extend(fmt_issues)
@@ -965,23 +1086,38 @@ def parse_format_v1_lines(
 
                 if current_opt is not None:
                     prev = current_q["options"].get(current_opt, "")
-                    current_q["options"][current_opt] = f"{prev}\n{clean_line}".strip() if prev else clean_line
+                    current_q["options"][current_opt] = _join_line_text(prev, clean_line)
                 else:
                     prev = current_q["text"]
-                    current_q["text"] = f"{prev}\n{clean_line}".strip() if prev else clean_line
+                    current_q["text"] = _join_line_text(prev, clean_line)
                 current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
 
         elif mode == "key":
-            if m := V1_KEY_LINE_RE.match(line):
+            parsed_line = parse_key_entries([line])
+            if parsed_line:
+                rec["_assigned"] = "key_solution"
+                for ent in parsed_line:
+                    knum = int(ent["key_num"])
+                    kval = ent["raw_answer"]
+                    if re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", kval):
+                        parts = [p.strip().upper() for p in kval.split(",") if p.strip()]
+                        kval = ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
+                    key_map[knum] = kval
+                    key_entries.append({"index": len(key_entries), "key_num": knum, "raw_answer": kval})
+            elif m := V1_KEY_LINE_RE.match(line.strip()):
+                rec["_assigned"] = "key_solution"
                 key_raw = m.group(2).strip()
                 if re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", key_raw):
                     parts = [p.strip().upper() for p in key_raw.split(",") if p.strip()]
                     key_raw = ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
-                key_map[int(m.group(1))] = key_raw
+                knum = int(m.group(1))
+                key_map[knum] = key_raw
+                key_entries.append({"index": len(key_entries), "key_num": knum, "raw_answer": key_raw})
 
         elif mode == "solutions":
             if m := V1_SOL_LINE_RE.match(line):
                 _flush_sol()
+                rec["_assigned"] = "key_solution"
                 current_sol_num = int(m.group(1))
                 sol_raw = m.group(2).strip()
                 if re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", sol_raw):
@@ -992,8 +1128,10 @@ def parse_format_v1_lines(
                 if rest:
                     current_sol_lines.append(rest)
             elif current_sol_num is not None:
+                rec["_assigned"] = "key_solution"
                 current_sol_lines.append(line)
 
+    _flush_passage()
     _flush_q()
     _flush_sol()
 
@@ -1126,11 +1264,14 @@ def parse_format_v1_lines(
         normalized_qs.append(
             {
                 "number": qn,
+                "source_number": qn,
+                "position": len(normalized_qs) + 1,
                 "question_type": qtype,
                 "text": q["text"],
                 "options": opts if qtype in CHOICE_QTYPES else {},
                 "option_label_style": "alpha",
                 "correct_option": correct,
+                "answer_source": "pdf_unverified" if correct else "manual",
                 **typed_meta,
                 "marks_correct": q.get("marks_correct"),
                 "marks_negative": q.get("marks_negative"),
@@ -1138,8 +1279,8 @@ def parse_format_v1_lines(
                 "subject": q["subject"],
                 "topic": q["topic"],
                 "difficulty": q["difficulty"],
-                "passage": None,
-                "passage_id": None,
+                "passage": q.get("passage"),
+                "passage_id": q.get("passage_id"),
                 "confidence": conf,
                 "image_path": None,
                 "page_image_path": None,
@@ -1162,6 +1303,7 @@ def parse_format_v1_lines(
         "v1_errors": errors,
         "has_answer_key": bool(key_map),
         "has_solutions": bool(sol_map),
+        "key_entries": key_entries,
     }
     return normalized_qs, meta
 
@@ -1237,11 +1379,11 @@ class PdfImporter(BaseImporter):
                     used_ocr = True
                     garbled = is_garbled_text(ocr_txt)
                     ocr_lines = [
-                        {"text": ln, "x0": 0.0, "y0": float(idx * 15), "x1": pw, "y1": float((idx + 1) * 15)}
+                        {"text": ln, "page": page_num, "x0": 0.0, "y0": float(idx * 15), "x1": pw, "y1": float((idx + 1) * 15), "page_height": ph, "page_width": pw, "_assigned": None}
                         for idx, ln in enumerate(ocr_txt.splitlines())
                         if ln.strip()
                     ]
-                    return ocr_lines, "1col", garbled, used_ocr
+                    return ocr_lines, "1col", garbled, used_ocr, list(ocr_lines)
             except Exception as exc:
                 logger.warning("OCR fallback failed on page %d: %s", page_num, exc)
 
@@ -1249,48 +1391,60 @@ class PdfImporter(BaseImporter):
         ordered_blocks = _order_blocks_column_aware(blocks, pw, col_mode)
 
         lines_out: list[dict[str, Any]] = []
+        raw_records: list[dict[str, Any]] = []
         for b in ordered_blocks:
             for ln in b["lines"]:
                 txt = ln["text"]
+                rec = {
+                    "text": txt,
+                    "page": page_num,
+                    "x0": ln["x0"],
+                    "y0": ln["y0"],
+                    "x1": ln["x1"],
+                    "y1": ln["y1"],
+                    "page_height": ph,
+                    "page_width": pw,
+                    "_assigned": None,
+                }
+                raw_records.append(rec)
                 # B1: Remove page numbers ONLY in top 6% or bottom 6% of the page
                 in_margin = (ln["y0"] < ph * 0.06) or (ln["y1"] > ph * 0.94)
                 if in_margin and PAGE_NOISE_RE.match(txt):
+                    rec["_assigned"] = "header_footer"
                     continue
-                lines_out.append(
-                    {
-                        "text": txt,
-                        "page": page_num,
-                        "x0": ln["x0"],
-                        "y0": ln["y0"],
-                        "x1": ln["x1"],
-                        "y1": ln["y1"],
-                        "page_height": ph,
-                        "page_width": pw,
-                    }
-                )
-        return lines_out, col_mode, garbled, used_ocr
+                lines_out.append(rec)
+        return lines_out, col_mode, garbled, used_ocr, raw_records
 
     def _strip_repeated_headers_footers(self, pages_lines: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
-        """B2: Remove repeated top/bottom 8% headers/footers (including numbered footers like Page 1 of 13)."""
+        """B2: Remove repeated top/bottom 8% headers/footers and repeated watermark stamps."""
         if len(pages_lines) < 2:
             return pages_lines
 
         def _edge_fp(txt: str) -> str:
             return re.sub(r"\d+", "#", txt.lower()).strip()
 
+        watermark_re = re.compile(r"^(?:DRAFT|CONFIDENTIAL|WATERMARK|SPECIMEN(?:\s+COPY)?|DO\s+NOT\s+DISTRIBUTE|SAMPLE\s+ONLY)$", re.I)
+
         counts: Counter[str] = Counter()
+        wm_counts: Counter[str] = Counter()
         for page_recs in pages_lines:
             seen_on_page: set[str] = set()
+            seen_wm: set[str] = set()
             for rec in page_recs:
                 ph = rec.get("page_height", 800.0)
                 if rec["y0"] < ph * 0.08 or rec["y1"] > ph * 0.92:
                     seen_on_page.add(_edge_fp(rec["text"]))
+                if watermark_re.match(rec["text"].strip()):
+                    seen_wm.add(rec["text"].strip().upper())
             for fp in seen_on_page:
                 counts[fp] += 1
+            for wm in seen_wm:
+                wm_counts[wm] += 1
 
         min_repeat = 2 if len(pages_lines) <= 4 else max(2, int(len(pages_lines) * 0.4))
         repeated_fps = {fp for fp, c in counts.items() if c >= min_repeat}
-        if not repeated_fps:
+        repeated_wms = {wm for wm, c in wm_counts.items() if c >= 2}
+        if not repeated_fps and not repeated_wms:
             return pages_lines
 
         cleaned: list[list[dict[str, Any]]] = []
@@ -1309,7 +1463,10 @@ class PdfImporter(BaseImporter):
                     or ANSWER_KEY_HEADER_RE.match(txt)
                     or V1_SOL_MARKER_RE.match(txt)
                 )
-                if in_edge and _edge_fp(txt) in repeated_fps and not is_protected:
+                if (in_edge and _edge_fp(txt) in repeated_fps and not is_protected) or (
+                    txt.strip().upper() in repeated_wms and not is_protected
+                ):
+                    rec["_assigned"] = "header_footer"
                     continue
                 out.append(rec)
             cleaned.append(out)
@@ -1433,43 +1590,74 @@ class PdfImporter(BaseImporter):
 
         # Extract embedded answer key & optional === SOLUTIONS === sections if present
         embedded_key: dict[int, str] = {}
+        key_entries: list[dict[str, Any]] = []
         embedded_sols: dict[int, tuple[str, str]] = {}
         q_section_lines: list[dict[str, Any]] = []
         section_mode = "questions"  # questions | key | solutions
-        key_lines_buf: list[str] = []
-        sol_lines_buf: list[str] = []
+        key_rec_buf: list[dict[str, Any]] = []
+        sol_rec_buf: list[dict[str, Any]] = []
         for rec in flat_lines:
             txt = rec["text"]
             if ANSWER_KEY_HEADER_RE.match(txt):
                 section_mode = "key"
+                rec["_assigned"] = "header_footer"
                 continue
             if V1_SOL_MARKER_RE.match(txt):
                 section_mode = "solutions"
+                rec["_assigned"] = "header_footer"
                 continue
             if section_mode == "key":
-                key_lines_buf.append(txt)
+                key_rec_buf.append(rec)
             elif section_mode == "solutions":
-                sol_lines_buf.append(txt)
+                sol_rec_buf.append(rec)
             else:
                 q_section_lines.append(rec)
-        if key_lines_buf:
-            embedded_key = _parse_answer_lines(key_lines_buf)
-        if sol_lines_buf:
+        if key_rec_buf:
+            key_lines_only: list[str] = []
+            in_fmt_issue = False
+            for krec in key_rec_buf:
+                ktxt = krec["text"]
+                if in_fmt_issue:
+                    krec["_assigned"] = "header_footer"
+                    if "]" in ktxt:
+                        in_fmt_issue = False
+                    continue
+                if re.search(r"\[FORMAT\s+ISSUE\s*:", ktxt, re.I) and "]" not in ktxt:
+                    krec["_assigned"] = "header_footer"
+                    in_fmt_issue = True
+                    continue
+                clean_k, k_issues = _extract_format_issues(ktxt)
+                if not clean_k and k_issues:
+                    krec["_assigned"] = "header_footer"
+                    continue
+                entries_here = parse_key_entries([ktxt])
+                if entries_here:
+                    krec["_assigned"] = "key_solution"
+                    key_lines_only.append(ktxt)
+                elif k_issues:
+                    krec["_assigned"] = "header_footer"
+            key_entries = parse_key_entries(key_lines_only)
+            embedded_key = entries_to_map(key_entries)
+        if sol_rec_buf:
             cur_snum: int | None = None
             cur_sans = ""
             cur_slines: list[str] = []
-            for sraw in sol_lines_buf:
+            for srec in sol_rec_buf:
+                sraw = srec["text"]
                 sline, _ = _extract_format_issues(sraw)
                 if not sline:
+                    srec["_assigned"] = "header_footer"
                     continue
                 if sm := V1_SOL_LINE_RE.match(sline):
                     if cur_snum is not None:
                         embedded_sols[cur_snum] = (cur_sans, "\n".join(cur_slines).strip())
+                    srec["_assigned"] = "key_solution"
                     cur_snum = int(sm.group(1))
                     cur_sans = sm.group(2).strip()
                     rest_s = (sm.group(3) or "").strip()
                     cur_slines = [rest_s] if rest_s else []
                 elif cur_snum is not None:
+                    srec["_assigned"] = "key_solution"
                     cur_slines.append(sline)
             if cur_snum is not None:
                 embedded_sols[cur_snum] = (cur_sans, "\n".join(cur_slines).strip())
@@ -1541,47 +1729,58 @@ class PdfImporter(BaseImporter):
             if current_q is None and not in_passage:
                 if V1_HEADER_FORMAT_RE.match(raw_line):
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_TITLE_RE.match(raw_line):
                     gen_exam_meta["title"] = hm.group(1).strip()
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_EXAM_TYPE_RE.match(raw_line):
                     gen_exam_meta["type"] = _map_exam_type(hm.group(1))
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_TOTAL_RE.match(raw_line):
                     gen_exam_meta["total_questions"] = int(hm.group(1))
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_MARKS_RE.match(raw_line):
                     gen_exam_meta["marks_correct"] = float(hm.group(1))
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_NEG_RE.match(raw_line):
                     gen_exam_meta["marks_negative"] = float(hm.group(1))
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
                 if hm := V1_HEADER_SUBMIT_UNLOCK_RE.match(raw_line):
                     gen_exam_meta["submit_unlock_minutes"] = max(0, int(hm.group(1)))
                     has_header_meta = True
+                    rec["_assigned"] = "header_footer"
                     continue
 
             if sm := V1_SECTION_RE.match(raw_line):
                 _flush_passage()
                 _flush_q()
                 current_subject = sm.group(1).strip() or "General"
+                rec["_assigned"] = "header_footer"
                 continue
 
             line, line_fmt_issues = _extract_format_issues(raw_line)
             if not line:
-                if line_fmt_issues and current_q is not None:
-                    current_q["format_issues"].extend(line_fmt_issues)
+                if line_fmt_issues:
+                    rec["_assigned"] = "header_footer"
+                    if current_q is not None:
+                        current_q["format_issues"].extend(line_fmt_issues)
                 continue
 
             # B4: Strict PASSAGE_HEADER_RE
             if pm := PASSAGE_HEADER_RE.match(line):
                 _flush_q()
+                rec["_assigned"] = "question"
                 in_passage = True
                 passage_lines = []
                 active_passage_range = None
@@ -1634,6 +1833,7 @@ class PdfImporter(BaseImporter):
             if is_new_question and not treat_as_num_opt:
                 _flush_passage()
                 _flush_q()
+                rec["_assigned"] = "question"
                 q_num_str = next((g for g in qm.groups()[:5] if g is not None), None)
                 q_num = int(q_num_str) if q_num_str else (len(questions) + 1)
                 raw_q_rest = (qm.group(6) or "").strip()
@@ -1700,10 +1900,12 @@ class PdfImporter(BaseImporter):
                 continue
 
             if in_passage:
+                rec["_assigned"] = "question"
                 passage_lines.append(line)
                 continue
 
             if current_q is not None:
+                rec["_assigned"] = "question"
                 current_q["recs"].append(rec)
                 if line_fmt_issues:
                     current_q["format_issues"].extend(line_fmt_issues)
@@ -1750,10 +1952,10 @@ class PdfImporter(BaseImporter):
 
                 if current_opt is not None:
                     prev = current_q["options"].get(current_opt, "")
-                    current_q["options"][current_opt] = f"{prev}\n{line}".strip() if prev else line
+                    current_q["options"][current_opt] = _join_line_text(prev, line)
                 else:
                     prev = current_q["text"]
-                    current_q["text"] = f"{prev}\n{line}".strip() if prev else line
+                    current_q["text"] = _join_line_text(prev, line)
 
         _flush_passage()
         _flush_q()
@@ -1823,6 +2025,8 @@ class PdfImporter(BaseImporter):
             elif qtype in CHOICE_QTYPES and opt_issue:
                 conf = 0.55
                 warnings.extend(opt_warnings)
+                if not image_path:
+                    image_path = self._render_question_bbox_snapshot(page_obj, q["recs"], q["number"], pnum)
 
             for fi in q.get("format_issues") or []:
                 if fi not in warnings:
@@ -1844,33 +2048,36 @@ class PdfImporter(BaseImporter):
                 conf = min(conf, 0.6)
 
             opt_style = "numeric" if q.get("opt_style") == "numeric" else "alpha"
-            if qtype in CHOICE_QTYPES:
+            typed_meta = {
+                "answer_kind": "text",
+                "accepted_answers": [],
+                "abs_tol": 0.0,
+                "rel_tol": 0.0,
+                "blank_count": 1,
+            }
+            if qtype not in CHOICE_QTYPES:
+                typed_meta = _build_typed_metadata(qtype, q["text"], raw_ans)
+                norm_ans = typed_meta["correct_option"]
+            else:
                 norm_ans = _normalize_parsed_answer(
                     raw_ans,
                     qtype,
                     opts,
                     had_numeric_labels=(opt_style == "numeric"),
                 )
-                typed_meta = {
-                    "answer_kind": "text",
-                    "accepted_answers": [],
-                    "abs_tol": 0.0,
-                    "rel_tol": 0.0,
-                    "blank_count": 1,
-                }
-            else:
-                typed_meta = _build_typed_metadata(qtype, q["text"], raw_ans)
-                norm_ans = typed_meta["correct_option"]
 
             explanation = embedded_sols[q["number"]][1] if q["number"] in embedded_sols else ""
             out_questions.append(
                 {
                     "number": q["number"],
+                    "source_number": q["number"],
+                    "position": len(out_questions) + 1,
                     "question_type": qtype,
                     "text": q["text"],
                     "options": opts if qtype in CHOICE_QTYPES else {},
                     "option_label_style": opt_style,
                     "correct_option": norm_ans,
+                    "answer_source": "pdf_unverified" if norm_ans else "manual",
                     **typed_meta,
                     "marks_correct": q.get("marks_correct"),
                     "marks_negative": q.get("marks_negative"),
@@ -1892,35 +2099,88 @@ class PdfImporter(BaseImporter):
                 }
             )
 
-        # Fallback: if a garbled/scanned page yielded 0 questions, create a column-aware bbox snapshot
-        if not out_questions and len(doc) > 0:
+        # Fallback for scanned image-only pages (whole document OR individual image-only pages inside a mixed PDF)
+        pages_with_questions = {int(oq["page_number"]) for oq in out_questions if oq.get("page_number")}
+        pages_with_key_or_sol = {int(r.get("page") or 1) for r in (key_rec_buf + sol_rec_buf)}
+        if len(doc) > 0:
             for idx, page in enumerate(doc):
                 pnum = idx + 1
-                snap_path = self._render_question_bbox_snapshot(page, [], pnum, pnum)
-                out_questions.append(
-                    {
-                        "number": pnum,
-                        "question_type": "single_correct",
-                        "text": f"[Visual Snapshot — Page {pnum}]",
-                        "options": {"A": "", "B": "", "C": "", "D": ""},
-                        "correct_option": None,
-                        "explanation": "",
-                        "subject": "General",
-                        "topic": "General",
-                        "difficulty": None,
-                        "passage": None,
-                        "passage_id": None,
-                        "confidence": 0.4,
-                        "image_path": snap_path,
-                        "page_image_path": page_images[idx] if idx < len(page_images) else None,
-                        "page_thumb_path": page_thumbs[idx] if idx < len(page_thumbs) else None,
-                        "is_snapshot": True,
-                        "page_number": pnum,
-                        "low_confidence": True,
-                        "warnings": ["No extractable text found; captured visual snapshot."],
-                        "parse_warnings": ["No extractable text found; captured visual snapshot."],
-                    }
+                is_whole_fallback = len(out_questions) == 0
+                is_mixed_scanned = (
+                    not is_whole_fallback
+                    and pnum not in pages_with_questions
+                    and pnum not in pages_with_key_or_sol
+                    and len(pages_lines[idx] if idx < len(pages_lines) else []) == 0
+                    and len(page.get_images(full=True)) > 0
                 )
+                if is_whole_fallback or is_mixed_scanned:
+                    snap_path = self._render_question_bbox_snapshot(page, [], pnum, pnum)
+                    out_questions.append(
+                        {
+                            "number": (len(out_questions) + 1) if is_mixed_scanned else pnum,
+                            "source_number": (len(out_questions) + 1) if is_mixed_scanned else pnum,
+                            "position": len(out_questions) + 1,
+                            "question_type": "single_correct",
+                            "text": f"[Visual Snapshot — Page {pnum}]",
+                            "options": {"A": "", "B": "", "C": "", "D": ""},
+                            "option_label_style": "alpha",
+                            "correct_option": None,
+                            "answer_source": "manual",
+                            "answer_kind": "text",
+                            "accepted_answers": [],
+                            "abs_tol": 0.0,
+                            "rel_tol": 0.0,
+                            "blank_count": 1,
+                            "explanation": "",
+                            "subject": "General",
+                            "topic": "General",
+                            "difficulty": None,
+                            "passage": None,
+                            "passage_id": None,
+                            "confidence": 0.4,
+                            "image_path": snap_path,
+                            "page_image_path": page_images[idx] if idx < len(page_images) else None,
+                            "page_thumb_path": page_thumbs[idx] if idx < len(page_thumbs) else None,
+                            "is_snapshot": True,
+                            "page_number": pnum,
+                            "low_confidence": True,
+                            "warnings": ["No extractable text found; captured visual snapshot."],
+                            "parse_warnings": ["No extractable text found; captured visual snapshot."],
+                        }
+                    )
+
+        # Answer-key alignment (Part 1): detect BY_NUMBER vs POSITIONAL vs ASK_USER safely
+        for idx, oq in enumerate(out_questions):
+            oq["position"] = idx + 1
+            oq.setdefault("source_number", int(oq["number"]))
+        alignment = build_alignment_preview(
+            out_questions,
+            key_entries,
+            key_embedded_in_pdf=bool(key_entries),
+        )
+        eff_strat = alignment["strategy"]
+        for oq, row in zip(out_questions, alignment["rows"]):
+            oq["key_status"] = row["status"]
+            oq["proposed_answer"] = row["proposed_answer"]
+            if eff_strat in {"BY_NUMBER", "POSITIONAL"}:
+                raw_aligned = row["proposed_answer"]
+                if oq["question_type"] in CHOICE_QTYPES:
+                    if row["status"] == "ok":
+                        oq["correct_option"] = raw_aligned
+                    elif row["status"] == "letter not in options" and oq["low_confidence"] and raw_aligned:
+                        oq["correct_option"] = raw_aligned
+                        oq["key_may_not_be_scoreable"] = True
+                    else:
+                        oq["correct_option"] = None
+                else:
+                    tmeta = _build_typed_metadata(oq["question_type"], oq["text"], raw_aligned)
+                    oq.update(tmeta)
+                oq["answer_source"] = "pdf_unverified" if oq["correct_option"] else "manual"
+                if eff_strat == "POSITIONAL" and row.get("lookup_key_num") in embedded_sols:
+                    oq["explanation"] = embedded_sols[row["lookup_key_num"]][1]
+            else:
+                oq["correct_option"] = None
+                oq["answer_source"] = "manual"
 
         meta = {
             "format": "generic",
@@ -1928,6 +2188,8 @@ class PdfImporter(BaseImporter):
             "validation_banner": None,
             "has_answer_key": bool(embedded_key),
             "has_solutions": bool(embedded_sols),
+            "key_entries": key_entries,
+            "key_alignment": alignment,
         }
         return out_questions, meta
 
@@ -1941,15 +2203,17 @@ class PdfImporter(BaseImporter):
             page_images, page_thumbs = self._save_page_images(doc)
             diagrams_by_page = self._extract_page_diagrams(doc)
 
+            raw_pages_lines: list[list[dict[str, Any]]] = []
             pages_lines: list[list[dict[str, Any]]] = []
             garbled_pages: set[int] = set()
             for idx, page in enumerate(doc):
                 pnum = idx + 1
                 self._report(pnum, total_pages, f"Extracting page {pnum} of {total_pages}...")
-                recs, _col_mode, garbled, _used_ocr = self._extract_page_lines(page, pnum)
+                recs, _col_mode, garbled, _used_ocr, raw_recs = self._extract_page_lines(page, pnum)
                 if garbled:
                     garbled_pages.add(pnum)
                 pages_lines.append(recs)
+                raw_pages_lines.append(raw_recs)
 
             pages_lines = self._strip_repeated_headers_footers(pages_lines)
             full_text = "\n".join(r["text"] for page_recs in pages_lines for r in page_recs)
@@ -1962,7 +2226,15 @@ class PdfImporter(BaseImporter):
                     if 1 <= pnum <= len(page_images):
                         q["page_image_path"] = page_images[pnum - 1]
                         q["page_thumb_path"] = page_thumbs[pnum - 1]
+                coverage, unassigned_blocks = _finalize_coverage_and_unassigned(raw_pages_lines, page_images)
+                v1_entries = v1_meta.get("key_entries") or []
+                alignment = build_alignment_preview(questions, v1_entries, key_embedded_in_pdf=bool(v1_entries))
                 report = build_validation_report(questions)
+                report["coverage"] = coverage
+                cov_warnings: list[str] = []
+                if coverage["below_threshold"]:
+                    msg = f"Text coverage {coverage['overall_pct']}% (low pages: {coverage['low_coverage_pages'] or 'none'})."
+                    cov_warnings.append(msg)
                 self.last_metadata = {
                     **v1_meta,
                     "parser_version": PARSER_VERSION,
@@ -1970,13 +2242,27 @@ class PdfImporter(BaseImporter):
                     "page_images": page_images,
                     "page_thumbs": page_thumbs,
                     "validation": report,
+                    "coverage": coverage,
+                    "unassigned_blocks": unassigned_blocks,
+                    "key_alignment": alignment,
+                    "warnings": cov_warnings,
                 }
                 return questions
 
             questions, gen_meta = self._parse_generic_lines(
                 doc, pages_lines, garbled_pages, page_images, page_thumbs, diagrams_by_page
             )
+            coverage, unassigned_blocks = _finalize_coverage_and_unassigned(raw_pages_lines, page_images)
             report = build_validation_report(questions)
+            report["coverage"] = coverage
+            cov_warnings = []
+            if coverage["below_threshold"]:
+                cov_warnings.append(
+                    f"Low text coverage ({coverage['overall_pct']}%; check unassigned text blocks)."
+                )
+            gen_align = gen_meta.get("key_alignment") or {}
+            if gen_align.get("needs_alignment"):
+                cov_warnings.append(gen_align.get("summary") or "Answer key needs alignment check.")
             self.last_metadata = {
                 **gen_meta,
                 "parser_version": PARSER_VERSION,
@@ -1984,6 +2270,9 @@ class PdfImporter(BaseImporter):
                 "page_images": page_images,
                 "page_thumbs": page_thumbs,
                 "validation": report,
+                "coverage": coverage,
+                "unassigned_blocks": unassigned_blocks,
+                "warnings": cov_warnings,
             }
             return questions
         finally:
@@ -2003,7 +2292,7 @@ class PdfImporter(BaseImporter):
             img.save(str(self.job_dir / img_name), format="WEBP", quality=80)
             page_rel = f"{self.rel_prefix}/{img_name}"
 
-            recs, _col, garbled, _ocr = self._extract_page_lines(page, page_number, force_mode=mode)
+            recs, _col, garbled, _ocr, _raw = self._extract_page_lines(page, page_number, force_mode=mode)
             garbled_set = {page_number} if garbled else set()
             questions, _meta = self._parse_generic_lines(
                 doc, [recs], garbled_set, [page_rel], [page_rel], {}
@@ -2016,8 +2305,10 @@ class PdfImporter(BaseImporter):
             doc.close()
 
     @staticmethod
-    def parse_answer_key_pdf(pdf_path: str | Path, expected_count: int | None = None) -> dict[int, str]:
-        """Parse an Answer Key PDF (supports Format V1 and standard formats). Enforces >=50% coverage if expected_count given."""
+    def parse_answer_key_entries_pdf(
+        pdf_path: str | Path, expected_count: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Parse an Answer Key PDF into ordered entries preserving order and gaps."""
         path = validate_pdf_file(pdf_path)
         doc = pymupdf.open(str(path))
         full_lines: list[str] = []
@@ -2037,7 +2328,6 @@ class PdfImporter(BaseImporter):
         finally:
             doc.close()
 
-        # Check if Format V1 === ANSWER KEY === section is present
         in_v1_key = False
         v1_key_lines: list[str] = []
         for ln in full_lines:
@@ -2049,22 +2339,22 @@ class PdfImporter(BaseImporter):
             if in_v1_key:
                 v1_key_lines.append(ln)
 
-        if v1_key_lines:
-            answers: dict[int, str] = {}
-            for ln in v1_key_lines:
-                if m := V1_KEY_LINE_RE.match(ln.strip()):
-                    answers[int(m.group(1))] = m.group(2)
-        else:
-            answers = _parse_answer_lines(full_lines)
+        target_lines = v1_key_lines if v1_key_lines else full_lines
+        entries = parse_key_entries(target_lines)
 
         if expected_count and expected_count > 0:
-            coverage = len(answers) / expected_count
+            coverage = len(entries) / expected_count
             if coverage < 0.5:
                 raise ValueError(
-                    f"Answer key coverage too low ({len(answers)}/{expected_count} questions, < 50%). "
+                    f"Answer key coverage too low ({len(entries)}/{expected_count} questions, < 50%). "
                     "Please check the file format."
                 )
-        return answers
+        return entries
+
+    @staticmethod
+    def parse_answer_key_pdf(pdf_path: str | Path, expected_count: int | None = None) -> dict[int, str]:
+        """Parse an Answer Key PDF into a dictionary mapping key_num -> answer."""
+        return entries_to_map(PdfImporter.parse_answer_key_entries_pdf(pdf_path, expected_count=expected_count))
 
     @staticmethod
     def parse_solutions_pdf(

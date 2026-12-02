@@ -75,6 +75,7 @@ def validate_answer_for_question(
     options: dict[str, Any],
     had_numeric_labels: bool = False,
     question_number: int | None = None,
+    allow_low_confidence: bool = False,
 ) -> str | None:
     """Validate and normalize answer key against the question's own option set."""
     if raw is None or not str(raw).strip():
@@ -84,7 +85,7 @@ def validate_answer_for_question(
     if question_type in CHOICE_QUESTION_TYPES:
         if len(s) > 60:
             raise ValueError(f"{prefix}choice answer key must be 60 characters or fewer.")
-        valid_keys = set(options.keys()) if options else set(OPTION_LETTERS[:4])
+        valid_keys = set(OPTION_LETTERS) if allow_low_confidence else (set(options.keys()) if options else set(OPTION_LETTERS[:4]))
         if question_type == "multiple_correct":
             parts = [p.strip() for p in s.split(",") if p.strip()]
             if not parts:
@@ -165,6 +166,7 @@ def validate_marks_by_type(raw: dict[str, Any] | None) -> dict[str, dict[str, fl
 
 class QuestionInput(BaseModel):
     number: int = Field(ge=1, le=999, default=1)
+    source_number: int | None = Field(default=None, ge=1, le=999)
     question_type: Literal[
         "single_correct",
         "multiple_correct",
@@ -180,6 +182,7 @@ class QuestionInput(BaseModel):
     options: dict[str, str] = Field(default_factory=dict)
     option_label_style: Literal["alpha", "numeric"] = "alpha"
     correct_option: str | None = Field(default=None, max_length=2000)
+    answer_source: Literal["manual", "pdf_unverified", "verified"] = "manual"
     answer_kind: Literal["number", "text"] | None = None
     accepted_answers: list[list[str]] = Field(default_factory=list)
     abs_tol: float = Field(default=0.0, ge=0.0, le=1e6)
@@ -240,6 +243,7 @@ class QuestionInput(BaseModel):
                 opts_for_val,
                 had_numeric_labels=(self.option_label_style == "numeric"),
                 question_number=self.number,
+                allow_low_confidence=bool(self.low_confidence),
             )
             if self.question_type in TYPED_QUESTION_TYPES and self.correct_option:
                 parsed = parse_answer_key_expression(
@@ -283,6 +287,7 @@ class PublishExamSchema(BaseModel):
     shuffle_options: bool = False
     source: Literal["pdf", "markdown"] = "pdf"
     pdf_filename: str | None = Field(default=None, max_length=255)
+    key_meta: dict[str, Any] = Field(default_factory=dict)
     questions: list[QuestionInput] = Field(min_length=1, max_length=500)
 
     @field_validator("marks_by_type")
@@ -377,6 +382,8 @@ class UpdateQuestionSchema(BaseModel):
     note: str | None = Field(default=None, max_length=10000)
     low_confidence: bool | None = None
     parse_warnings: list[str] | None = Field(default=None, max_length=30)
+    source_number: int | None = Field(default=None, ge=1, le=999)
+    answer_source: Literal["manual", "pdf_unverified", "verified"] | None = None
 
     @field_validator("correct_option")
     @classmethod
@@ -509,3 +516,13 @@ class HostingExtendedSchema(BaseModel):
 
 class AckAssetsSchema(BaseModel):
     asset_keys: list[str] = Field(default_factory=list, max_length=5000)
+
+
+class AlignKeySchema(BaseModel):
+    strategy: Literal["BY_NUMBER", "POSITIONAL"] | None = None
+    global_shift: int = Field(default=0, ge=-500, le=500)
+    range_shifts: list[dict[str, int]] = Field(default_factory=list, max_length=50)
+    overrides: dict[str, str | None] = Field(default_factory=dict, max_length=999)
+    raw_entries: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
+    preview: bool = False
+    mark_verified: bool = True

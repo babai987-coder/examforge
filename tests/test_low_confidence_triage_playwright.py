@@ -180,11 +180,14 @@ def test_low_confidence_triage_and_in_test_badge_e2e_and_axe(tmp_path, monkeypat
             page.evaluate("store.toggleTheme()")
             page.wait_for_timeout(350)
 
-            # Answer Q2 WRONG (A) so it lands in Error Notebook too, then visit Q3 (1 option)
+            # Answer Q2 WRONG (A) so it lands in Error Notebook too, then visit Q3 (missing B..D options -> placeholder cards + auto crop)
             page.locator(".ef-option-card").nth(0).click()
             page.get_by_role("button", name="Save & Next (N)").click()
             page.wait_for_selector(".ef-option-card", timeout=5000)
-            assert page.locator(".ef-option-card").count() == 1
+            assert page.locator(".ef-option-card").count() == 4
+            assert "(option text missing in the source PDF)" in page.locator(".ef-option-card").nth(1).inner_text()
+            page.wait_for_selector("img[alt*='Question diagram']", timeout=5000)
+            assert page.locator("img[alt*='Question diagram']").is_visible()
             assert page.locator(".badge:has-text('Low Confidence')").is_visible()
 
             page.get_by_role("button", name="Submit Test").click()

@@ -56,6 +56,10 @@ const ExamRunnerView = {
               <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                   <span class="badge ef-badge-accent fs-6">Question {{ currentQ.number }}</span>
+                  <span
+                    v-if="currentQ.source_number && currentQ.source_number !== currentQ.number"
+                    class="badge bg-body-secondary text-body border"
+                  >printed as Q{{ currentQ.source_number }}</span>
                   <span class="badge bg-secondary-subtle text-body">{{ currentQ.subject }} · {{ currentQ.topic }}</span>
                   <span
                     v-if="currentQ.low_confidence"
@@ -81,18 +85,27 @@ const ExamRunnerView = {
               <div class="fs-5 mb-4 lh-base" style="white-space: pre-line;" dir="auto">{{ currentQ.text }}</div>
 
               <div v-if="currentQ.image_path" class="mb-4 text-center">
-                <ef-asset
-                  :asset-key="currentQ.image_asset_key || ''"
-                  :src="'/uploads/' + currentQ.image_path"
-                  :sha256="currentQ.image_sha256 || ''"
-                  :storage="currentQ.image_storage || 'server'"
-                  :exam-id="currentQ.exam_id"
-                  :exam-title="exam.title"
-                  :question-id="currentQ.id"
-                  alt="Question diagram"
-                  img-class="img-fluid rounded border"
-                  img-style="max-height: 320px;"
-                />
+                <div class="d-block" @click="cropZoomOpen = true" style="cursor: zoom-in;">
+                  <ef-asset
+                    :asset-key="currentQ.image_asset_key || ''"
+                    :src="'/uploads/' + currentQ.image_path"
+                    :sha256="currentQ.image_sha256 || ''"
+                    :storage="currentQ.image_storage || 'server'"
+                    :exam-id="currentQ.exam_id"
+                    :exam-title="exam.title"
+                    :question-id="currentQ.id"
+                    alt="Question diagram or source crop"
+                    img-class="img-fluid rounded border w-100"
+                    :img-style="currentQ.low_confidence ? 'width: 100%; max-height: 440px; object-fit: contain;' : 'max-height: 320px;'"
+                  />
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm mt-2"
+                  @click="cropZoomOpen = true"
+                >
+                  <i class="bi bi-zoom-in me-1" aria-hidden="true"></i>Click image to zoom
+                </button>
               </div>
 
               <!-- Typed Input (TITA / Fill in the Blank) -->
@@ -229,6 +242,23 @@ const ExamRunnerView = {
           </button>
         </div>
       </ef-modal>
+
+      <ef-modal :open="cropZoomOpen" :title="'Question ' + (currentQ?.number || '') + ' Zoom Preview'" @close="cropZoomOpen = false">
+        <div v-if="currentQ && currentQ.image_path" class="text-center" style="max-height: 75vh; overflow: auto;">
+          <ef-asset
+            :asset-key="currentQ.image_asset_key || ''"
+            :src="'/uploads/' + currentQ.image_path"
+            :sha256="currentQ.image_sha256 || ''"
+            :storage="currentQ.image_storage || 'server'"
+            :exam-id="currentQ.exam_id"
+            :exam-title="exam?.title || ''"
+            :question-id="currentQ.id"
+            alt="Zoomed question region"
+            img-class="img-fluid rounded border"
+            img-style="width: 100%; height: auto;"
+          />
+        </div>
+      </ef-modal>
     </div>
   `,
 
@@ -248,6 +278,7 @@ const ExamRunnerView = {
     const elapsedSec = ref(0);
     const tabSwitches = ref(0);
     const submitModalOpen = ref(false);
+    const cropZoomOpen = ref(false);
     const submitting = ref(false);
     const unlocksInSec = ref(0);
     const submitPulse = ref(false);
@@ -298,15 +329,30 @@ const ExamRunnerView = {
       const q = currentQ.value;
       if (!q || TYPED_QTYPES.has(q.question_type)) return [];
       const opts = q.options || {};
-      const fallbackOrder = OPTION_LETTERS.filter((k) => k in opts);
-      const rawOrder = Array.isArray(q.option_order) && q.option_order.length ? q.option_order : fallbackOrder;
-      const validOrder = rawOrder.filter((k) => k in opts);
-      const keys = validOrder.length ? validOrder : (q.is_snapshot ? OPTION_LETTERS.slice(0, 4) : []);
-      return keys.map((canonicalKey, idx) => ({
-        canonicalKey,
-        displayLabel: OPTION_LETTERS[idx] || canonicalKey,
-        text: opts[canonicalKey] || ("Option " + (OPTION_LETTERS[idx] || canonicalKey)),
-      }));
+      const presentKeys = OPTION_LETTERS.filter((k) => String(opts[k] || "").trim().length > 0);
+      const isContiguous =
+        presentKeys.length >= 2 && presentKeys.every((k, idx) => k === OPTION_LETTERS[idx]);
+      const minNeed = Number(q.min_render_options || 0);
+      if (isContiguous && minNeed <= presentKeys.length) {
+        const rawOrder = Array.isArray(q.option_order) && q.option_order.length ? q.option_order : presentKeys;
+        const validOrder = rawOrder.filter((k) => k in opts);
+        return validOrder.map((canonicalKey, idx) => ({
+          canonicalKey,
+          displayLabel: OPTION_LETTERS[idx] || canonicalKey,
+          text: opts[canonicalKey] || ("Option " + (OPTION_LETTERS[idx] || canonicalKey)),
+        }));
+      }
+      // Missing options / gap / low-confidence Take As-Is: render contiguous A..target letters with placeholder text
+      const maxPresentIdx = presentKeys.reduce((m, k) => Math.max(m, OPTION_LETTERS.indexOf(k)), -1);
+      const targetLen = Math.min(10, Math.max(4, minNeed, maxPresentIdx + 1));
+      return OPTION_LETTERS.slice(0, targetLen).map((canonicalKey) => {
+        const txt = String(opts[canonicalKey] || "").trim();
+        return {
+          canonicalKey,
+          displayLabel: canonicalKey,
+          text: txt || (q.is_snapshot ? ("Option " + canonicalKey) : "(option text missing in the source PDF)"),
+        };
+      });
     });
     const localMirrorKey = () => `ef_attempt_${route.params.attemptId}`;
     const submitLocked = computed(() => unlocksInSec.value > 0 && remainingSec.value > 0);
@@ -897,6 +943,7 @@ const ExamRunnerView = {
       tabSwitches,
       counts,
       submitModalOpen,
+      cropZoomOpen,
       submitting,
       submitLocked,
       unlocksInSec,

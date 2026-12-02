@@ -171,6 +171,10 @@ def _run_parse_in_process(
             "v1_errors": meta.get("v1_errors", []),
             "has_answer_key": bool(meta.get("has_answer_key", False)),
             "has_solutions": bool(meta.get("has_solutions", False)),
+            "coverage": meta.get("coverage"),
+            "unassigned_blocks": meta.get("unassigned_blocks", []),
+            "key_entries": meta.get("key_entries", []),
+            "key_alignment": meta.get("key_alignment"),
         }
         payload["assets"] = build_assets_manifest_for_payload(payload, upload_dir, user_id, job_id=job_id)
         Path(cache_file_path).parent.mkdir(parents=True, exist_ok=True)

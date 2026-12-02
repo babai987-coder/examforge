@@ -26,16 +26,21 @@ const TakeTestView = {
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
           <div>
             <h2 class="h4 mb-0">
-              {{ reviewStage === 'triage' ? 'Step 1 of 2: Review Low-Confidence Questions' : 'Review &amp; Fix Extracted Questions' }}
+              <template v-if="reviewStage === 'triage'">Step 1: Review Low-Confidence Questions</template>
+              <template v-else-if="reviewStage === 'align'">Step 2: Align Answer Key</template>
+              <template v-else>Review &amp; Fix Extracted Questions</template>
             </h2>
             <small class="text-muted" v-if="reviewStage === 'triage'">
-              Showing only flagged questions first ({{ pendingTriageCount }} pending · {{ fixedTriageCount }} fixed · {{ keptAsIsCount }} kept as-is). Fix, delete, or keep them as-is before the full preview.
+              Showing only flagged questions &amp; unassigned text first ({{ pendingTriageCount }} pending · {{ fixedTriageCount }} fixed · {{ keptAsIsCount }} kept as-is).
+            </small>
+            <small class="text-muted" v-else-if="reviewStage === 'align'">
+              Verify how the extracted answer key maps to your questions before applying. Nothing is applied until you click Apply.
             </small>
             <small class="text-muted" v-else>Verify options, crop diagrams/snapshots, or tag subjects before publishing.</small>
           </div>
           <div class="d-flex flex-wrap gap-2">
             <button
-              v-if="duplicateNumberSet.size > 0"
+              v-if="duplicateNumberSet.size > 0 && reviewStage !== 'align'"
               type="button"
               id="autoRenumberBtn"
               class="btn btn-outline-primary btn-sm"
@@ -49,22 +54,46 @@ const TakeTestView = {
                 @click="keepAllLowConfAsIs"
               ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Take All As-Is &amp; Continue</button>
               <button
-                v-if="pendingTriageCount === 0"
+                v-if="pendingTriageCount === 0 && unassignedBlocks.length === 0"
                 type="button"
                 id="continueFullReviewBtn"
                 class="btn btn-ef-primary btn-sm"
-                @click="reviewStage = 'full'"
-              >Continue to Full Review</button>
+                @click="advanceAfterTriage"
+              >{{ (alignmentDraft.needsAlignment && !alignmentApplied) ? 'Continue to Align Key' : 'Continue to Full Review' }}</button>
+              <button class="btn btn-outline-secondary btn-sm" @click="reviewDraft = null">Cancel</button>
+            </template>
+            <template v-else-if="reviewStage === 'align'">
+              <button
+                v-if="hadInitialLowConf || unassignedBlocks.length > 0"
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                @click="backToTriage"
+              >&laquo; Back to Triage</button>
+              <button type="button" id="skipAlignmentBtn" class="btn btn-outline-secondary btn-sm" @click="skipAlignment">Skip Key</button>
+              <button
+                type="button"
+                id="applyAlignmentBtn"
+                class="btn btn-ef-primary btn-sm"
+                :disabled="!alignmentPreview || !alignmentPreview.strategy"
+                @click="applyAlignmentAndContinue"
+              ><i class="bi bi-check-lg me-1"></i>Apply Alignment</button>
               <button class="btn btn-outline-secondary btn-sm" @click="reviewDraft = null">Cancel</button>
             </template>
             <template v-else>
               <button
-                v-if="hadInitialLowConf || lowConfCount > 0"
+                v-if="hadInitialLowConf || lowConfCount > 0 || unassignedBlocks.length > 0"
                 type="button"
                 id="backToTriageBtn"
                 class="btn btn-outline-secondary btn-sm"
                 @click="backToTriage"
               ><i class="bi bi-funnel me-1"></i>Low-Conf Triage ({{ lowConfCount }})</button>
+              <button
+                v-if="alignmentDraft.entries.length > 0"
+                type="button"
+                id="openAlignFromFullBtn"
+                class="btn btn-outline-secondary btn-sm"
+                @click="reviewStage = 'align'"
+              ><i class="bi bi-arrow-left-right me-1"></i>Align Key</button>
               <button v-if="reviewDraft.source === 'pdf' && reviewDraft.job_id" class="btn btn-outline-warning btn-sm" @click="reparseFresh" :disabled="uploading">
                 <i class="bi bi-arrow-repeat me-1"></i>{{ uploading ? 'Re-parsing...' : 'Reparse PDF (skip cache)' }}
               </button>
@@ -83,19 +112,32 @@ const TakeTestView = {
               <strong>{{ triageQuestions.length }} flagged question(s) need triage first</strong> out of {{ reviewDraft.questions.length }} parsed.
               Questions kept with <em>Take As-Is</em> remain in the test with a low-confidence warning badge.
             </div>
-            <span class="badge ef-badge-warn">{{ pendingTriageCount }} pending</span>
+            <div class="d-flex gap-2 align-items-center">
+              <span v-if="reviewDraft.coverage" id="coverageBadge" class="badge" :class="reviewDraft.coverage.below_threshold ? 'ef-badge-warn' : 'ef-badge-ok'">
+                Coverage: {{ reviewDraft.coverage.overall_pct }}%
+              </span>
+              <span class="badge ef-badge-warn">{{ pendingTriageCount }} pending</span>
+            </div>
           </div>
         </div>
 
+        <div v-else-if="reviewStage === 'align' && alignmentPreview" id="alignSummaryBanner" class="alert py-2 small mb-3" :class="(alignmentPreview.missing_positions.length || alignmentPreview.bad_letter_positions.length || !alignmentPreview.strategy) ? 'alert-warning' : 'alert-info'">
+          <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>
+          <strong>{{ alignmentPreview.summary }}</strong>
+        </div>
+
         <!-- Validation Report Banner -->
-        <div v-else-if="reviewDraft.validation_banner || reviewDraft.validation_report" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || (reviewDraft.validation_banner && !['Format V1 verified', 'Format V1.1 verified'].includes(reviewDraft.validation_banner))) ? 'alert-warning' : 'alert-info'">
+        <div v-else-if="reviewDraft.validation_banner || reviewDraft.validation_report || reviewDraft.coverage" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || reviewDraft.coverage?.below_threshold || (reviewDraft.validation_banner && !['Format V1 verified', 'Format V1.1 verified'].includes(reviewDraft.validation_banner))) ? 'alert-warning' : 'alert-info'">
           <div>
             <i class="bi bi-clipboard-check me-1"></i>
             <strong>{{ reviewDraft.validation_banner || reviewDraft.validation_report?.summary_banner || ('Parsed ' + reviewDraft.questions.length + ' questions') }}</strong>
+            <span v-if="reviewDraft.coverage" id="coverageBadge" class="badge ms-2" :class="reviewDraft.coverage.below_threshold ? 'ef-badge-warn' : 'ef-badge-ok'">
+              Coverage: {{ reviewDraft.coverage.overall_pct }}%
+            </span>
             <span v-if="reviewDraft.cache_hit" class="badge bg-success ms-2">Instant Cache Hit</span>
             <span v-if="reviewDraft.has_answer_key" class="badge bg-primary ms-2">Answer Key Included</span>
           </div>
-          <div v-if="reviewDraft.validation_report.low_confidence_ids?.length" class="d-flex flex-wrap gap-1 align-items-center">
+          <div v-if="reviewDraft.validation_report?.low_confidence_ids?.length" class="d-flex flex-wrap gap-1 align-items-center">
             <span class="text-muted">Jump to:</span>
             <button
               v-for="qnum in reviewDraft.validation_report.low_confidence_ids"
@@ -208,6 +250,128 @@ const TakeTestView = {
           </div>
 
           <div class="col-lg-7" style="max-height: 650px; overflow-y: auto;">
+            <!-- Align Answer Key Panel (Step 2 when needed) -->
+            <div v-if="reviewStage === 'align'" id="alignAnswerKeyPanel" class="border rounded p-3 mb-3">
+              <div class="row g-2 align-items-end mb-3 small bg-body-tertiary p-2 rounded border">
+                <div class="col-12 col-md-5">
+                  <div class="fw-semibold mb-1">Alignment Strategy</div>
+                  <div class="d-flex flex-wrap gap-3">
+                    <div class="form-check">
+                      <input class="form-check-input" type="radio" id="alignByNumber" value="BY_NUMBER" v-model="alignmentDraft.strategy" />
+                      <label class="form-check-label" for="alignByNumber">By Printed # (BY_NUMBER)</label>
+                    </div>
+                    <div class="form-check">
+                      <input class="form-check-input" type="radio" id="alignPositional" value="POSITIONAL" v-model="alignmentDraft.strategy" />
+                      <label class="form-check-label" for="alignPositional">By Position 1..N (POSITIONAL)</label>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-4 col-md-2">
+                  <label for="alignGlobalShift" class="form-label mb-0 fw-semibold">Global Shift</label>
+                  <input id="alignGlobalShift" type="number" class="form-control form-control-sm" v-model.number="alignmentDraft.globalShift" />
+                </div>
+                <div class="col-8 col-md-5 d-flex align-items-center justify-content-end gap-2">
+                  <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="alignProblemsOnly" v-model="alignmentDraft.problemsOnly" />
+                    <label class="form-check-label" for="alignProblemsOnly">Problems only</label>
+                  </div>
+                </div>
+                <div class="col-12 d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
+                  <span class="fw-semibold text-muted">Range shift:</span>
+                  <label for="rngStart" class="visually-hidden">From position</label>
+                  <input id="rngStart" type="number" min="1" class="form-control form-control-sm" style="width: 72px;" v-model.number="newRangeShift.start" placeholder="From" />
+                  <span>to</span>
+                  <label for="rngEnd" class="visually-hidden">To position</label>
+                  <input id="rngEnd" type="number" min="1" class="form-control form-control-sm" style="width: 72px;" v-model.number="newRangeShift.end" placeholder="To" />
+                  <span>shift</span>
+                  <label for="rngDelta" class="visually-hidden">Shift offset</label>
+                  <input id="rngDelta" type="number" class="form-control form-control-sm" style="width: 72px;" v-model.number="newRangeShift.shift" placeholder="+1" />
+                  <button type="button" id="addRangeShiftBtn" class="btn btn-outline-secondary btn-sm" @click="addRangeShift">Add Range</button>
+                  <span v-for="(rs, ri) in alignmentDraft.rangeShifts" :key="ri" class="badge bg-body-secondary text-body border d-inline-flex align-items-center gap-1">
+                    pos {{ rs.start }}-{{ rs.end }}: {{ rs.shift >= 0 ? '+' + rs.shift : rs.shift }}
+                    <button type="button" class="btn btn-link btn-sm p-0 lh-1 text-body text-decoration-none" :aria-label="'Remove range shift ' + (ri + 1)" @click="alignmentDraft.rangeShifts.splice(ri, 1)">&times;</button>
+                  </span>
+                </div>
+              </div>
+
+              <div class="table-responsive border rounded" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-sm table-hover align-middle mb-0 small" aria-label="Answer key alignment table">
+                  <thead>
+                    <tr>
+                      <th>Pos</th>
+                      <th>Printed</th>
+                      <th>Section</th>
+                      <th>Stem</th>
+                      <th>Proposed Key</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="row in filteredAlignmentRows"
+                      :key="row.position"
+                      @click="syncPreviewPage({ page_number: row.page_number })"
+                      style="cursor: pointer;"
+                    >
+                      <td class="fw-bold">{{ row.position }}</td>
+                      <td>Q{{ row.source_number }}</td>
+                      <td>{{ row.subject }}</td>
+                      <td>{{ row.stem_preview }}</td>
+                      <td style="width: 145px;">
+                        <div class="input-group input-group-sm">
+                          <input
+                            type="text"
+                            class="form-control"
+                            :aria-label="'Proposed key for position ' + row.position"
+                            :value="row.proposed_answer || ''"
+                            @input="setAlignmentOverride(row.position, $event.target.value)"
+                          />
+                          <button
+                            type="button"
+                            class="btn btn-outline-secondary"
+                            title="Mark entry missing"
+                            :aria-label="'Mark key missing for position ' + row.position"
+                            @click.stop="setAlignmentOverride(row.position, '')"
+                          >&empty;</button>
+                        </div>
+                      </td>
+                      <td>
+                        <span class="badge" :class="row.status === 'ok' ? 'ef-badge-ok' : 'ef-badge-warn'">{{ row.status }}</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <template v-else>
+            <!-- Text I couldn't place Card (Part 3) -->
+            <div v-if="reviewStage === 'triage' && unassignedBlocks.length > 0" id="unassignedTextCard" class="border border-warning rounded p-3 mb-3 bg-body-tertiary">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <h3 class="h6 mb-0">
+                  <i class="bi bi-question-diamond-fill me-1 text-warning-emphasis" aria-hidden="true"></i>
+                  Text I couldn't place ({{ unassignedBlocks.length }})
+                </h3>
+                <span class="small text-muted">Attach to a question, make a new question, or ignore.</span>
+              </div>
+              <div v-for="(blk, bIdx) in unassignedBlocks" :key="blk.id || bIdx" class="border rounded p-2 mb-2 bg-body small">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                  <span class="badge bg-body-secondary text-body border">Page {{ blk.page }} · x:{{ blk.x0 }}, y:{{ blk.y0 }} ({{ blk.char_count }} chars)</span>
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <select class="form-select form-select-sm" style="width: auto; max-width: 175px;" :aria-label="'Target question for unassigned block ' + (bIdx + 1)" v-model.number="blk._targetIdx">
+                      <option v-for="(qq, qi) in reviewDraft.questions" :key="qi" :value="qi">
+                        Pos {{ qi + 1 }} (Q{{ qq.source_number || qq.number }})
+                      </option>
+                    </select>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" @click="attachUnassignedBlock(bIdx)">Attach</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="makeQuestionFromUnassigned(bIdx)">Make New Q</button>
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" @click="ignoreUnassignedBlock(bIdx)">Ignore</button>
+                  </div>
+                </div>
+                <div class="text-body" style="white-space: pre-line;">{{ blk.text }}</div>
+              </div>
+            </div>
+
             <div class="d-flex justify-content-between align-items-center mb-2">
               <span class="small text-muted">
                 <template v-if="reviewStage === 'triage'">Showing {{ displayedReviewItems.length }} low-confidence item(s) ({{ pendingTriageCount }} pending)</template>
@@ -223,10 +387,10 @@ const TakeTestView = {
               </div>
             </div>
 
-            <div v-if="reviewStage === 'triage' && displayedReviewItems.length === 0" class="border rounded p-4 text-center text-muted mb-3">
+            <div v-if="reviewStage === 'triage' && displayedReviewItems.length === 0 && unassignedBlocks.length === 0" class="border rounded p-4 text-center text-muted mb-3">
               No flagged questions left to review.
               <div class="mt-2">
-                <button type="button" class="btn btn-ef-primary btn-sm" @click="reviewStage = 'full'">Open Full Preview</button>
+                <button type="button" class="btn btn-ef-primary btn-sm" @click="advanceAfterTriage">Continue</button>
               </div>
             </div>
 
@@ -241,6 +405,10 @@ const TakeTestView = {
               <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                   <span class="badge ef-badge-accent">Q{{ q.number }}</span>
+                  <span
+                    v-if="q.source_number && q.source_number !== q.number"
+                    class="badge bg-body-secondary text-body border"
+                  >printed as Q{{ q.source_number }}</span>
                   <input
                     type="number"
                     min="1"
@@ -506,6 +674,7 @@ const TakeTestView = {
                 </div>
               </div>
             </div>
+            </template>
           </div>
         </div>
       </div>
@@ -676,6 +845,18 @@ const TakeTestView = {
     const reviewDraft = ref(null);
     const reviewStage = ref("full");
     const hadInitialLowConf = ref(false);
+    const unassignedBlocks = ref([]);
+    const alignmentApplied = ref(true);
+    const alignmentDraft = reactive({
+      needsAlignment: false,
+      entries: [],
+      strategy: "BY_NUMBER",
+      globalShift: 0,
+      rangeShifts: [],
+      overrides: {},
+      problemsOnly: false,
+    });
+    const newRangeShift = reactive({ start: 1, end: 1, shift: 1 });
     const markdownImportEnabled = ref(false);
     const showMarkdown = ref(false);
     const markdownText = ref("");
@@ -742,6 +923,92 @@ const TakeTestView = {
         );
       }
       return items;
+    });
+
+    const alignmentPreview = computed(() => {
+      if (!reviewDraft.value) return null;
+      const qs = reviewDraft.value.questions || [];
+      const entries = alignmentDraft.entries || [];
+      const keyByNum = {};
+      for (const e of entries) {
+        keyByNum[Number(e.key_num)] = e.raw_answer;
+      }
+      const effStrat = alignmentDraft.strategy || null;
+      const rows = qs.map((q, idx) => {
+        const pos = idx + 1;
+        const printed = Number(q.source_number ?? q.number ?? pos);
+        let effShift = Number(alignmentDraft.globalShift || 0);
+        for (const rs of alignmentDraft.rangeShifts || []) {
+          if (pos >= Number(rs.start || 0) && pos <= Number(rs.end || 0)) {
+            effShift += Number(rs.shift || 0);
+          }
+        }
+        const ovKey = String(pos);
+        let rawAns = null;
+        if (Object.prototype.hasOwnProperty.call(alignmentDraft.overrides, ovKey)) {
+          rawAns = alignmentDraft.overrides[ovKey] || null;
+        } else if (effStrat) {
+          const base = effStrat === "POSITIONAL" ? pos : printed;
+          rawAns = keyByNum[base + effShift] || null;
+        }
+        let status = "ok";
+        if (!rawAns || !String(rawAns).trim()) {
+          rawAns = null;
+          status = "no key";
+        } else if (!isTypedQ(q)) {
+          const opts = q.options || {};
+          const vis = new Set(Object.keys(opts).filter((k) => String(opts[k] || "").trim()));
+          const upper = String(rawAns).trim().toUpperCase();
+          const letters = upper.includes(",") ? upper.split(",").map((s) => s.trim()) : [upper];
+          if (vis.size === 0 || letters.some((l) => !vis.has(l))) {
+            status = "letter not in options";
+          }
+        }
+        const cleanStem = String(q.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        return {
+          position: pos,
+          source_number: printed,
+          subject: q.subject || "General",
+          stem_preview: cleanStem,
+          proposed_answer: rawAns,
+          status,
+          page_number: q.page_number || 1,
+        };
+      });
+      const total = rows.length;
+      const covered = rows.filter((r) => r.status !== "no key").length;
+      const missingRows = rows.filter((r) => r.status === "no key");
+      const badRows = rows.filter((r) => r.status === "letter not in options");
+      let summary = `Key covers ${covered} of ${total} questions; all aligned.`;
+      if (!effStrat && entries.length > 0) {
+        summary = `Choose BY_NUMBER or POSITIONAL before applying ${entries.length} key entries to ${total} questions.`;
+      } else if (missingRows.length === 1) {
+        const mr = missingRows[0];
+        summary = `Key covers ${covered} of ${total} questions; position ${mr.position} (printed Q${mr.source_number}) has no key.`;
+      } else if (missingRows.length > 1) {
+        const prev = missingRows.slice(0, 4).map((r) => `${r.position} (Q${r.source_number})`).join(", ");
+        summary = `Key covers ${covered} of ${total} questions; positions ${prev} have no key.`;
+      }
+      if (badRows.length > 0) {
+        summary += ` ${badRows.length} answer(s) outside visible options.`;
+      }
+      return {
+        strategy: effStrat,
+        question_count: total,
+        covered_count: covered,
+        missing_positions: missingRows.map((r) => r.position),
+        bad_letter_positions: badRows.map((r) => r.position),
+        summary,
+        rows,
+      };
+    });
+
+    const filteredAlignmentRows = computed(() => {
+      const rows = alignmentPreview.value?.rows || [];
+      if (alignmentDraft.problemsOnly) {
+        return rows.filter((r) => r.status !== "ok");
+      }
+      return rows;
     });
 
     async function loadExams() {
@@ -816,6 +1083,13 @@ const TakeTestView = {
         validation_banner: res.validation_banner || null,
         has_answer_key: Boolean(res.has_answer_key),
         cache_hit: Boolean(res.cache_hit),
+        coverage: res.coverage || null,
+        key_meta: res.key_alignment ? {
+          strategy: res.key_alignment.strategy,
+          raw_entries: res.key_entries || res.key_alignment.key_entries || [],
+          unverified: Boolean(res.has_answer_key),
+          summary: res.key_alignment.summary,
+        } : {},
         type_marks: {
           tita: {
             correct: defaultByType?.tita?.correct ?? "",
@@ -832,6 +1106,7 @@ const TakeTestView = {
           const warnList = Array.isArray(q.parse_warnings)
             ? [...q.parse_warnings]
             : (Array.isArray(q.warnings) ? [...q.warnings] : []);
+          const needsAlignGate = Boolean(res.key_alignment?.needs_alignment);
           return Object.assign(
             {
               _uid: `q_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
@@ -846,6 +1121,8 @@ const TakeTestView = {
             q,
             {
               question_type: qt,
+              source_number: q.source_number ?? q.number,
+              correct_option: needsAlignGate ? null : q.correct_option,
               low_confidence: isLow,
               parse_warnings: warnList,
               _triage_status: isLow ? "pending" : "clean",
@@ -853,9 +1130,28 @@ const TakeTestView = {
           );
         }),
       };
+      unassignedBlocks.value = (res.unassigned_blocks || []).map((blk) => ({ ...blk, _targetIdx: 0 }));
+      const ka = res.key_alignment || {};
+      const entries = res.key_entries || ka.key_entries || [];
+      alignmentDraft.needsAlignment = Boolean(ka.needs_alignment && entries.length > 0);
+      alignmentDraft.entries = entries;
+      alignmentDraft.strategy = ka.recommended_strategy || ka.strategy || null;
+      alignmentDraft.globalShift = 0;
+      alignmentDraft.rangeShifts = [];
+      Object.keys(alignmentDraft.overrides).forEach((k) => delete alignmentDraft.overrides[k]);
+      alignmentDraft.problemsOnly = false;
+      alignmentApplied.value = !alignmentDraft.needsAlignment;
+
       const firstLow = reviewDraft.value.questions.find((q) => q.low_confidence);
-      hadInitialLowConf.value = Boolean(firstLow);
-      reviewStage.value = firstLow ? "triage" : "full";
+      const hasTriageWork = Boolean(firstLow) || unassignedBlocks.value.length > 0;
+      hadInitialLowConf.value = hasTriageWork;
+      if (hasTriageWork) {
+        reviewStage.value = "triage";
+      } else if (alignmentDraft.needsAlignment) {
+        reviewStage.value = "align";
+      } else {
+        reviewStage.value = "full";
+      }
       activePageIdx.value = firstLow && firstLow.page_number
         ? Math.min(firstLow.page_number - 1, Math.max(0, reviewDraft.value.page_images.length - 1))
         : 0;
@@ -1149,10 +1445,19 @@ const TakeTestView = {
       });
     }
 
-    function _maybeAdvanceTriage() {
-      if (reviewStage.value === "triage" && pendingTriageCount.value === 0) {
+    function advanceAfterTriage() {
+      if (alignmentDraft.needsAlignment && !alignmentApplied.value) {
+        reviewStage.value = "align";
+        store.toast("Triage done. Align answer key before publishing.", "info");
+      } else {
         reviewStage.value = "full";
         store.toast("Low-confidence triage complete. Now showing full exam review.", "info");
+      }
+    }
+
+    function _maybeAdvanceTriage() {
+      if (reviewStage.value === "triage" && pendingTriageCount.value === 0 && unassignedBlocks.value.length === 0) {
+        advanceAfterTriage();
       }
     }
 
@@ -1179,8 +1484,7 @@ const TakeTestView = {
           q._triage_status = "kept_as_is";
         }
       }
-      reviewStage.value = "full";
-      store.toast("Flagged questions kept as-is (marked with Low Confidence badge in test).", "warning");
+      advanceAfterTriage();
     }
 
     function backToTriage() {
@@ -1190,28 +1494,103 @@ const TakeTestView = {
     function autoRenumberDuplicates() {
       if (!reviewDraft.value) return;
       const qs = reviewDraft.value.questions;
-      const used = new Set();
-      let maxNum = qs.reduce((m, item) => Math.max(m, Number(item.number) || 0), 0);
-      let changed = 0;
-      for (const item of qs) {
-        const orig = Number(item.number) || 1;
-        if (!used.has(orig)) {
-          used.add(orig);
-          continue;
-        }
-        maxNum += 1;
-        while (used.has(maxNum)) maxNum += 1;
-        item.number = maxNum;
-        used.add(maxNum);
-        changed += 1;
+      for (let i = 0; i < qs.length; i++) {
+        const item = qs[i];
+        const orig = Number(item.source_number ?? item.number) || (i + 1);
+        item.source_number = orig;
+        item.number = i + 1;
         if (Array.isArray(item.parse_warnings)) {
           item.parse_warnings = item.parse_warnings.filter((w) => !/duplicate question number/i.test(w));
-          item.parse_warnings.push(`Renumbered source duplicate Q${orig} -> Q${maxNum}`);
         }
       }
-      if (changed > 0) {
-        store.toast(`Renumbered ${changed} duplicate question number(s).`, "success");
+      store.toast(`Renumbered all ${qs.length} questions sequentially 1..${qs.length}.`, "success");
+    }
+
+    function attachUnassignedBlock(bIdx) {
+      const blk = unassignedBlocks.value[bIdx];
+      if (!blk || !reviewDraft.value) return;
+      const q = reviewDraft.value.questions[Number(blk._targetIdx || 0)];
+      if (q) {
+        q.text = q.text ? (q.text + "\n" + blk.text) : blk.text;
+        store.toast(`Attached block from page ${blk.page} to Q${q.number}.`, "success");
       }
+      unassignedBlocks.value.splice(bIdx, 1);
+      _maybeAdvanceTriage();
+    }
+
+    function makeQuestionFromUnassigned(bIdx) {
+      const blk = unassignedBlocks.value[bIdx];
+      if (!blk || !reviewDraft.value) return;
+      const qs = reviewDraft.value.questions;
+      const nextNum = qs.length + 1;
+      qs.push({
+        _uid: `unq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        number: nextNum,
+        source_number: nextNum,
+        question_type: "single_correct",
+        text: blk.text,
+        options: { A: "", B: "", C: "", D: "" },
+        correct_option: null,
+        subject: "General",
+        topic: "General",
+        page_number: blk.page || 1,
+        confidence: 0.7,
+        low_confidence: true,
+        parse_warnings: ["Created from unassigned text block"],
+        _triage_status: "kept_as_is",
+      });
+      unassignedBlocks.value.splice(bIdx, 1);
+      store.toast(`Created Q${nextNum} from unassigned block.`, "success");
+      _maybeAdvanceTriage();
+    }
+
+    function ignoreUnassignedBlock(bIdx) {
+      unassignedBlocks.value.splice(bIdx, 1);
+      _maybeAdvanceTriage();
+    }
+
+    function addRangeShift() {
+      const s = Number(newRangeShift.start || 1);
+      const e = Number(newRangeShift.end || s);
+      const sh = Number(newRangeShift.shift || 0);
+      if (e < s || sh === 0) return;
+      alignmentDraft.rangeShifts.push({ start: s, end: e, shift: sh });
+    }
+
+    function setAlignmentOverride(pos, val) {
+      alignmentDraft.overrides[String(pos)] = String(val || "").trim();
+    }
+
+    function applyAlignmentAndContinue() {
+      if (!reviewDraft.value || !alignmentPreview.value) return;
+      const rows = alignmentPreview.value.rows || [];
+      const qs = reviewDraft.value.questions;
+      for (let i = 0; i < qs.length; i++) {
+        const q = qs[i];
+        const row = rows[i];
+        if (!row) continue;
+        q.source_number = q.source_number ?? q.number;
+        q.number = i + 1;
+        q.correct_option = row.proposed_answer || null;
+        q.answer_source = q.correct_option ? "pdf_unverified" : "manual";
+        if (Array.isArray(q.parse_warnings)) {
+          q.parse_warnings = q.parse_warnings.filter((w) => !/duplicate question number/i.test(w));
+        }
+      }
+      reviewDraft.value.key_meta = {
+        strategy: alignmentPreview.value.strategy,
+        raw_entries: alignmentDraft.entries,
+        unverified: true,
+        summary: alignmentPreview.value.summary,
+      };
+      alignmentApplied.value = true;
+      reviewStage.value = "full";
+      store.toast(alignmentPreview.value.summary, "success");
+    }
+
+    function skipAlignment() {
+      alignmentApplied.value = true;
+      reviewStage.value = "full";
     }
 
     function removeQuestion(idx) {
@@ -1427,9 +1806,11 @@ const TakeTestView = {
             const cleaned = {
               ...q,
               number: qNum,
+              source_number: q.source_number ?? q.number ?? qNum,
               question_type: qt,
               options: typed ? {} : (q.options || {}),
               answer_kind: typed ? (q.answer_kind || "text") : "text",
+              answer_source: q.answer_source || "manual",
               blank_count: typed ? Math.max(1, Number(q.blank_count || 1)) : 1,
               abs_tol: typed ? Number(q.abs_tol || 0) : 0,
               rel_tol: typed ? Number(q.rel_tol || 0) : 0,
@@ -1572,6 +1953,20 @@ const TakeTestView = {
       reviewDraft,
       reviewStage,
       hadInitialLowConf,
+      unassignedBlocks,
+      alignmentApplied,
+      alignmentDraft,
+      newRangeShift,
+      alignmentPreview,
+      filteredAlignmentRows,
+      advanceAfterTriage,
+      attachUnassignedBlock,
+      makeQuestionFromUnassigned,
+      ignoreUnassignedBlock,
+      addRangeShift,
+      setAlignmentOverride,
+      applyAlignmentAndContinue,
+      skipAlignment,
       showMarkdown,
       markdownText,
       clearingCache,

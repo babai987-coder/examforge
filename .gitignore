@@ -24,6 +24,10 @@ logs/
 *.db-wal
 *.db-shm
 
+# Private local test fixtures (never commit real exam PDFs)
+tests/private_fixtures/
+*.private.pdf
+
 # Frontend / Audit / Deploy artifacts
 node_modules/
 audit_report/screens/
