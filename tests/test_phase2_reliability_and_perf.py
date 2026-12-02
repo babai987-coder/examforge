@@ -20,6 +20,7 @@ def _pub(client, title="Test", mc=4.0, mn=1.0, q_count=2, key="B"):
             "type": "1h",
             "marks_correct": mc,
             "marks_negative": mn,
+            "submit_unlock_minutes": 0,
             "questions": [
                 {
                     "number": i + 1,

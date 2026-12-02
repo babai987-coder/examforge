@@ -156,7 +156,10 @@ const AdminView = {
 
           <div class="col-lg-5">
             <div class="ef-card mb-4">
-              <h2 class="h5 mb-3">Quick Actions &amp; Backups</h2>
+              <h2 class="h5 mb-2">Quick Actions &amp; Backups</h2>
+              <p class="small text-muted mb-3">
+                Full server backups include the SQLite database and any server-stored uploads. Users with browser device storage enabled store their question images locally in IndexedDB and can export them under Settings &rarr; Device storage.
+              </p>
               <div class="mb-3 d-flex flex-wrap align-items-center gap-2">
                 <span class="badge" :class="stateBadgeClass(hosting.state)">
                   <i class="bi me-1" :class="stateIcon(hosting.state)" aria-hidden="true"></i>

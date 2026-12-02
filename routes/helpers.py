@@ -12,6 +12,12 @@ from flask_login import current_user, login_required
 
 from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, utcnow
 from services.analytics import compute_next_review_at
+from services.grading import (
+    TYPED_QUESTION_TYPES,
+    evaluate_question_response,
+    get_question_accepted_answers,
+    resolve_question_marks,
+)
 
 APP_VERSION = "2.4.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
@@ -67,29 +73,39 @@ def _db_rate_limit_reset(bucket_key: str) -> None:
         db.session.commit()
 
 
-def _is_answer_correct(question: Question, chosen: str | None) -> bool | None:
-    if not question.correct_option or not chosen:
-        return None
-    qtype = question.question_type or "single_correct"
-    expected = question.correct_option.strip()
-    actual = chosen.strip()
-    if qtype == "numerical":
-        try:
-            return abs(float(actual) - float(expected)) <= 1e-3
-        except ValueError:
-            return actual.lower() == expected.lower()
-    if qtype == "multiple_correct":
-        exp_set = {x.strip().upper() for x in expected.split(",") if x.strip()}
-        act_set = {x.strip().upper() for x in actual.split(",") if x.strip()}
-        return exp_set == act_set
-    return actual.upper() == expected.upper()
+def _is_answer_correct(
+    question: Question,
+    chosen: str | None,
+    override_correct: bool | None = None,
+    partial_blanks: bool = False,
+) -> bool | None:
+    return evaluate_question_response(
+        question,
+        chosen,
+        override_correct=override_correct,
+        partial_blanks=partial_blanks,
+    ).is_correct
+
+
+def _question_has_key(question: Question | None) -> bool:
+    if not question:
+        return False
+    if question.correct_option:
+        return True
+    if (question.question_type or "") in TYPED_QUESTION_TYPES:
+        return bool(get_question_accepted_answers(question))
+    return False
 
 
 def score_attempt_responses(attempt: Attempt) -> tuple[float, bool]:
-    """Score each response using its own question's exam marks (supports cross-exam retries)."""
+    """Score each response using its own question/exam marks and grading rules."""
     total_score = 0.0
     max_score = 0.0
     has_key = False
+    partial_blanks = False
+    if attempt.user_id:
+        user_settings = Setting.get_all_dict(attempt.user_id)
+        partial_blanks = str(user_settings.get("partial_blanks", "false")).lower() == "true"
 
     for resp in attempt.responses:
         q = resp.question
@@ -97,20 +113,27 @@ def score_attempt_responses(attempt: Attempt) -> tuple[float, bool]:
             resp.is_correct = None
             continue
         q_exam = q.exam or attempt.exam
-        mc = float(q_exam.marks_correct)
-        mn = float(q_exam.marks_negative)
+        mc, mn = resolve_question_marks(q, q_exam)
         max_score += mc
 
-        if not q.correct_option:
+        if not _question_has_key(q) and resp.override_correct is None:
             resp.is_correct = None
             continue
         has_key = True
-        verdict = _is_answer_correct(q, resp.chosen_option)
-        resp.is_correct = verdict
-        if verdict is True:
-            total_score += mc
-        elif verdict is False:
-            total_score -= mn
+        grade = evaluate_question_response(
+            q,
+            resp.chosen_option,
+            override_correct=resp.override_correct,
+            partial_blanks=partial_blanks,
+        )
+        resp.is_correct = grade.is_correct
+        if grade.is_correct is True:
+            total_score += mc * grade.fraction_awarded
+        elif grade.is_correct is False:
+            if grade.fraction_awarded > 0:
+                total_score += mc * grade.fraction_awarded
+            else:
+                total_score -= mn
 
     attempt.score = round(total_score, 2)
     attempt.max_score = round(max_score, 2)
@@ -124,7 +147,7 @@ def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -
 
     for resp in attempt.responses:
         q = resp.question
-        if not q or not q.correct_option:
+        if not q or (not _question_has_key(q) and resp.override_correct is None):
             continue
 
         if attempt.is_retry:

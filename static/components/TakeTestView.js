@@ -5,7 +5,7 @@ const TakeTestView = {
     <div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
-          <h2 class="mb-1">Take Test</h2>
+          <h1 class="h2 mb-1">Take Test</h1>
           <p class="text-muted mb-0">Upload a question PDF or paste Markdown, review the questions, and launch a timed mock.</p>
         </div>
         <div class="btn-group" role="group" aria-label="Exam duration type">
@@ -25,7 +25,7 @@ const TakeTestView = {
       <div v-if="reviewDraft" class="ef-card mb-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
           <div>
-            <h4 class="mb-0">Review &amp; Fix Extracted Questions</h4>
+            <h2 class="h4 mb-0">Review &amp; Fix Extracted Questions</h2>
             <small class="text-muted">Verify options, crop diagrams/snapshots, or tag subjects before publishing.</small>
           </div>
           <div class="d-flex gap-2">
@@ -40,7 +40,7 @@ const TakeTestView = {
         </div>
 
         <!-- Validation Report Banner -->
-        <div v-if="reviewDraft.validation_banner || reviewDraft.validation_report" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || (reviewDraft.validation_banner && reviewDraft.validation_banner !== 'Format V1 verified')) ? 'alert-warning' : 'alert-info'">
+        <div v-if="reviewDraft.validation_banner || reviewDraft.validation_report" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || (reviewDraft.validation_banner && !['Format V1 verified', 'Format V1.1 verified'].includes(reviewDraft.validation_banner))) ? 'alert-warning' : 'alert-info'">
           <div>
             <i class="bi bi-clipboard-check me-1"></i>
             <strong>{{ reviewDraft.validation_banner || reviewDraft.validation_report?.summary_banner || ('Parsed ' + reviewDraft.questions.length + ' questions') }}</strong>
@@ -60,19 +60,23 @@ const TakeTestView = {
 
         <!-- Exam Settings Row -->
         <div class="row g-2 mb-3">
-          <div class="col-md-4">
-            <label class="form-label small fw-semibold">Test Title</label>
-            <input type="text" class="form-control form-control-sm" v-model="reviewDraft.title" />
+          <div class="col-md-3">
+            <label for="reviewExamTitle" class="form-label small fw-semibold">Test Title</label>
+            <input id="reviewExamTitle" type="text" class="form-control form-control-sm" v-model="reviewDraft.title" />
           </div>
-          <div class="col-6 col-md-2">
-            <label class="form-label small fw-semibold">Marks (+)</label>
-            <input type="number" step="0.5" class="form-control form-control-sm" v-model.number="reviewDraft.marks_correct" />
+          <div class="col-4 col-md-2">
+            <label for="reviewMarksPos" class="form-label small fw-semibold">Marks (+)</label>
+            <input id="reviewMarksPos" type="number" step="0.5" class="form-control form-control-sm" v-model.number="reviewDraft.marks_correct" />
           </div>
-          <div class="col-6 col-md-2">
-            <label class="form-label small fw-semibold">Negative (-)</label>
-            <input type="number" step="0.25" class="form-control form-control-sm" v-model.number="reviewDraft.marks_negative" />
+          <div class="col-4 col-md-2">
+            <label for="reviewMarksNeg" class="form-label small fw-semibold">Negative (-)</label>
+            <input id="reviewMarksNeg" type="number" step="0.25" class="form-control form-control-sm" v-model.number="reviewDraft.marks_negative" />
           </div>
-          <div class="col-md-4 d-flex align-items-end gap-3 pb-1">
+          <div class="col-4 col-md-2">
+            <label for="reviewSubmitUnlock" class="form-label small fw-semibold">Submit Unlock (min)</label>
+            <input id="reviewSubmitUnlock" type="number" min="0" :max="reviewDraft.duration_min" class="form-control form-control-sm" v-model.number="reviewDraft.submit_unlock_minutes" title="Minutes before exam end when Submit unlocks (0 = always unlocked)" />
+          </div>
+          <div class="col-md-3 d-flex align-items-end gap-3 pb-1">
             <div class="form-check">
               <input class="form-check-input" type="checkbox" id="shufQ" v-model="reviewDraft.shuffle_questions" />
               <label class="form-check-label small" for="shufQ">Shuffle Qs</label>
@@ -80,6 +84,19 @@ const TakeTestView = {
             <div class="form-check">
               <input class="form-check-input" type="checkbox" id="shufO" v-model="reviewDraft.shuffle_options" />
               <label class="form-check-label small" for="shufO">Shuffle Options</label>
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="d-flex flex-wrap align-items-center gap-2 small bg-body-tertiary rounded p-2 border">
+              <span class="fw-semibold text-muted me-1">Per-Type Overrides (optional):</span>
+              <label for="typeTitaPos" class="mb-0">TITA +</label>
+              <input id="typeTitaPos" type="number" step="0.5" min="0" class="form-control form-control-sm" style="width: 72px;" v-model="reviewDraft.type_marks.tita.correct" placeholder="Default" />
+              <label for="typeTitaNeg" class="mb-0">TITA -</label>
+              <input id="typeTitaNeg" type="number" step="0.25" min="0" class="form-control form-control-sm" style="width: 72px;" v-model="reviewDraft.type_marks.tita.negative" placeholder="0" />
+              <label for="typeFillPos" class="mb-0 ms-2">Fill Blank +</label>
+              <input id="typeFillPos" type="number" step="0.5" min="0" class="form-control form-control-sm" style="width: 72px;" v-model="reviewDraft.type_marks.fill_blank.correct" placeholder="Default" />
+              <label for="typeFillNeg" class="mb-0">Fill Blank -</label>
+              <input id="typeFillNeg" type="number" step="0.25" min="0" class="form-control form-control-sm" style="width: 72px;" v-model="reviewDraft.type_marks.fill_blank.negative" placeholder="0" />
             </div>
           </div>
         </div>
@@ -94,20 +111,20 @@ const TakeTestView = {
                   <span v-if="cropTargetIdx !== null" class="badge bg-warning text-dark ms-1">Drag to Crop for Q{{ reviewDraft.questions[cropTargetIdx]?.number }}</span>
                 </span>
                 <div class="d-flex align-items-center gap-1">
-                  <select class="form-select form-select-sm py-0" style="width: auto; font-size: 0.75rem;" v-model="reparseMode">
+                  <select class="form-select form-select-sm py-0" aria-label="Page re-parse mode" style="width: auto; font-size: 0.75rem;" v-model="reparseMode">
                     <option value="1col">1-Col</option>
                     <option value="2col">2-Col</option>
                     <option value="ocr">OCR</option>
                   </select>
                   <button
-                    class="btn btn-outline-primary btn-sm py-0 px-2"
+                    class="btn btn-secondary btn-sm py-0 px-2"
                     style="font-size: 0.75rem;"
                     :disabled="reparsingPage || !reviewDraft.job_id"
                     @click="reparseCurrentPage"
                   >{{ reparsingPage ? 'Re-parsing...' : 'Re-parse this page' }}</button>
                   <div class="btn-group btn-group-sm" v-if="reviewDraft.page_images.length > 1">
-                    <button class="btn btn-outline-secondary" :disabled="activePageIdx <= 0" @click="activePageIdx--">&laquo;</button>
-                    <button class="btn btn-outline-secondary" :disabled="activePageIdx >= reviewDraft.page_images.length - 1" @click="activePageIdx++">&raquo;</button>
+                    <button class="btn btn-outline-secondary" aria-label="Previous page" :disabled="activePageIdx <= 0" @click="activePageIdx--">&laquo;</button>
+                    <button class="btn btn-outline-secondary" aria-label="Next page" :disabled="activePageIdx >= reviewDraft.page_images.length - 1" @click="activePageIdx++">&raquo;</button>
                   </div>
                 </div>
               </div>
@@ -177,21 +194,22 @@ const TakeTestView = {
                     :class="cropTargetIdx === idx ? 'btn-warning' : 'btn-outline-secondary'"
                     @click="cropTargetIdx = (cropTargetIdx === idx ? null : idx)"
                     title="Draw rectangle on PDF page to crop image"
+                    :aria-label="'Crop diagram for question ' + q.number"
                   >
-                    <i class="bi bi-crop"></i>
+                    <i class="bi bi-crop" aria-hidden="true"></i>
                   </button>
                   <button class="btn btn-outline-secondary" v-if="idx < reviewDraft.questions.length - 1" @click="mergeWithNext(idx)">Merge</button>
                   <button class="btn btn-outline-secondary" @click="splitQuestion(idx)">Split</button>
-                  <button class="btn btn-outline-danger" @click="removeQuestion(idx)"><i class="bi bi-trash"></i></button>
+                  <button class="btn btn-outline-danger" :aria-label="'Remove question ' + q.number" @click="removeQuestion(idx)"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </div>
               </div>
 
               <div class="row g-2 mb-2">
                 <div class="col-4">
-                  <select class="form-select form-select-sm" v-model="q.question_type">
+                  <select class="form-select form-select-sm" :aria-label="'Question ' + q.number + ' type'" v-model="q.question_type" @change="onQuestionTypeChange(q)">
                     <option value="single_correct">Single Correct</option>
                     <option value="multiple_correct">Multiple Correct</option>
-                    <option value="numerical">Numerical</option>
+                    <option value="tita">TITA (Typed Answer)</option>
                     <option value="true_false">True / False</option>
                     <option value="assertion_reason">Assertion-Reason</option>
                     <option value="match_following">Match Following</option>
@@ -200,13 +218,13 @@ const TakeTestView = {
                   </select>
                 </div>
                 <div class="col-3">
-                  <input type="text" class="form-control form-control-sm" v-model="q.subject" placeholder="Subject" />
+                  <input type="text" class="form-control form-control-sm" :aria-label="'Question ' + q.number + ' subject'" v-model="q.subject" placeholder="Subject" />
                 </div>
                 <div class="col-3">
-                  <input type="text" class="form-control form-control-sm" v-model="q.topic" placeholder="Topic" />
+                  <input type="text" class="form-control form-control-sm" :aria-label="'Question ' + q.number + ' topic'" v-model="q.topic" placeholder="Topic" />
                 </div>
                 <div class="col-2">
-                  <select class="form-select form-select-sm" v-model="q.difficulty">
+                  <select class="form-select form-select-sm" :aria-label="'Question ' + q.number + ' difficulty'" v-model="q.difficulty">
                     <option :value="null">Diff</option>
                     <option value="Easy">Easy</option>
                     <option value="Medium">Medium</option>
@@ -219,33 +237,168 @@ const TakeTestView = {
                 <strong>Passage:</strong> {{ q.passage }}
               </div>
 
-              <textarea class="form-control form-control-sm mb-2" rows="2" v-model="q.text" placeholder="Question text"></textarea>
+              <textarea class="form-control form-control-sm mb-2" rows="2" :aria-label="'Question ' + q.number + ' text'" v-model="q.text" placeholder="Question text"></textarea>
 
               <div v-if="q.image_path" class="mb-2">
-                <img :src="'/uploads/' + q.image_path" class="img-thumbnail" style="max-height: 120px;" alt="Question diagram" />
+                <ef-asset
+                  :asset-key="q.image_asset_key || ''"
+                  :src="'/uploads/' + q.image_path"
+                  :sha256="q.image_sha256 || ''"
+                  :storage="q.image_storage || 'server'"
+                  :exam-id="null"
+                  :exam-title="reviewDraft.title"
+                  :question-id="null"
+                  alt="Question diagram"
+                  img-class="img-thumbnail"
+                  img-style="max-height: 120px;"
+                />
               </div>
 
-              <div class="row g-2 mb-2" v-if="q.question_type !== 'numerical'">
-                <div class="col-6" v-for="opt in ['A', 'B', 'C', 'D']" :key="opt">
-                  <div class="input-group input-group-sm">
-                    <span class="input-group-text fw-bold">{{ opt }}</span>
-                    <input type="text" class="form-control" v-model="q.options[opt]" />
+              <div v-if="!isTypedQ(q)" class="mb-2">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <span class="small text-muted me-1">Options ({{ optionKeys(q).length }}):</span>
+                    <div class="btn-group btn-group-sm" role="group" :aria-label="'Set option count for question ' + q.number">
+                      <button
+                        v-for="cnt in [2, 3, 4, 5, 6, 7, 8, 9, 10]"
+                        :key="cnt"
+                        type="button"
+                        class="btn px-2 py-0"
+                        :class="optionKeys(q).length === cnt ? 'btn-ef-primary' : 'btn-outline-secondary'"
+                        @click="setOptionCount(q, cnt)"
+                      >{{ cnt }}</button>
+                    </div>
+                  </div>
+                  <div class="d-flex gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm py-0 px-2"
+                      :disabled="optionKeys(q).length >= 10"
+                      @click="addOption(q)"
+                    >+ Add Option</button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm py-0 px-2"
+                      @click="convertToTrueFalse(q)"
+                    >Convert to True/False</button>
+                  </div>
+                </div>
+                <div class="row g-2">
+                  <div class="col-md-6" v-for="(opt, optIdx) in optionKeys(q)" :key="opt">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text fw-bold">{{ opt }}</span>
+                      <input type="text" class="form-control" :aria-label="'Question ' + q.number + ' option ' + opt" v-model="q.options[opt]" />
+                      <button
+                        type="button"
+                        class="btn btn-outline-secondary"
+                        :disabled="optIdx === 0"
+                        :aria-label="'Move option ' + opt + ' up for question ' + q.number"
+                        title="Move up"
+                        @click="moveOption(q, optIdx, -1)"
+                      >&uarr;</button>
+                      <button
+                        type="button"
+                        class="btn btn-outline-secondary"
+                        :disabled="optIdx === optionKeys(q).length - 1"
+                        :aria-label="'Move option ' + opt + ' down for question ' + q.number"
+                        title="Move down"
+                        @click="moveOption(q, optIdx, 1)"
+                      >&darr;</button>
+                      <button
+                        type="button"
+                        class="btn btn-outline-danger"
+                        :disabled="optionKeys(q).length <= 2"
+                        :aria-label="'Remove option ' + opt + ' from question ' + q.number"
+                        title="Remove option"
+                        @click="removeOption(q, optIdx)"
+                      >&times;</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="mb-2 p-2 rounded bg-body-tertiary border">
+                <div class="row g-2 align-items-center">
+                  <div class="col-6 col-sm-3">
+                    <select class="form-select form-select-sm" :aria-label="'Question ' + q.number + ' answer kind'" v-model="q.answer_kind">
+                      <option value="text">Text Answer</option>
+                      <option value="number">Number Answer</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-sm-3">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text">Blanks</span>
+                      <input type="number" min="1" max="20" class="form-control" :aria-label="'Question ' + q.number + ' blank count'" v-model.number="q.blank_count" />
+                    </div>
+                  </div>
+                  <div class="col-6 col-sm-3" v-if="q.answer_kind === 'number'">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text">&plusmn;Abs</span>
+                      <input type="number" step="any" min="0" class="form-control" :aria-label="'Question ' + q.number + ' absolute tolerance'" v-model.number="q.abs_tol" />
+                    </div>
+                  </div>
+                  <div class="col-6 col-sm-3" v-if="q.answer_kind === 'number'">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text">Rel</span>
+                      <input type="number" step="any" min="0" max="1" class="form-control" :aria-label="'Question ' + q.number + ' relative tolerance'" v-model.number="q.rel_tol" />
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-2 pt-2 border-top d-flex flex-wrap align-items-center gap-1" v-if="q.correct_option || typedAlternatives(q).length">
+                  <span class="small text-muted me-1">Accepted Alternatives:</span>
+                  <template v-for="(grp, bIdx) in typedAlternatives(q)" :key="bIdx">
+                    <span v-for="(alt, aIdx) in grp" :key="bIdx + '-' + aIdx" class="badge bg-body-secondary text-body border d-inline-flex align-items-center gap-1">
+                      <span v-if="typedAlternatives(q).length > 1" class="fw-normal">B{{ bIdx + 1 }}:</span>{{ alt }}
+                      <button
+                        v-if="grp.length > 1"
+                        type="button"
+                        class="btn btn-link btn-sm p-0 lh-1 text-body text-decoration-none fw-bold"
+                        style="font-size: 0.85rem;"
+                        :aria-label="'Remove alternative ' + alt + ' from Q' + q.number"
+                        @click="removeTypedAlternative(q, bIdx, aIdx)"
+                      >&times;</button>
+                    </span>
+                  </template>
+                  <div class="input-group input-group-sm ms-auto" style="max-width: 210px;">
+                    <input
+                      type="text"
+                      class="form-control"
+                      :aria-label="'Add alternative answer for Q' + q.number"
+                      v-model="q._altDraft"
+                      placeholder="+ Alt for Blank 1"
+                      @keydown.enter.prevent="addTypedAlternative(q, 0)"
+                    />
+                    <button type="button" class="btn btn-outline-secondary" @click="addTypedAlternative(q, 0)">+ Alt</button>
                   </div>
                 </div>
               </div>
 
-              <div class="d-flex align-items-center gap-2">
-                <span class="small text-muted">Answer:</span>
-                <input v-if="q.question_type === 'numerical' || q.question_type === 'fill_blank'" type="text" class="form-control form-control-sm" style="max-width: 140px;" v-model="q.correct_option" placeholder="Exact value" />
-                <div v-else class="btn-group btn-group-sm">
-                  <button
-                    v-for="opt in ['A', 'B', 'C', 'D']"
-                    :key="opt"
-                    type="button"
-                    class="btn"
-                    :class="q.correct_option === opt ? 'btn-success' : 'btn-outline-secondary'"
-                    @click="q.correct_option = (q.correct_option === opt ? null : opt)"
-                  >{{ opt }}</button>
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <span class="small text-muted">Answer:</span>
+                  <input
+                    v-if="isTypedQ(q)"
+                    type="text"
+                    class="form-control form-control-sm"
+                    :aria-label="'Question ' + q.number + ' correct answer'"
+                    style="min-width: 240px; max-width: 340px;"
+                    v-model="q.correct_option"
+                    placeholder="e.g. 42, 3.5 ±0.1, 0.75 | 3/4, or b1 ;; b2 | alt"
+                  />
+                  <div v-else class="btn-group btn-group-sm flex-wrap" role="group" :aria-label="'Correct answer choices for question ' + q.number">
+                    <button
+                      v-for="opt in optionKeys(q)"
+                      :key="opt"
+                      type="button"
+                      class="btn"
+                      :class="isReviewAnswerSelected(q, opt) ? 'btn-success' : 'btn-outline-secondary'"
+                      @click="toggleReviewAnswer(q, opt)"
+                    >{{ opt }}</button>
+                  </div>
+                </div>
+                <div class="d-flex align-items-center gap-1">
+                  <span class="small text-muted">Marks:</span>
+                  <input type="number" step="0.5" min="0" class="form-control form-control-sm" style="width: 68px;" :aria-label="'Question ' + q.number + ' positive marks override'" v-model="q.marks_correct" placeholder="+" />
+                  <input type="number" step="0.25" min="0" class="form-control form-control-sm" style="width: 68px;" :aria-label="'Question ' + q.number + ' negative marks override'" v-model="q.marks_negative" placeholder="-" />
                 </div>
               </div>
             </div>
@@ -257,19 +410,21 @@ const TakeTestView = {
       <div v-else class="ef-card mb-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <div>
-            <h5 class="mb-1">Create a test from questions</h5>
-            <p class="text-muted small mb-0">Upload a PDF or paste Markdown with numbered questions and A–D options. Each import starts a fresh review draft.</p>
+            <h2 class="h5 mb-1">Create a test from questions</h2>
+            <p class="text-muted small mb-0">
+              {{ markdownImportEnabled ? 'Upload a PDF or paste Markdown with numbered questions and A–J options. Each import starts a fresh review draft.' : 'Upload a question paper PDF (A–J, Format V1/V1.1, or general layout). Each import starts a fresh review draft.' }}
+            </p>
           </div>
           <div class="d-flex flex-wrap gap-2">
             <button class="btn btn-outline-secondary btn-sm" @click="clearPdfCache" :disabled="clearingCache">
               <i class="bi bi-arrow-counterclockwise me-1"></i>{{ clearingCache ? 'Clearing...' : 'Clear PDF cache' }}
             </button>
-            <button class="btn btn-outline-primary btn-sm" @click="showMarkdown = !showMarkdown">
+            <button v-if="markdownImportEnabled" class="btn btn-outline-primary btn-sm" @click="showMarkdown = !showMarkdown">
               <i class="bi bi-markdown me-1"></i>{{ showMarkdown ? 'Use PDF upload' : 'Paste Markdown' }}
             </button>
           </div>
         </div>
-        <div v-if="showMarkdown" class="mb-3">
+        <div v-if="markdownImportEnabled && showMarkdown" class="mb-3">
           <label for="markdownQuestions" class="form-label small fw-semibold">Markdown question paper</label>
           <textarea id="markdownQuestions" class="form-control font-monospace" rows="14" maxlength="1000000"
             v-model="markdownText" placeholder="# Test title&#10;&#10;## Physics&#10;Q1. Question text with math like $x^2 + y^2 = z^2$&#10;A) Option A&#10;B) Option B&#10;C) Option C&#10;D) Option D&#10;&#10;## Answer Key&#10;1. A&#10;&#10;## Solutions&#10;S1. Explanation"></textarea>
@@ -301,7 +456,7 @@ const TakeTestView = {
         >
           <input ref="pdfInput" type="file" accept=".pdf,application/pdf" class="d-none" @change="onFileSelected" />
           <i class="bi bi-cloud-arrow-up fs-1 mb-2 d-block" style="color: var(--ef-accent);"></i>
-          <h5 class="mb-1">Upload {{ activeTypeLabel }} Question Paper (PDF)</h5>
+          <h2 class="h5 mb-1">Upload {{ activeTypeLabel }} Question Paper (PDF)</h2>
           <p class="text-muted small mb-2">Drag &amp; drop a PDF here or click to browse (max 25 MB). Background worker + SHA-256 instant cache.</p>
           <span class="btn btn-ef-primary btn-sm">Choose PDF File</span>
 
@@ -320,7 +475,7 @@ const TakeTestView = {
 
       <!-- Test Library -->
       <div class="d-flex justify-content-between align-items-center mb-3">
-        <h5 class="mb-0">{{ activeTypeLabel }} Test Library</h5>
+        <h2 class="h5 mb-0">{{ activeTypeLabel }} Test Library</h2>
         <div class="d-flex align-items-center gap-2">
           <button v-if="trashCount > 0" class="btn btn-sm btn-outline-danger" @click="emptyTrash">
             <i class="bi bi-trash3 me-1"></i>Empty Trash ({{ trashCount }})
@@ -337,7 +492,7 @@ const TakeTestView = {
 
       <div v-else-if="exams.length === 0" class="ef-card text-center py-5">
         <i class="bi bi-folder2-open fs-1 text-muted d-block mb-2"></i>
-        <h5>No {{ activeTypeLabel }} Tests Yet</h5>
+        <h3 class="h5">No {{ activeTypeLabel }} Tests Yet</h3>
         <p class="text-muted mb-0">Upload a PDF above to create your first {{ activeTypeLabel }} mock test.</p>
       </div>
 
@@ -346,7 +501,7 @@ const TakeTestView = {
           <div class="ef-card h-100 d-flex flex-column justify-content-between">
             <div>
               <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-                <h5 class="mb-0">{{ exam.title }}</h5>
+                <h3 class="h5 mb-0">{{ exam.title }}</h3>
                 <span class="badge ef-badge-accent">{{ exam.type }}</span>
               </div>
               <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
@@ -397,6 +552,7 @@ const TakeTestView = {
     const uploadStatusText = ref("Uploading PDF...");
     const publishing = ref(false);
     const reviewDraft = ref(null);
+    const markdownImportEnabled = ref(false);
     const showMarkdown = ref(false);
     const markdownText = ref("");
     const clearingCache = ref(false);
@@ -460,13 +616,27 @@ const TakeTestView = {
         store.toast(`Switched to ${label} tab from PDF header.`, "info");
       }
       const dur = examTypes.find((t) => t.key === targetType)?.duration || 60;
+      let defaultByType = {};
+      try {
+        defaultByType = JSON.parse(store.settings.marks_by_type || "{}");
+      } catch (_) {}
       reviewDraft.value = {
         job_id: res.job_id || null,
+        _assets: Array.isArray(res.assets) ? res.assets : [],
         title: (meta && meta.title) ? meta.title : fileName.replace(/\.pdf$/i, "").replace(/[_-]+/g, " "),
         type: targetType,
         duration_min: dur,
         marks_correct: (meta && meta.marks_correct != null) ? Number(meta.marks_correct) : parseFloat(store.settings.marks_correct || "4"),
         marks_negative: (meta && meta.marks_negative != null) ? Number(meta.marks_negative) : parseFloat(store.settings.marks_negative || "0"),
+        submit_unlock_minutes: Math.min(
+          dur,
+          Math.max(
+            0,
+            (meta && meta.submit_unlock_minutes != null)
+              ? Number(meta.submit_unlock_minutes)
+              : parseInt(store.settings.default_submit_unlock_minutes ?? "10", 10)
+          )
+        ),
         shuffle_questions: store.settings.shuffle_questions === "true",
         shuffle_options: store.settings.shuffle_options === "true",
         source: res.source === "markdown" ? "markdown" : "pdf",
@@ -477,7 +647,33 @@ const TakeTestView = {
         validation_banner: res.validation_banner || null,
         has_answer_key: Boolean(res.has_answer_key),
         cache_hit: Boolean(res.cache_hit),
-        questions: (res.questions || []).map((q, i) => Object.assign({ _uid: `q_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}` }, q)),
+        type_marks: {
+          tita: {
+            correct: defaultByType?.tita?.correct ?? "",
+            negative: defaultByType?.tita?.negative ?? "",
+          },
+          fill_blank: {
+            correct: defaultByType?.fill_blank?.correct ?? "",
+            negative: defaultByType?.fill_blank?.negative ?? "",
+          },
+        },
+        questions: (res.questions || []).map((q, i) => {
+          const qt = q.question_type === "numerical" ? "tita" : (q.question_type || "single_correct");
+          return Object.assign(
+            {
+              _uid: `q_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+              answer_kind: q.answer_kind || (q.question_type === "numerical" ? "number" : "text"),
+              abs_tol: q.abs_tol ?? 0,
+              rel_tol: q.rel_tol ?? 0,
+              blank_count: q.blank_count || 1,
+              accepted_answers: Array.isArray(q.accepted_answers) ? q.accepted_answers : [],
+              marks_correct: q.marks_correct ?? "",
+              marks_negative: q.marks_negative ?? "",
+            },
+            q,
+            { question_type: qt }
+          );
+        }),
       };
       activePageIdx.value = 0;
       uploading.value = false;
@@ -674,7 +870,19 @@ const TakeTestView = {
         });
         const q = reviewDraft.value.questions[cropTargetIdx.value];
         q.image_path = res.image_path;
+        q.image_asset_key = res.asset_key || "";
+        q.image_sha256 = res.sha256 || "";
         q.is_snapshot = true;
+        if (res.asset_key && Array.isArray(reviewDraft.value._assets)) {
+          reviewDraft.value._assets.push({
+            asset_key: res.asset_key,
+            rel_path: res.image_path,
+            url: res.url || ("/uploads/" + res.image_path),
+            sha256: res.sha256,
+            byte_size: res.byte_size,
+            kind: "diagram",
+          });
+        }
         cropTargetIdx.value = null;
         store.toast(`Cropped image attached to Q${q.number}!`, "success");
       } catch (err) {
@@ -762,11 +970,264 @@ const TakeTestView = {
       reviewDraft.value.questions.splice(idx, 1);
     }
 
+    const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+
+    function isTypedQ(q) {
+      return Boolean(q && TYPED_QTYPES.has(q.question_type));
+    }
+
+    function typedAlternatives(q) {
+      if (!q || !isTypedQ(q)) return [];
+      const raw = String(q.correct_option || "").trim();
+      if (!raw) return [];
+      const body = raw.replace(/\s*(?:±|\+\/-)\s*[+-]?\d+(?:\.\d+)?%?\s*$/u, "").trim();
+      if (!body) return [];
+      return body
+        .split(/\s*;;\s*/)
+        .map((blk) => blk.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean))
+        .filter((g) => g.length > 0);
+    }
+
+    function _writeTypedAlternatives(q, groups) {
+      const raw = String(q.correct_option || "").trim();
+      const tolMatch = raw.match(/\s*((?:±|\+\/-)\s*[+-]?\d+(?:\.\d+)?%?)\s*$/u);
+      const body = groups.filter((g) => g.length > 0).map((g) => g.join(" | ")).join(" ;; ");
+      q.correct_option = tolMatch && body ? `${body} ${tolMatch[1]}` : body;
+    }
+
+    function addTypedAlternative(q, blankIdx = 0) {
+      const val = String(q._altDraft || "").trim();
+      if (!val) return;
+      const groups = typedAlternatives(q);
+      while (groups.length <= blankIdx) groups.push([]);
+      if (!groups[blankIdx].includes(val)) groups[blankIdx].push(val);
+      _writeTypedAlternatives(q, groups);
+      q._altDraft = "";
+    }
+
+    function removeTypedAlternative(q, blankIdx, altIdx) {
+      const groups = typedAlternatives(q);
+      if (!groups[blankIdx] || groups[blankIdx].length <= 1) return;
+      groups[blankIdx].splice(altIdx, 1);
+      _writeTypedAlternatives(q, groups);
+    }
+
+    function onQuestionTypeChange(q) {
+      if (!q) return;
+      if (q.question_type === "numerical") q.question_type = "tita";
+      if (isTypedQ(q)) {
+        q.options = {};
+        if (!q.answer_kind) q.answer_kind = "text";
+        if (!q.blank_count || Number(q.blank_count) < 1) q.blank_count = 1;
+        if (q.abs_tol == null) q.abs_tol = 0;
+        if (q.rel_tol == null) q.rel_tol = 0;
+      } else {
+        const keys = optionKeys(q);
+        if (keys.length < 2) {
+          q.options = { A: "", B: "", C: "", D: "" };
+        }
+        if (q.question_type === "true_false") {
+          q.options = { A: "True", B: "False" };
+        }
+      }
+    }
+
+    function optionKeys(q) {
+      if (!q || !q.options) return [];
+      return Object.keys(q.options)
+        .filter((k) => OPTION_LETTERS.includes(k))
+        .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+    }
+
+    function _remapCorrect(q, keyMap) {
+      if (!q.correct_option) return;
+      const parts = String(q.correct_option)
+        .split(",")
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const next = [];
+      for (const p of parts) {
+        if (keyMap[p]) next.push(keyMap[p]);
+      }
+      const unique = Array.from(new Set(next)).sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+      q.correct_option = unique.length ? unique.join(",") : null;
+    }
+
+    function setOptionCount(q, count) {
+      const targetCount = Math.min(10, Math.max(2, Number(count) || 4));
+      const oldKeys = optionKeys(q);
+      const nextOpts = {};
+      const keyMap = {};
+      for (let i = 0; i < targetCount; i++) {
+        const letter = OPTION_LETTERS[i];
+        const prevLetter = oldKeys[i];
+        nextOpts[letter] = prevLetter && q.options[prevLetter] != null ? q.options[prevLetter] : (q.options[letter] || "");
+        keyMap[letter] = letter;
+      }
+      q.options = nextOpts;
+      _remapCorrect(q, keyMap);
+    }
+
+    function addOption(q) {
+      const keys = optionKeys(q);
+      if (keys.length >= 10) return;
+      setOptionCount(q, keys.length + 1);
+    }
+
+    function removeOption(q, idx) {
+      const keys = optionKeys(q);
+      if (keys.length <= 2 || idx < 0 || idx >= keys.length) return;
+      const vals = keys.map((k) => q.options[k] || "");
+      const keptKeys = keys.filter((_, i) => i !== idx);
+      vals.splice(idx, 1);
+      const nextOpts = {};
+      const keyMap = {};
+      for (let i = 0; i < keptKeys.length; i++) {
+        const newKey = OPTION_LETTERS[i];
+        nextOpts[newKey] = vals[i];
+        keyMap[keptKeys[i]] = newKey;
+      }
+      q.options = nextOpts;
+      _remapCorrect(q, keyMap);
+    }
+
+    function moveOption(q, idx, delta) {
+      const keys = optionKeys(q);
+      const targetIdx = idx + delta;
+      if (targetIdx < 0 || targetIdx >= keys.length) return;
+      const items = keys.map((k) => ({ origKey: k, val: q.options[k] || "" }));
+      const tmp = items[idx];
+      items[idx] = items[targetIdx];
+      items[targetIdx] = tmp;
+      const nextOpts = {};
+      const keyMap = {};
+      for (let i = 0; i < items.length; i++) {
+        const newKey = OPTION_LETTERS[i];
+        nextOpts[newKey] = items[i].val;
+        keyMap[items[i].origKey] = newKey;
+      }
+      q.options = nextOpts;
+      _remapCorrect(q, keyMap);
+    }
+
+    function convertToTrueFalse(q) {
+      q.question_type = "true_false";
+      q.options = { A: "True", B: "False" };
+      if (q.correct_option !== "A" && q.correct_option !== "B") {
+        q.correct_option = null;
+      }
+    }
+
+    function isReviewAnswerSelected(q, opt) {
+      if (!q.correct_option) return false;
+      if (q.question_type === "multiple_correct") {
+        return String(q.correct_option).split(",").map((s) => s.trim()).includes(opt);
+      }
+      return q.correct_option === opt;
+    }
+
+    function toggleReviewAnswer(q, opt) {
+      if (q.question_type === "multiple_correct") {
+        const cur = q.correct_option
+          ? String(q.correct_option).split(",").map((s) => s.trim()).filter(Boolean)
+          : [];
+        const idx = cur.indexOf(opt);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(opt);
+        cur.sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+        q.correct_option = cur.length ? cur.join(",") : null;
+      } else {
+        q.correct_option = q.correct_option === opt ? null : opt;
+      }
+    }
+
     async function publishExam() {
       if (!reviewDraft.value || reviewDraft.value.questions.length === 0) return;
       publishing.value = true;
       try {
-        await api.post("/api/exams/publish", reviewDraft.value);
+        const draft = reviewDraft.value;
+        const marksByType = {};
+        for (const qt of ["tita", "fill_blank"]) {
+          const cfg = draft.type_marks?.[qt] || {};
+          const entry = {};
+          if (cfg.correct !== "" && cfg.correct != null) entry.correct = Number(cfg.correct);
+          if (cfg.negative !== "" && cfg.negative != null) entry.negative = Number(cfg.negative);
+          if (Object.keys(entry).length > 0) marksByType[qt] = entry;
+        }
+        const payload = {
+          ...draft,
+          marks_by_type: marksByType,
+          questions: draft.questions.map((q) => {
+            const qt = q.question_type === "numerical" ? "tita" : (q.question_type || "single_correct");
+            const typed = TYPED_QTYPES.has(qt);
+            return {
+              ...q,
+              question_type: qt,
+              options: typed ? {} : (q.options || {}),
+              answer_kind: typed ? (q.answer_kind || "text") : "text",
+              blank_count: typed ? Math.max(1, Number(q.blank_count || 1)) : 1,
+              abs_tol: typed ? Number(q.abs_tol || 0) : 0,
+              rel_tol: typed ? Number(q.rel_tol || 0) : 0,
+              accepted_answers: typed && Array.isArray(q.accepted_answers) && !q.correct_option ? q.accepted_answers : [],
+              marks_correct: q.marks_correct !== "" && q.marks_correct != null ? Number(q.marks_correct) : null,
+              marks_negative: q.marks_negative !== "" && q.marks_negative != null ? Number(q.marks_negative) : null,
+            };
+          }),
+        };
+        delete payload.type_marks;
+        delete payload._assets;
+        const pubRes = await api.post("/api/exams/publish", payload);
+        const pubExam = pubRes.exam || {};
+        // Download, SHA-256 verify, and store parsed images into IndexedDB device storage, then ACK to delete server copies
+        if (
+          draft.job_id &&
+          Array.isArray(draft._assets) &&
+          draft._assets.length > 0 &&
+          typeof localDb !== "undefined" &&
+          localDb.isAvailable() &&
+          store.user?.id
+        ) {
+          const ackedKeys = [];
+          const qByImg = {};
+          for (const pq of pubExam.questions || []) {
+            if (pq.image_asset_key) qByImg[pq.image_asset_key] = pq.id;
+            if (pq.page_asset_key) qByImg[pq.page_asset_key] = pq.id;
+          }
+          for (const asset of draft._assets) {
+            try {
+              await localDb.downloadVerifyAndStore({
+                userId: store.user.id,
+                assetKey: asset.asset_key,
+                url: asset.url,
+                sha256: asset.sha256,
+                mimeType: asset.mime_type,
+                examId: pubExam.id,
+                examTitle: pubExam.title,
+                questionId: qByImg[asset.asset_key] || null,
+                kind: asset.kind || "diagram",
+                relPath: asset.rel_path,
+              });
+              ackedKeys.push(asset.asset_key);
+            } catch (assetErr) {
+              // Per-asset fallback: keep asset on server if QuotaExceededError or transfer failure occurs
+              if (assetErr && (assetErr.name === "QuotaExceededError" || String(assetErr.message || "").includes("QuotaExceeded"))) {
+                break;
+              }
+            }
+          }
+          if (ackedKeys.length > 0) {
+            try {
+              await api.post(`/api/import/${draft.job_id}/assets/ack`, { asset_keys: ackedKeys });
+            } catch (_) {}
+          }
+          try {
+            const est = await localDb.getStorageEstimate();
+            if (est.pct >= 80) {
+              store.toast(`Device storage is ${est.pct}% full. Delete old images or export a backup in Settings.`, "warning");
+            }
+          } catch (_) {}
+        }
         store.toast("Test published to your library!", "success");
         reviewDraft.value = null;
         await loadExams();
@@ -814,6 +1275,7 @@ const TakeTestView = {
       try {
         const cfg = await api.get("/api/config");
         ocrAvailable.value = Boolean(cfg.ocr_available);
+        markdownImportEnabled.value = Boolean(cfg.markdown_import_enabled);
         if (Array.isArray(cfg.ocr_languages) && cfg.ocr_languages.length) {
           ocrLanguages.value = cfg.ocr_languages;
           ocrLang.value = cfg.ocr_languages[0].code;
@@ -827,6 +1289,7 @@ const TakeTestView = {
       ocrLang,
       ocrAvailable,
       ocrLanguages,
+      markdownImportEnabled,
       activeTypeLabel,
       exams,
       trashCount,
@@ -864,6 +1327,19 @@ const TakeTestView = {
       mergeWithNext,
       splitQuestion,
       removeQuestion,
+      isTypedQ,
+      typedAlternatives,
+      addTypedAlternative,
+      removeTypedAlternative,
+      onQuestionTypeChange,
+      optionKeys,
+      setOptionCount,
+      addOption,
+      removeOption,
+      moveOption,
+      convertToTrueFalse,
+      isReviewAnswerSelected,
+      toggleReviewAnswer,
       publishExam,
       startExam,
       deleteExam,

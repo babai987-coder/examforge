@@ -4,13 +4,14 @@ from __future__ import annotations
 
 
 
-def _publish_sample_exam(client, marks_correct=4.0, marks_negative=1.0, with_key=True):
+def _publish_sample_exam(client, marks_correct=4.0, marks_negative=1.0, with_key=True, submit_unlock_minutes=0):
     payload = {
         "title": "Pytest Physics Mock",
         "type": "1h",
         "duration_min": 60,
         "marks_correct": marks_correct,
         "marks_negative": marks_negative,
+        "submit_unlock_minutes": submit_unlock_minutes,
         "questions": [
             {
                 "number": 1,

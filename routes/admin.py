@@ -12,6 +12,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, send_file,
 from flask_login import current_user
 
 from models import (
+    Asset,
     Attempt,
     ErrorEntry,
     Exam,
@@ -75,8 +76,9 @@ def admin_delete_user(uid: int):
     if u.id == current_user.id:
         return jsonify({"error": "You cannot delete your own admin account."}), 400
 
-    # FK-safe deletion order: ErrorEntry -> Response -> Attempt -> Note -> Question -> Exam -> Setting -> ParseJob -> User
+    # FK-safe deletion order: Asset -> ErrorEntry -> Response -> Attempt -> Note -> Question -> Exam -> Setting -> ParseJob -> User
     exam_ids_subq = db.session.query(Exam.id).filter_by(user_id=u.id)
+    Asset.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ErrorEntry.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ExamResponse.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     Attempt.query.filter_by(user_id=u.id).delete(synchronize_session=False)

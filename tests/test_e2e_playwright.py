@@ -24,6 +24,7 @@ def _make_v1_pdf(path: Path) -> Path:
         "TOTAL QUESTIONS: 2",
         "MARKS PER CORRECT: 4.0",
         "NEGATIVE MARKING: 1.0",
+        "SUBMIT UNLOCK: 0",
         "SECTION: Physics",
         "Q1. [Topic: Mechanics] [Difficulty: Easy] What is 2 + 2?",
         "A) 3",

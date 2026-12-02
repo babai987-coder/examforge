@@ -56,6 +56,7 @@ Pick whichever option fits you best. **Option 2 (Render)** or **Option 3 (Cloudf
 | `PARSE_EXECUTOR` | `process` | PDF parse mode: `process`, `thread`, or `inline` |
 | `MAX_PDF_PAGES` | `200` | Page count limit (also caps `inline` upload parsing) |
 | `OCR_ENABLED` | `true` | Enable/disable Tesseract OCR fallback |
+| `MARKDOWN_IMPORT` | `0` | Enable optional `"Paste Markdown"` importer (`1` to enable; hidden by default) |
 | `SESSION_COOKIE_SECURE` | `false` | Require HTTPS for session cookies (`true` on PythonAnywhere) |
 | `FLASK_DEBUG` | `false` | Must remain `false` in production |
 | `HOST` | `127.0.0.1` | Bind host (`app.py` entrypoint) |
@@ -69,7 +70,7 @@ Pick whichever option fits you best. **Option 2 (Render)** or **Option 3 (Cloudf
 Free hosting tiers (such as PythonAnywhere's free plan) require you to periodically sign in to their dashboard and click the **Extend** button on the Web tab, and they restrict background process pools and outbound SMTP email. ExamForge stays safe and maintenance-free without ever storing your host password or tokens:
 
 1. **Use single-worker-safe parsing:** Set `PARSE_EXECUTOR=thread` (or `inline` for smaller PDFs) in `.env` on hosts that disallow `ProcessPoolExecutor`.
-2. **Guard the 512 MB disk limit:** Keep `MAX_TOTAL_STORAGE_MB=450` and `BACKUP_RETENTION_DAYS=7`. The **Admin -> Storage** tab shows per-user disk usage and upload requests warn at 80% and stop before overflowing the disk.
+2. **Guard the 512 MB disk limit & offload images to Device Storage:** Keep `MAX_TOTAL_STORAGE_MB=450` and `BACKUP_RETENTION_DAYS=7`. After PDF parsing finishes, ExamForge downloads images into the student's browser IndexedDB and deletes staging files after acknowledgment (`Settings -> Device storage` also lets users move older server images to their device and export a streaming backup ZIP). The **Admin -> Storage** tab shows server disk usage and warns at 80%.
 3. **Configure in-app Hosting Reminders:** Sign in as Admin and use the top **Hosting & Backups** card on the Dashboard (or **Admin -> Hosting & Backups**) to set your exact PythonAnywhere expiry date and Web tab URL.
 4. **Add Calendar Reminders & Download Full Backups:** Click **Add to calendar** to download `examforge-hosting.ics` (expiry reminder with 1-day alarm + weekly backup + monthly disk check), and click **Download full backup** for a streamed ZIP containing a consistent SQLite snapshot, all `uploads/`, `manifest.json`, and `RESTORE.txt`.
 5. **CLI Administration:** Run `flask make-admin <user>`, `flask remove-admin <user>`, `flask hosting-status`, or `flask set-hosting ...` in a PythonAnywhere Bash console if needed.

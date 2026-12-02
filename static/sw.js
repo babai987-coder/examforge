@@ -18,8 +18,10 @@ const SHELL_URLS = [
   "/static/vendor/purify.min.js?v=" + APP_VERSION,
   "/static/css/styles.css?v=" + APP_VERSION,
   "/static/js/api.js?v=" + APP_VERSION,
+  "/static/js/localdb.js?v=" + APP_VERSION,
   "/static/js/store.js?v=" + APP_VERSION,
   "/static/components/EfModal.js?v=" + APP_VERSION,
+  "/static/components/EfAsset.js?v=" + APP_VERSION,
   "/static/components/DashboardView.js?v=" + APP_VERSION,
   "/static/components/TakeTestView.js?v=" + APP_VERSION,
   "/static/components/ExamRunnerView.js?v=" + APP_VERSION,
@@ -54,10 +56,14 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.url.startsWith("blob:")) {
+    return;
+  }
   const url = new URL(event.request.url);
-  // NEVER cache /api/ or /uploads/
+  // NEVER cache /api/, /uploads/, or blob URLs
   if (
     event.request.method !== "GET" ||
+    url.protocol === "blob:" ||
     url.origin !== self.location.origin ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/uploads/")

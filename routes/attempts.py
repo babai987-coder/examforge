@@ -20,15 +20,37 @@ from models import (
     utcnow,
 )
 from schemas import (
+    CHOICE_QUESTION_TYPES,
     AutosaveSchema,
+    OverrideResponseSchema,
 )
 from routes.helpers import (
     GRACE_PERIOD_SEC,
     _finalize_attempt_obj,
     finalize_expired_attempts,
+    score_attempt_responses,
+    sync_error_entries_for_attempt,
 )
+from services.grading import TYPED_QUESTION_TYPES, evaluate_question_response, resolve_question_marks
 
 bp = Blueprint('attempts', __name__)
+
+
+def _clean_chosen_for_question(question: Question | None, raw_val: str | None) -> str | None:
+    if raw_val is None:
+        return None
+    qtype = (question.question_type if question else None) or "single_correct"
+    if qtype in TYPED_QUESTION_TYPES:
+        parts = str(raw_val).split(";;")
+        for part in parts:
+            if len(part) > 500:
+                q_lbl = f"Q{question.number} " if question else ""
+                raise ValueError(f"{q_lbl}typed answer exceeds 500 characters per blank.")
+        return str(raw_val) if any(p.strip() for p in parts) else None
+    s = str(raw_val).strip()
+    if len(s) > 60:
+        raise ValueError("Choice answer must be 60 characters or fewer.")
+    return s or None
 
 
 @bp.post("/api/exams/<int:exam_id>/attempts")
@@ -41,7 +63,7 @@ def start_or_resume_attempt(exam_id: int):
     if not data.get("force_new", False):
         existing = Attempt.query.filter_by(user_id=current_user.id, exam_id=exam.id, status="in_progress", is_retry=False).first()
         if existing:
-            return jsonify({"attempt_id": existing.id, "resumed": True})
+            return jsonify({"attempt_id": existing.id, "resumed": True, "attempt": existing.to_dict()})
 
     now = utcnow()
     active_qs = [q for q in exam.questions if q.deleted_at is None]
@@ -51,7 +73,7 @@ def start_or_resume_attempt(exam_id: int):
         started_at=now,
         ends_at=now + timedelta(minutes=exam.duration_min),
         status="in_progress",
-        max_score=round(len(active_qs) * float(exam.marks_correct), 2),
+        max_score=round(sum(resolve_question_marks(q, exam)[0] for q in active_qs), 2),
         remaining_sec=exam.duration_min * 60,
         is_retry=False,
     )
@@ -71,12 +93,12 @@ def start_or_resume_attempt(exam_id: int):
                 )
             )
         db.session.commit()
-        return jsonify({"attempt_id": attempt.id, "resumed": False}), 201
+        return jsonify({"attempt_id": attempt.id, "resumed": False, "attempt": attempt.to_dict()}), 201
     except IntegrityError:
         db.session.rollback()
         existing = Attempt.query.filter_by(user_id=current_user.id, exam_id=exam.id, status="in_progress", is_retry=False).first()
         if existing:
-            return jsonify({"attempt_id": existing.id, "resumed": True})
+            return jsonify({"attempt_id": existing.id, "resumed": True, "attempt": existing.to_dict()})
         raise
 
 @bp.get("/api/attempts")
@@ -102,7 +124,7 @@ def list_attempts():
                 func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
                 func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
                 func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(None)), 1), else_=0)),
-                func.sum(case((Question.correct_option.isnot(None), 1), else_=0)),
+                func.sum(case(((Question.correct_option.isnot(None)) | (Question.accepted_answers_json != "[]"), 1), else_=0)),
             )
             .join(Question, Response.question_id == Question.id)
             .filter(Response.attempt_id.in_(att_ids))
@@ -111,23 +133,30 @@ def list_attempts():
         ):
             stats[aid] = (int(tot or 0), int(att_c or 0), int(corr_c or 0), int(wr_c or 0), int(un_c or 0), int(key_c or 0))
 
+    now_list = utcnow()
     out = []
     for a in pag.items:
         tot, att_c, corr_c, wr_c, un_c, key_c = stats.get(a.id, (0, 0, 0, 0, 0, 0))
+        locked, unlocks_in_sec, unlock_at = a.submit_lock_status(now=now_list)
         out.append({
             "id": a.id,
             "user_id": a.user_id,
             "exam_id": a.exam_id,
             "exam_title": a.exam.title if a.exam else "",
             "exam_type": a.exam.type if a.exam else "1h",
+            "submit_unlock_minutes": a.effective_submit_unlock_minutes(),
             "started_at": a.started_at.isoformat() if a.started_at else None,
             "ends_at": a.ends_at.isoformat() if a.ends_at else None,
+            "submit_unlock_at": unlock_at.isoformat() if unlock_at else None,
+            "submit_locked": locked,
+            "unlocks_in_sec": unlocks_in_sec,
+            "server_now": now_list.isoformat(),
             "submitted_at": a.submitted_at.isoformat() if a.submitted_at else None,
             "status": a.status,
             "score": round(float(a.score or 0.0), 2),
             "max_score": round(float(a.max_score or 0.0), 2),
             "time_spent_sec": a.time_spent_sec,
-            "remaining_sec": a.authoritative_remaining_sec(),
+            "remaining_sec": a.authoritative_remaining_sec(now=now_list),
             "tab_switches": a.tab_switches,
             "is_retry": a.is_retry,
             "attempted_count": att_c,
@@ -170,12 +199,68 @@ def get_attempt(attempt_id: int):
         ordered_resps.sort(key=lambda r: (r.question.number, r.id))
 
     questions_out = []
+    option_order_map: dict[str, list[str]] = {}
     for r in ordered_resps:
         qd = r.question.to_dict(include_answer=include_answer)
+        orig_keys = list((qd.get("options") or {}).keys())
+        if (
+            exam.shuffle_options
+            and attempt.status == "in_progress"
+            and qd.get("question_type") in CHOICE_QUESTION_TYPES
+            and len(orig_keys) >= 2
+        ):
+            perm = list(orig_keys)
+            random.Random(f"{attempt.id}:{r.question.id}").shuffle(perm)
+            qd["option_order"] = perm
+        else:
+            qd["option_order"] = orig_keys
+        option_order_map[str(r.question.id)] = qd["option_order"]
         qd["response"] = r.to_dict()
         questions_out.append(qd)
 
-    return jsonify({"attempt": attempt.to_dict(), "exam": exam.to_dict(), "questions": questions_out})
+    section_totals: list[dict] = []
+    if attempt.status == "submitted":
+        from models import Setting
+        partial_blanks = str(Setting.get_all_dict(attempt.user_id).get("partial_blanks", "false")).lower() == "true"
+        by_subj: dict[str, dict] = {}
+        for r in ordered_resps:
+            q = r.question
+            q_exam = q.exam or exam
+            subj = (q.subject or "General").strip() or "General"
+            mc, mn = resolve_question_marks(q, q_exam)
+            bucket = by_subj.setdefault(subj, {"subject": subj, "earned": 0.0, "max_score": 0.0, "questions": 0})
+            bucket["max_score"] += mc
+            bucket["questions"] += 1
+            if (q.correct_option or q.accepted_answers) or r.override_correct is not None:
+                grade = evaluate_question_response(
+                    q,
+                    r.chosen_option,
+                    override_correct=r.override_correct,
+                    partial_blanks=partial_blanks,
+                )
+                if grade.is_correct is True:
+                    bucket["earned"] += mc * grade.fraction_awarded
+                elif grade.is_correct is False:
+                    bucket["earned"] += (mc * grade.fraction_awarded) if grade.fraction_awarded > 0 else -mn
+        section_totals = [
+            {
+                "subject": v["subject"],
+                "earned": round(v["earned"], 2),
+                "max_score": round(v["max_score"], 2),
+                "questions": v["questions"],
+            }
+            for v in by_subj.values()
+        ]
+
+    return jsonify(
+        {
+            "attempt": attempt.to_dict(),
+            "exam": exam.to_dict(),
+            "questions": questions_out,
+            "option_order_map": option_order_map,
+            "section_totals": section_totals,
+        }
+    )
 
 @bp.post("/api/attempts/<int:attempt_id>/autosave")
 @login_required
@@ -200,24 +285,35 @@ def autosave_attempt(attempt_id: int):
     attempt.remaining_sec = attempt.authoritative_remaining_sec()
 
     resp_map = {r.question_id: r for r in attempt.responses}
-    for item in body.responses:
-        r = resp_map.get(item.question_id)
-        if not r:
-            continue
-        if item.rev <= (r.rev or 0):
-            continue
-        r.rev = item.rev
-        r.chosen_option = item.chosen_option or None
-        r.marked = item.marked
-        r.status = item.status
-        r.time_spent_sec = item.time_spent_sec
+    try:
+        for item in body.responses:
+            r = resp_map.get(item.question_id)
+            if not r:
+                continue
+            if item.rev <= (r.rev or 0):
+                continue
+            cleaned_chosen = _clean_chosen_for_question(r.question, item.chosen_option)
+            r.rev = item.rev
+            r.chosen_option = cleaned_chosen
+            r.marked = item.marked
+            r.status = item.status
+            r.time_spent_sec = item.time_spent_sec
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"error": str(exc)}), 400
 
     db.session.commit()
+    now_res = utcnow()
+    locked, unlocks_in_sec, unlock_at = attempt.submit_lock_status(now=now_res)
     return jsonify({
         "saved": True,
         "expired": False,
-        "remaining_sec": attempt.authoritative_remaining_sec(),
-        "server_now": utcnow().isoformat(),
+        "remaining_sec": attempt.authoritative_remaining_sec(now=now_res),
+        "ends_at": attempt.ends_at.isoformat() if attempt.ends_at else None,
+        "submit_unlock_at": unlock_at.isoformat() if unlock_at else None,
+        "submit_locked": locked,
+        "unlocks_in_sec": unlocks_in_sec,
+        "server_now": now_res.isoformat(),
     })
 
 @bp.post("/api/attempts/<int:attempt_id>/submit")
@@ -229,11 +325,20 @@ def submit_attempt(attempt_id: int):
     if attempt.status == "submitted":
         return jsonify({
             "attempt": attempt.to_dict(),
-            "has_answer_key": any(bool(r.question and r.question.correct_option) for r in attempt.responses),
+            "has_answer_key": any(bool(r.question and (r.question.correct_option or r.question.accepted_answers)) for r in attempt.responses),
             "is_personal_best": False,
         })
 
     now = utcnow()
+    locked, unlocks_in_sec, unlock_at = attempt.submit_lock_status(now=now)
+    if locked:
+        return jsonify({
+            "error": f"Submit unlocks in {unlocks_in_sec} seconds.",
+            "code": "submit_locked",
+            "unlocks_in_sec": unlocks_in_sec,
+            "submit_unlock_at": unlock_at.isoformat() if unlock_at else None,
+            "server_now": now.isoformat(),
+        }), 403
     within_grace = not attempt.ends_at or now <= attempt.ends_at + timedelta(seconds=GRACE_PERIOD_SEC)
     body = AutosaveSchema.model_validate(request.get_json(silent=True) or {})
 
@@ -244,14 +349,19 @@ def submit_attempt(attempt_id: int):
             attempt.tab_switches = body.tab_switches
         if body.responses:
             resp_map = {r.question_id: r for r in attempt.responses}
-            for item in body.responses:
-                r = resp_map.get(item.question_id)
-                if r and item.rev >= (r.rev or 0):
-                    r.rev = item.rev
-                    r.chosen_option = item.chosen_option or None
-                    r.marked = item.marked
-                    r.status = item.status
-                    r.time_spent_sec = item.time_spent_sec
+            try:
+                for item in body.responses:
+                    r = resp_map.get(item.question_id)
+                    if r and item.rev >= (r.rev or 0):
+                        cleaned_chosen = _clean_chosen_for_question(r.question, item.chosen_option)
+                        r.rev = item.rev
+                        r.chosen_option = cleaned_chosen
+                        r.marked = item.marked
+                        r.status = item.status
+                        r.time_spent_sec = item.time_spent_sec
+            except ValueError as exc:
+                db.session.rollback()
+                return jsonify({"error": str(exc)}), 400
 
     prev_best = None
     if not attempt.is_retry:
@@ -270,9 +380,31 @@ def submit_attempt(attempt_id: int):
     _finalize_attempt_obj(attempt, submitted_at=now if within_grace else attempt.ends_at)
     db.session.commit()
 
-    has_key = any(bool(r.question and r.question.correct_option) for r in attempt.responses)
+    has_key = any(bool(r.question and (r.question.correct_option or r.question.accepted_answers)) for r in attempt.responses)
     is_personal_best = bool(not attempt.is_retry and has_key and (prev_best is None or attempt.score > prev_best))
     return jsonify({"attempt": attempt.to_dict(), "has_answer_key": has_key, "is_personal_best": is_personal_best})
+
+
+@bp.post("/api/attempts/<int:attempt_id>/responses/<int:response_id>/override")
+@login_required
+def override_response_grade(attempt_id: int, response_id: int):
+    attempt = Attempt.query.filter_by(id=attempt_id, user_id=current_user.id).first()
+    if not attempt:
+        return jsonify({"error": "Attempt not found."}), 404
+    if attempt.status != "submitted":
+        return jsonify({"error": "Only submitted attempts can have response grades overridden."}), 400
+    if attempt.is_retry:
+        return jsonify({"error": "Retry practice attempts cannot be re-scored."}), 400
+    resp = Response.query.filter_by(id=response_id, attempt_id=attempt.id, user_id=current_user.id).first()
+    if not resp:
+        return jsonify({"error": "Response not found."}), 404
+
+    body = OverrideResponseSchema.model_validate(request.get_json(silent=True) or {})
+    resp.override_correct = body.override_correct
+    score_attempt_responses(attempt)
+    sync_error_entries_for_attempt(attempt, is_rescore=True)
+    db.session.commit()
+    return jsonify({"attempt": attempt.to_dict(), "response": resp.to_dict()})
 
 # ------------------------------------------------------------------
 # Answer Key, Solutions & Questions

@@ -9,6 +9,7 @@ import threading
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from werkzeug.serving import make_server
@@ -99,7 +100,12 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
 
             # Cycle through +20 (ok), +4 (soon), +1 (urgent), -2 (overdue) via API
             def _set_expiry_days(delta: int):
-                d_str = (datetime.now(timezone.utc).date() + timedelta(days=delta)).isoformat()
+                tz_name = page.evaluate("store.user?.timezone || 'UTC'")
+                try:
+                    today = datetime.now(ZoneInfo(tz_name)).date()
+                except Exception:
+                    today = datetime.now(timezone.utc).date()
+                d_str = (today + timedelta(days=delta)).isoformat()
                 ok = page.evaluate(
                     f"""(async () => {{
                         await api.put('/api/admin/hosting', {{

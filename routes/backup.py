@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import uuid
@@ -12,6 +13,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_login import current_user, login_required
 
 from models import (
+    Asset,
     Attempt,
     ErrorEntry,
     Exam,
@@ -19,6 +21,7 @@ from models import (
     Question,
     Response,
     Setting,
+    compute_asset_key,
     db,
     utcnow,
 )
@@ -36,6 +39,9 @@ from routes.helpers import (
 
 bp = Blueprint('backup', __name__)
 
+BACKUP_MANIFEST_VERSION = 2
+BACKUP_SCHEMA_REVISION = "46f48c5f8dca"
+
 
 @bp.get("/api/backup/export")
 @login_required
@@ -45,9 +51,27 @@ def export_backup():
     attempts = Attempt.query.filter_by(user_id=current_user.id).all()
     errors = ErrorEntry.query.filter_by(user_id=current_user.id).all()
     notes = Note.query.filter_by(user_id=current_user.id).filter(Note.deleted_at.is_(None)).all()
+    assets = Asset.query.filter_by(user_id=current_user.id).all()
+    exported_at = utcnow().isoformat()
+    app_version = current_app.config.get("APP_VERSION", "2.4.0")
+
+    manifest = {
+        "manifest_version": BACKUP_MANIFEST_VERSION,
+        "app_version": app_version,
+        "schema_revision": BACKUP_SCHEMA_REVISION,
+        "exported_at": exported_at,
+        "counts": {
+            "exams": len(exams),
+            "attempts": len(attempts),
+            "errors": len(errors),
+            "notes": len(notes),
+            "assets": len(assets),
+        },
+    }
 
     payload = {
-        "exported_at": utcnow().isoformat(),
+        "manifest": manifest,
+        "exported_at": exported_at,
         "settings": Setting.get_all_dict(current_user.id),
         "timezone": current_user.timezone,
         "exams": [e.to_dict(include_questions=True) for e in exams],
@@ -73,6 +97,7 @@ def export_backup():
             for e in errors
         ],
         "notes": [{"question_id": n.question_id, "text": n.text} for n in notes],
+        "assets": [a.to_dict() for a in assets],
     }
 
     if request.args.get("format") == "json":
@@ -81,6 +106,7 @@ def export_backup():
     buf = io.BytesIO()
     user_upload_dir = Path(current_app.config["UPLOAD_FOLDER"]) / str(current_user.id)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
         zf.writestr("backup.json", json.dumps(payload, indent=2, ensure_ascii=False))
         if user_upload_dir.exists():
             for fp in user_upload_dir.rglob("*"):
@@ -113,6 +139,14 @@ def import_backup():
         except zipfile.BadZipFile:
             return jsonify({"error": "Invalid ZIP backup file."}), 400
         with zf:
+            if "manifest.json" in zf.namelist():
+                try:
+                    zip_manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                    mv = int(zip_manifest.get("manifest_version", 1) or 1)
+                    if mv > BACKUP_MANIFEST_VERSION:
+                        return jsonify({"error": f"Unsupported backup manifest version {mv}."}), 400
+                except (ValueError, KeyError, TypeError):
+                    return jsonify({"error": "Invalid manifest.json in backup ZIP."}), 400
             if "backup.json" not in zf.namelist():
                 return jsonify({"error": "ZIP is missing backup.json."}), 400
             data = json.loads(zf.read("backup.json").decode("utf-8"))
@@ -129,6 +163,9 @@ def import_backup():
         data = request.get_json(silent=True) or {}
 
     body = ImportBackupSchema.model_validate(data)
+    manifest_ver = int((body.manifest or {}).get("manifest_version", 1) or 1)
+    if manifest_ver > BACKUP_MANIFEST_VERSION:
+        return jsonify({"error": f"Unsupported backup manifest version {manifest_ver}."}), 400
     if body.settings:
         allowed_s = SettingsUpdateSchema.model_validate(body.settings).model_dump(exclude_none=True)
         Setting.set_many(current_user.id, allowed_s)
@@ -166,27 +203,43 @@ def import_backup():
             duration_min=int(ed.get("duration_min", 60)),
             marks_correct=float(ed.get("marks_correct", 4.0)),
             marks_negative=float(ed.get("marks_negative", 0.0)),
+            submit_unlock_minutes=max(0, int(ed.get("submit_unlock_minutes", 10))),
             shuffle_questions=bool(ed.get("shuffle_questions", False)),
             shuffle_options=bool(ed.get("shuffle_options", False)),
             source="pdf",
             pdf_filename=ed.get("pdf_filename"),
             is_demo=bool(ed.get("is_demo", False)),
         )
+        from schemas import validate_marks_by_type
+        from services.grading import TYPED_QUESTION_TYPES, parse_answer_key_expression
+
+        if ed.get("marks_by_type"):
+            exam.marks_by_type = validate_marks_by_type(ed.get("marks_by_type"))
         db.session.add(exam)
         db.session.flush()
         if ed.get("id"):
             exam_id_map[int(ed["id"])] = exam.id
 
         for qd in ed.get("questions") or []:
+            raw_qtype = str(qd.get("question_type", "single_correct") or "single_correct")
+            qtype = "tita" if raw_qtype == "numerical" else raw_qtype
+            akind = str(qd.get("answer_kind") or ("number" if raw_qtype == "numerical" else "text"))
             q = Question(
                 exam_id=exam.id,
                 number=int(qd.get("number", 1)),
-                question_type=qd.get("question_type", "single_correct"),
+                question_type=qtype,
                 text=str(qd.get("text", "")),
                 image_path=_remap_img(qd.get("image_path")),
                 page_image_path=_remap_img(qd.get("page_image_path")),
                 is_snapshot=bool(qd.get("is_snapshot", False)),
+                option_label_style=str(qd.get("option_label_style") or "alpha"),
                 correct_option=qd.get("correct_option"),
+                answer_kind=akind,
+                abs_tol=float(qd.get("abs_tol", 0.0) or 0.0),
+                rel_tol=float(qd.get("rel_tol", 0.0) or 0.0),
+                blank_count=max(1, int(qd.get("blank_count", 1) or 1)),
+                marks_correct=float(qd["marks_correct"]) if qd.get("marks_correct") is not None else None,
+                marks_negative=float(qd["marks_negative"]) if qd.get("marks_negative") is not None else None,
                 explanation=str(qd.get("explanation", "")),
                 subject=str(qd.get("subject", "General"))[:100],
                 topic=str(qd.get("topic", "General"))[:100],
@@ -194,6 +247,17 @@ def import_backup():
                 starred=bool(qd.get("starred", False)),
             )
             q.options = qd.get("options") or {}
+            acc = qd.get("accepted_answers")
+            if isinstance(acc, list) and acc:
+                q.accepted_answers = acc
+            elif qtype in TYPED_QUESTION_TYPES and q.correct_option:
+                parsed_ak = parse_answer_key_expression(q.correct_option, question_type=qtype, hint_answer_kind=akind)
+                q.accepted_answers = parsed_ak["accepted_answers"]
+                if q.abs_tol == 0.0 and parsed_ak["abs_tol"] > 0.0:
+                    q.abs_tol = parsed_ak["abs_tol"]
+                if q.blank_count == 1 and parsed_ak["blank_count"] > 1:
+                    q.blank_count = parsed_ak["blank_count"]
+            q.audit_log = qd.get("audit_log") if isinstance(qd.get("audit_log"), list) else []
             db.session.add(q)
             db.session.flush()
             if qd.get("id"):
@@ -236,6 +300,7 @@ def import_backup():
                     marked=bool(rd.get("marked", False)),
                     time_spent_sec=int(rd.get("time_spent_sec", 0)),
                     is_correct=rd.get("is_correct"),
+                    override_correct=rd.get("override_correct"),
                     rev=int(rd.get("rev", 0)),
                 )
             )
@@ -260,6 +325,76 @@ def import_backup():
                     times_retried=int(errd.get("times_retried", 0)),
                 )
             )
+
+    for nd in body.notes:
+        new_qid = q_id_map.get(int(nd["question_id"])) if nd.get("question_id") else None
+        if not new_qid or not nd.get("text"):
+            continue
+        if not Note.query.filter_by(user_id=current_user.id, question_id=new_qid, deleted_at=None).first():
+            db.session.add(Note(user_id=current_user.id, question_id=new_qid, text=str(nd["text"])))
+
+    upload_root = Path(current_app.config["UPLOAD_FOLDER"])
+    for ad in body.assets:
+        new_eid = exam_id_map.get(int(ad["exam_id"])) if ad.get("exam_id") else None
+        new_qid = q_id_map.get(int(ad["question_id"])) if ad.get("question_id") else None
+        orig_rel = ad.get("rel_path")
+        remapped_rel = _remap_img(orig_rel)
+        storage = "server" if remapped_rel else str(ad.get("storage") or "device")
+        asset_key = str(ad.get("asset_key") or "").strip()
+        if remapped_rel:
+            asset_key = compute_asset_key(current_user.id, remapped_rel)
+        elif not asset_key and orig_rel:
+            asset_key = compute_asset_key(current_user.id, orig_rel)
+        if not asset_key:
+            continue
+        sha = ad.get("sha256")
+        byte_size = int(ad.get("byte_size") or 0)
+        if remapped_rel and (upload_root / remapped_rel).is_file():
+            raw = (upload_root / remapped_rel).read_bytes()
+            sha = hashlib.sha256(raw).hexdigest()
+            byte_size = len(raw)
+        if not Asset.query.filter_by(user_id=current_user.id, asset_key=asset_key).first():
+            db.session.add(
+                Asset(
+                    user_id=current_user.id,
+                    exam_id=new_eid,
+                    question_id=new_qid,
+                    kind=str(ad.get("kind") or "diagram"),
+                    asset_key=asset_key[:64],
+                    sha256=str(sha)[:64] if sha else None,
+                    mime_type=str(ad.get("mime_type") or "image/webp")[:64],
+                    byte_size=byte_size,
+                    rel_path=remapped_rel or (str(orig_rel)[:255] if orig_rel else None),
+                    storage=storage if storage in {"server", "device"} else "device",
+                    acked_at=utcnow() if storage == "device" else None,
+                )
+            )
+
+    for _old_qid, new_qid in q_id_map.items():
+        q_obj = db.session.get(Question, new_qid)
+        if not q_obj:
+            continue
+        for kind_name, rel_p in (("diagram", q_obj.image_path), ("page", q_obj.page_image_path)):
+            if not rel_p:
+                continue
+            akey = compute_asset_key(current_user.id, rel_p)
+            if not Asset.query.filter_by(user_id=current_user.id, asset_key=akey).first():
+                fpath = upload_root / rel_p
+                sha = hashlib.sha256(fpath.read_bytes()).hexdigest() if fpath.is_file() else None
+                bs = fpath.stat().st_size if fpath.is_file() else 0
+                db.session.add(
+                    Asset(
+                        user_id=current_user.id,
+                        exam_id=q_obj.exam_id,
+                        question_id=q_obj.id,
+                        kind=kind_name,
+                        asset_key=akey,
+                        sha256=sha,
+                        byte_size=bs,
+                        rel_path=rel_p,
+                        storage="server",
+                    )
+                )
 
     db.session.commit()
     recompute_user_storage(current_user.id, current_app.config["UPLOAD_FOLDER"])

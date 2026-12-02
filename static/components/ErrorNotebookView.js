@@ -5,7 +5,7 @@ const ErrorNotebookView = {
     <div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 no-print">
         <div>
-          <h2 class="mb-1">Error Analysis Notebook</h2>
+          <h1 class="h2 mb-1">Error Analysis Notebook</h1>
           <p class="text-muted mb-0">Wrong and skipped questions are captured automatically for spaced-repetition mastery.</p>
         </div>
         <div class="d-flex gap-2">
@@ -39,22 +39,22 @@ const ErrorNotebookView = {
       <div class="ef-card mb-4 no-print">
         <div class="row g-2">
           <div class="col-md-4">
-            <input type="search" class="form-control form-control-sm" placeholder="Search question or note..." v-model="searchText" @input="loadErrors" />
+            <input type="search" aria-label="Search question or note" class="form-control form-control-sm" placeholder="Search question or note..." v-model="searchText" @input="loadErrors" />
           </div>
           <div class="col-6 col-md-3">
-            <select class="form-select form-select-sm" v-model="filterSubject" @change="loadErrors">
+            <select aria-label="Filter by subject" class="form-select form-select-sm" v-model="filterSubject" @change="loadErrors">
               <option value="">All Subjects</option>
               <option v-for="s in availableSubjects" :key="s" :value="s">{{ s }}</option>
             </select>
           </div>
           <div class="col-6 col-md-3">
-            <select class="form-select form-select-sm" v-model="filterTag" @change="loadErrors">
+            <select aria-label="Filter by reason tag" class="form-select form-select-sm" v-model="filterTag" @change="loadErrors">
               <option value="">All Reason Tags</option>
               <option v-for="tag in reasonTags" :key="tag" :value="tag">{{ tag }}</option>
             </select>
           </div>
           <div class="col-12 col-md-2">
-            <select class="form-select form-select-sm" v-model="filterStatus" @change="loadErrors">
+            <select aria-label="Filter by mastery status" class="form-select form-select-sm" v-model="filterStatus" @change="loadErrors">
               <option value="">All Status</option>
               <option value="Unresolved">Unresolved</option>
               <option value="Revised">Revised</option>
@@ -86,11 +86,11 @@ const ErrorNotebookView = {
               <span class="badge bg-secondary-subtle text-body">{{ err.question?.subject }} · {{ err.question?.topic }}</span>
             </div>
             <div class="d-flex align-items-center gap-2 no-print">
-              <select class="form-select form-select-sm" style="width: auto;" v-model="err.reason_tag" @change="updateEntry(err)">
+              <select :aria-label="'Reason tag for Q' + (err.question?.number || '')" class="form-select form-select-sm" style="width: auto;" v-model="err.reason_tag" @change="updateEntry(err)">
                 <option value="">Reason Tag...</option>
                 <option v-for="tag in reasonTags" :key="tag" :value="tag">{{ tag }}</option>
               </select>
-              <select class="form-select form-select-sm" style="width: auto;" v-model="err.status" @change="updateEntry(err)">
+              <select :aria-label="'Mastery status for Q' + (err.question?.number || '')" class="form-select form-select-sm" style="width: auto;" v-model="err.status" @change="updateEntry(err)">
                 <option value="Unresolved">Unresolved</option>
                 <option value="Revised">Revised</option>
                 <option value="Mastered">Mastered</option>
@@ -102,16 +102,39 @@ const ErrorNotebookView = {
             <strong>Q{{ err.question?.number }}.</strong> {{ err.question?.text }}
           </div>
 
+          <div class="row g-2 mb-2" v-if="questionOptionKeys(err.question).length > 0">
+            <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
+              <div class="p-2 rounded border small d-flex align-items-center gap-2" :class="errorOptionClass(err, opt)">
+                <strong>{{ opt }})</strong>
+                <span>{{ err.question.options[opt] }}</span>
+              </div>
+            </div>
+          </div>
+
           <div class="d-flex flex-wrap gap-3 small mb-2">
             <span>
-              Your Answer:
-              <strong class="text-danger">{{ err.chosen_option || 'Skipped' }}</strong>
+              Your answer:
+              <strong class="text-danger-emphasis ef-mono">{{ err.chosen_option || 'Skipped' }}</strong>
             </span>
             <span>
-              Correct Answer:
-              <strong class="text-success">{{ err.question?.correct_option || '—' }}</strong>
+              Correct answer(s):
+              <strong class="text-success-emphasis ef-mono">{{ formatAcceptedErr(err) }}</strong>
             </span>
             <span class="text-muted">Retries: {{ err.times_retried }}</span>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2 mb-2 no-print" v-if="err.response_id && err.attempt_id">
+            <button
+              type="button"
+              class="btn btn-outline-success btn-sm"
+              @click="overrideErrorGrade(err, true)"
+            >Mark my answer correct</button>
+            <button
+              v-if="isTypedErr(err) && err.chosen_option"
+              type="button"
+              class="btn btn-outline-primary btn-sm"
+              @click="acceptErrorAlternative(err)"
+            >Add my answer as an accepted alternative</button>
           </div>
 
           <div v-if="err.question?.explanation" class="p-2 rounded bg-body-tertiary border small mb-2">
@@ -159,6 +182,77 @@ const ErrorNotebookView = {
     const visibleErrors = computed(() => errors.value.slice(0, visibleCount.value));
 
     const reasonTags = ["Concept gap", "Silly mistake", "Calculation error", "Time pressure", "Guess"];
+
+    const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+
+    function isTypedErr(err) {
+      return Boolean(err?.question && TYPED_QTYPES.has(err.question.question_type));
+    }
+
+    function formatAcceptedErr(err) {
+      const q = err?.question;
+      if (!q) return "—";
+      const acc = Array.isArray(q.accepted_answers) && q.accepted_answers.length ? q.accepted_answers : null;
+      if (acc) {
+        if (acc.length === 1) return acc[0].join(" | ");
+        return acc.map((g, idx) => `Blank ${idx + 1}: ${g.join(" | ")}`).join(" ;; ");
+      }
+      return q.correct_option || "—";
+    }
+
+    async function overrideErrorGrade(err, nextVal) {
+      if (!err?.response_id || !err?.attempt_id) return;
+      try {
+        await api.post(`/api/attempts/${err.attempt_id}/responses/${err.response_id}/override`, {
+          override_correct: nextVal,
+        });
+        store.toast("Marked correct & updated score!", "success");
+        await loadErrors();
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
+    }
+
+    async function acceptErrorAlternative(err) {
+      const q = err?.question;
+      if (!q?.id || !err?.chosen_option) return;
+      try {
+        const parts = String(err.chosen_option).split(/\s*;;\s*/);
+        const totalBlanks = Math.max(1, Number(q.blank_count || 1));
+        for (let idx = 0; idx < totalBlanks; idx++) {
+          const val = (parts[idx] || "").trim();
+          if (val) {
+            await api.post(`/api/questions/${q.id}/accept-alternative`, {
+              blank_index: idx,
+              answer: val,
+            });
+          }
+        }
+        store.toast("Added to accepted alternatives & re-scored!", "success");
+        await loadErrors();
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
+    }
+
+    function questionOptionKeys(q) {
+      const opts = q?.options || {};
+      return Object.keys(opts)
+        .filter((k) => OPTION_LETTERS.includes(k))
+        .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+    }
+
+    function errorOptionClass(err, opt) {
+      const correct = String(err.question?.correct_option || "");
+      const chosen = String(err.chosen_option || "");
+      const qtype = err.question?.question_type || "single_correct";
+      const cSet = qtype === "multiple_correct" ? correct.split(",").map((s) => s.trim()) : [correct];
+      const uSet = qtype === "multiple_correct" ? chosen.split(",").map((s) => s.trim()) : [chosen];
+      if (correct && cSet.includes(opt)) return "border-success bg-success-subtle";
+      if (chosen && uSet.includes(opt) && correct && !cSet.includes(opt)) return "border-danger bg-danger-subtle";
+      return "";
+    }
 
     const availableSubjects = computed(() => {
       const set = new Set(errors.value.map((e) => e.question?.subject).filter(Boolean));
@@ -237,6 +331,12 @@ const ErrorNotebookView = {
       updateEntry,
       startRetryQuiz,
       exportPrintPdf,
+      questionOptionKeys,
+      errorOptionClass,
+      isTypedErr,
+      formatAcceptedErr,
+      overrideErrorGrade,
+      acceptErrorAlternative,
     };
   },
 };

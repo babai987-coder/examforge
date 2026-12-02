@@ -27,6 +27,7 @@ logs/
 # Frontend / Audit / Deploy artifacts
 node_modules/
 audit_report/screens/
+audit_report/screenshots/
 deploy_report/
 *.zip
 *.ics

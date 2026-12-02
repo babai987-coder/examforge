@@ -369,6 +369,18 @@
         </div>
     </ef-modal>
 
+    <!-- Device Storage Quota Modal -->
+    <ef-modal :open="store.quotaModalOpen" title="Device Storage Full" @close="store.quotaModalOpen = false">
+      <div class="alert alert-warning small mb-3">
+        <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>
+        {{ store.quotaModalMessage || 'Browser storage limit reached (QuotaExceededError). Images that could not fit on this device will stay on the server.' }}
+      </div>
+      <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" @click="store.quotaModalOpen = false">Close</button>
+        <router-link to="/settings" class="btn btn-ef-primary btn-sm" @click="store.quotaModalOpen = false">Manage Device Storage</router-link>
+      </div>
+    </ef-modal>
+
     <!-- Force Password Change Modal (after Admin Reset) -->
     <div class="ef-modal-backdrop" v-if="store.user && store.user.must_change_password">
       <div class="ef-modal-card shadow-lg">
@@ -448,8 +460,10 @@
 
   <!-- App Scripts (Fingerprinted with APP_VERSION) -->
   <script src="/static/js/api.js?v={{ app_version }}"></script>
+  <script src="/static/js/localdb.js?v={{ app_version }}"></script>
   <script src="/static/js/store.js?v={{ app_version }}"></script>
   <script src="/static/components/EfModal.js?v={{ app_version }}"></script>
+  <script src="/static/components/EfAsset.js?v={{ app_version }}"></script>
   <script src="/static/components/DashboardView.js?v={{ app_version }}"></script>
   <script src="/static/components/TakeTestView.js?v={{ app_version }}"></script>
   <script src="/static/components/ExamRunnerView.js?v={{ app_version }}"></script>

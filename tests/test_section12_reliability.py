@@ -84,6 +84,7 @@ def test_server_timer_idempotent_submit_and_soft_delete_undo(client):
         json={
             "title": "Timer & Undo Test",
             "type": "1h",
+            "submit_unlock_minutes": 0,
             "questions": [
                 {"number": 1, "text": "2+2?", "options": {"A": "3", "B": "4", "C": "5", "D": "6"}, "correct_option": "B"}
             ],

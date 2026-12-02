@@ -62,6 +62,7 @@ def test_full_api_lifecycle_and_endpoints(client, tmp_path):
             "duration_min": 120,
             "marks_correct": 4.0,
             "marks_negative": 1.0,
+            "submit_unlock_minutes": 0,
             "questions": imp_data["questions"],
         },
     )

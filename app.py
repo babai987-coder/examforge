@@ -107,53 +107,16 @@ def _db_rate_limit_reset(bucket_key: str) -> None:
 
 
 def _is_answer_correct(question: Question, chosen: str | None) -> bool | None:
-    if not question.correct_option or not chosen:
-        return None
-    qtype = question.question_type or "single_correct"
-    expected = question.correct_option.strip()
-    actual = chosen.strip()
-    if qtype == "numerical":
-        try:
-            return abs(float(actual) - float(expected)) <= 1e-3
-        except ValueError:
-            return actual.lower() == expected.lower()
-    if qtype == "multiple_correct":
-        exp_set = {x.strip().upper() for x in expected.split(",") if x.strip()}
-        act_set = {x.strip().upper() for x in actual.split(",") if x.strip()}
-        return exp_set == act_set
-    return actual.upper() == expected.upper()
+    from routes.helpers import _is_answer_correct as _helper_is_answer_correct
+
+    return _helper_is_answer_correct(question, chosen)
 
 
 def score_attempt_responses(attempt: Attempt) -> tuple[float, bool]:
-    """Score each response using its own question's exam marks (supports cross-exam retries)."""
-    total_score = 0.0
-    max_score = 0.0
-    has_key = False
+    """Delegate attempt scoring to shared helpers."""
+    from routes.helpers import score_attempt_responses as _helper_score_attempt_responses
 
-    for resp in attempt.responses:
-        q = resp.question
-        if not q or q.deleted_at is not None:
-            resp.is_correct = None
-            continue
-        q_exam = q.exam or attempt.exam
-        mc = float(q_exam.marks_correct)
-        mn = float(q_exam.marks_negative)
-        max_score += mc
-
-        if not q.correct_option:
-            resp.is_correct = None
-            continue
-        has_key = True
-        verdict = _is_answer_correct(q, resp.chosen_option)
-        resp.is_correct = verdict
-        if verdict is True:
-            total_score += mc
-        elif verdict is False:
-            total_score -= mn
-
-    attempt.score = round(total_score, 2)
-    attempt.max_score = round(max_score, 2)
-    return attempt.score, has_key
+    return _helper_score_attempt_responses(attempt)
 
 
 def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -> None:
@@ -309,6 +272,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     secure_cookies = os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
 
     app.config.from_mapping(
+        APP_VERSION=APP_VERSION,
         SECRET_KEY=secret_key,
         INVITE_CODE=os.getenv("INVITE_CODE", "").strip(),
         ADMIN_USERNAME=os.getenv("ADMIN_USERNAME", "admin").strip().lower(),
@@ -321,6 +285,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         BACKUP_RETENTION_DAYS=backup_retention_days,
         PARSE_EXECUTOR=parse_executor,
         MAX_PDF_PAGES=max_pdf_pages,
+        MARKDOWN_IMPORT=(os.getenv("MARKDOWN_IMPORT", "0").strip() == "1"),
         UPLOAD_FOLDER=str(upload_dir),
         CACHE_FOLDER=str(cache_dir),
         BACKUP_FOLDER=str(backup_dir),
@@ -479,6 +444,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "ocr_available": _ocr_available(),
             "ocr_languages": get_installed_ocr_languages(),
             "version": APP_VERSION,
+            "markdown_import_enabled": bool(app.config.get("MARKDOWN_IMPORT", False) or os.getenv("MARKDOWN_IMPORT", "0").strip() == "1"),
         })
 
     @app.get("/health")

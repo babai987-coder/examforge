@@ -5,10 +5,10 @@ const SolutionsView = {
     <div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
-          <h2 class="mb-1">Answers &amp; Solutions</h2>
+          <h1 class="h2 mb-1">Answers &amp; Solutions</h1>
           <p class="text-muted mb-0">Upload an answer key or solutions PDF, review your responses, and add study notes.</p>
         </div>
-        <select class="form-select form-select-sm" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
+        <select aria-label="Select submitted test attempt" class="form-select form-select-sm" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
           <option v-for="att in attempts" :key="att.id" :value="att.id">
             {{ att.is_retry ? '[Retry] ' : '' }}{{ att.exam_title }} · {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }} ({{ att.exam_type }})
           </option>
@@ -17,7 +17,7 @@ const SolutionsView = {
 
       <div v-if="attempts.length === 0" class="ef-card text-center py-5">
         <i class="bi bi-check2-square fs-1 text-muted d-block mb-2"></i>
-        <h5>No Submitted Attempts Yet</h5>
+        <h2 class="h5">No Submitted Attempts Yet</h2>
         <p class="text-muted mb-3">Complete a mock test first, then return here to upload answer keys and review solutions.</p>
         <router-link to="/take-test" class="btn btn-ef-primary">Take a Test</router-link>
       </div>
@@ -27,15 +27,20 @@ const SolutionsView = {
         <div class="ef-card mb-4">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
-              <h5 class="mb-1">
+              <h2 class="h5 mb-1">
                 {{ detail.exam.title }}
                 <span v-if="detail.attempt.is_retry" class="badge bg-info text-dark ms-2">Retry</span>
               </h5>
               <div class="small text-muted" v-if="detail.attempt.has_answer_key">
                 Score: <strong class="text-body">{{ detail.attempt.score }} / {{ detail.attempt.max_score }}</strong> ·
-                <span class="text-success">{{ detail.attempt.correct_count }} Correct</span> ·
-                <span class="text-danger">{{ detail.attempt.wrong_count }} Wrong</span> ·
+                <span class="text-success-emphasis">{{ detail.attempt.correct_count }} Correct</span> ·
+                <span class="text-danger-emphasis">{{ detail.attempt.wrong_count }} Wrong</span> ·
                 <span>{{ detail.attempt.skipped_count }} Skipped</span>
+              </div>
+              <div class="d-flex flex-wrap gap-2 mt-2" v-if="detail.section_totals && detail.section_totals.length > 0 && detail.attempt.has_answer_key">
+                <span v-for="st in detail.section_totals" :key="st.subject" class="badge bg-body-secondary text-body border">
+                  {{ st.subject }}: {{ st.earned }} / {{ st.max_score }}
+                </span>
               </div>
               <div class="small text-warning fw-semibold" v-else>
                 <i class="bi bi-info-circle me-1"></i>Not scored yet, upload answer key ({{ detail.attempt.attempted_count }}/{{ detail.attempt.total_questions }} attempted)
@@ -84,16 +89,71 @@ const SolutionsView = {
 
             <div class="mb-3 fw-medium" style="white-space: pre-line;">{{ q.text }}</div>
             <div v-if="q.image_path" class="mb-3">
-              <img :src="'/uploads/' + q.image_path" class="img-fluid rounded border" style="max-height: 220px;" alt="Question diagram" />
+              <ef-asset
+                :asset-key="q.image_asset_key || ''"
+                :src="'/uploads/' + q.image_path"
+                :sha256="q.image_sha256 || ''"
+                :storage="q.image_storage || 'server'"
+                :exam-id="q.exam_id"
+                :exam-title="detail.exam.title"
+                :question-id="q.id"
+                alt="Question diagram"
+                img-class="img-fluid rounded border"
+                img-style="max-height: 220px;"
+              />
             </div>
 
-            <div class="row g-2 mb-3">
-              <div class="col-md-6" v-for="opt in ['A', 'B', 'C', 'D']" :key="opt">
+            <div class="row g-2 mb-3" v-if="questionOptionKeys(q).length > 0">
+              <div class="col-md-6" v-for="opt in questionOptionKeys(q)" :key="opt">
                 <div class="p-2 rounded border small d-flex align-items-center gap-2" :class="optionHighlight(q, opt)">
                   <strong>{{ opt }})</strong>
                   <span>{{ q.options[opt] }}</span>
                 </div>
               </div>
+            </div>
+            <div v-else-if="isTypedQ(q)" class="p-3 rounded border mb-3 small">
+              <div class="d-flex flex-wrap gap-4 mb-1">
+                <div>
+                  <span class="text-muted">Your answer:</span>
+                  <strong class="ms-1 ef-mono" :class="q.response?.is_correct === true ? 'text-success-emphasis' : (q.response?.is_correct === false ? 'text-danger-emphasis' : '')">
+                    {{ q.response?.chosen_option ? formatBlankAnswer(q.response.chosen_option) : 'Skipped' }}
+                  </strong>
+                </div>
+                <div>
+                  <span class="text-muted">Correct answer(s):</span>
+                  <strong class="ms-1 text-success-emphasis ef-mono">{{ formatAcceptedKey(q) }}</strong>
+                </div>
+              </div>
+              <div v-if="q.response?.override_correct !== null && q.response?.override_correct !== undefined" class="text-info-emphasis small">
+                <i class="bi bi-check2-circle me-1"></i>Manually overridden to {{ q.response.override_correct ? 'Correct' : 'Incorrect' }}
+              </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mb-3" v-if="q.response?.id && detail.attempt.status === 'submitted'">
+              <button
+                v-if="q.response.is_correct !== true"
+                type="button"
+                class="btn btn-outline-success btn-sm"
+                @click="overrideResponseGrade(q, true)"
+              >Mark my answer correct</button>
+              <button
+                v-else
+                type="button"
+                class="btn btn-outline-danger btn-sm"
+                @click="overrideResponseGrade(q, false)"
+              >Mark my answer incorrect</button>
+              <button
+                v-if="q.response.override_correct !== null && q.response.override_correct !== undefined"
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                @click="overrideResponseGrade(q, null)"
+              >Clear Override</button>
+              <button
+                v-if="canAcceptAlternative(q)"
+                type="button"
+                class="btn btn-outline-primary btn-sm"
+                @click="acceptAsAlternative(q)"
+              >Add my answer as an accepted alternative</button>
             </div>
 
             <div v-if="q.explanation" class="p-3 rounded bg-body-tertiary border small mb-2">
@@ -102,7 +162,18 @@ const SolutionsView = {
             </div>
             <div v-else-if="q.page_image_path" class="mb-2">
               <small class="text-muted d-block mb-1">Solution page fallback:</small>
-              <img :src="'/uploads/' + q.page_image_path" class="img-fluid rounded border" style="max-height: 240px;" alt="Page fallback" />
+              <ef-asset
+                :asset-key="q.page_asset_key || ''"
+                :src="'/uploads/' + q.page_image_path"
+                :sha256="q.page_sha256 || ''"
+                :storage="q.page_storage || 'server'"
+                :exam-id="q.exam_id"
+                :exam-title="detail.exam.title"
+                :question-id="q.id"
+                alt="Page fallback"
+                img-class="img-fluid rounded border"
+                img-style="max-height: 240px;"
+              />
             </div>
 
             <!-- Personal Note -->
@@ -121,23 +192,33 @@ const SolutionsView = {
       </template>
 
       <!-- Manual Answer Key Grid Modal -->
-      <div class="ef-modal-backdrop" v-if="manualKeyOpen" @click.self="manualKeyOpen = false">
-        <div class="ef-modal-card shadow-lg" style="max-width: 640px;">
+      <div class="ef-modal-backdrop" v-if="manualKeyOpen" @click.self="manualKeyOpen = false" role="dialog" aria-modal="true" aria-label="Manual Answer Key Grid">
+        <div class="ef-modal-card shadow-lg" style="max-width: 720px;">
           <div class="d-flex justify-content-between align-items-center mb-3">
-            <h5 class="mb-0">Manual Answer Key Grid</h5>
-            <button class="btn-close" @click="manualKeyOpen = false"></button>
+            <h2 class="h5 mb-0">Manual Answer Key Grid</h2>
+            <button type="button" class="btn-close" aria-label="Close modal" @click="manualKeyOpen = false"></button>
           </div>
           <div class="row g-2 mb-3" style="max-height: 400px; overflow-y: auto;">
-            <div class="col-6 col-sm-4" v-for="q in detail.questions" :key="q.id">
-              <div class="border rounded p-2 d-flex justify-content-between align-items-center">
+            <div class="col-12 col-sm-6" v-for="q in detail.questions" :key="q.id">
+              <div class="border rounded p-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <span class="small fw-bold">Q{{ q.number }}</span>
-                <div class="btn-group btn-group-sm">
+                <input
+                  v-if="isTypedQ(q)"
+                  type="text"
+                  class="form-control form-control-sm"
+                  style="max-width: 180px;"
+                  :aria-label="'Answer key for Q' + q.number"
+                  v-model="manualGrid[q.number]"
+                  placeholder="e.g. 42 or a ;; b"
+                />
+                <div v-else class="btn-group btn-group-sm flex-wrap">
                   <button
-                    v-for="opt in ['A', 'B', 'C', 'D']"
+                    v-for="opt in questionOptionKeys(q)"
                     :key="opt"
+                    type="button"
                     class="btn px-2"
-                    :class="manualGrid[q.number] === opt ? 'btn-success' : 'btn-outline-secondary'"
-                    @click="manualGrid[q.number] = opt"
+                    :class="isGridSelected(q, opt) ? 'btn-success' : 'btn-outline-secondary'"
+                    @click="toggleGridOption(q, opt)"
                   >{{ opt }}</button>
                 </div>
               </div>
@@ -210,10 +291,121 @@ const SolutionsView = {
       return "bg-secondary";
     }
 
+    const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+
+    function isTypedQ(q) {
+      return Boolean(q && TYPED_QTYPES.has(q.question_type));
+    }
+
+    function formatBlankAnswer(raw) {
+      if (!raw) return "";
+      const parts = String(raw).split(/\s*;;\s*/);
+      if (parts.length <= 1) return String(raw);
+      return parts.map((p, idx) => `Blank ${idx + 1}: ${p || '—'}`).join(" | ");
+    }
+
+    function formatAcceptedKey(q) {
+      if (!q) return "—";
+      const acc = Array.isArray(q.accepted_answers) && q.accepted_answers.length ? q.accepted_answers : null;
+      let base = "";
+      if (acc) {
+        if (acc.length === 1) {
+          base = acc[0].join(" | ");
+        } else {
+          base = acc.map((grp, idx) => `Blank ${idx + 1}: ${grp.join(" | ")}`).join(" ;; ");
+        }
+      } else {
+        base = q.correct_option || "";
+      }
+      if (!base) return "—";
+      if (q.abs_tol && Number(q.abs_tol) > 0 && !base.includes("±")) {
+        base += ` (±${q.abs_tol})`;
+      }
+      return base;
+    }
+
+    function canAcceptAlternative(q) {
+      return Boolean(isTypedQ(q) && q?.response?.chosen_option && q?.response?.is_correct !== true);
+    }
+
+    async function overrideResponseGrade(q, nextVal) {
+      if (!q?.response?.id || !detail.value?.attempt?.id) return;
+      try {
+        await api.post(`/api/attempts/${detail.value.attempt.id}/responses/${q.response.id}/override`, {
+          override_correct: nextVal,
+        });
+        store.toast(nextVal === null ? "Override cleared." : "Grade override applied.", "success");
+        await loadAttempts();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
+
+    async function acceptAsAlternative(q) {
+      if (!q?.id || !q?.response?.chosen_option) return;
+      try {
+        const parts = String(q.response.chosen_option).split(/\s*;;\s*/);
+        const totalBlanks = Math.max(1, Number(q.blank_count || 1));
+        for (let idx = 0; idx < totalBlanks; idx++) {
+          const val = (parts[idx] || "").trim();
+          if (val) {
+            await api.post(`/api/questions/${q.id}/accept-alternative`, {
+              blank_index: idx,
+              answer: val,
+            });
+          }
+        }
+        store.toast("Added to accepted alternatives and re-scored!", "success");
+        await loadAttempts();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
+
+    function questionOptionKeys(q) {
+      const opts = q?.options || {};
+      const keys = Object.keys(opts)
+        .filter((k) => OPTION_LETTERS.includes(k))
+        .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+      if (keys.length > 0) return keys;
+      if (q && !TYPED_QTYPES.has(q.question_type)) {
+        return OPTION_LETTERS.slice(0, 4);
+      }
+      return [];
+    }
+
+    function isGridSelected(q, opt) {
+      const val = manualGrid[q.number] || "";
+      if (q.question_type === "multiple_correct") {
+        return String(val).split(",").map((s) => s.trim().toUpperCase()).includes(opt);
+      }
+      return String(val).trim().toUpperCase() === opt;
+    }
+
+    function toggleGridOption(q, opt) {
+      if (q.question_type === "multiple_correct") {
+        const cur = String(manualGrid[q.number] || "")
+          .split(",")
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        const idx = cur.indexOf(opt);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(opt);
+        cur.sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
+        manualGrid[q.number] = cur.join(",");
+      } else {
+        manualGrid[q.number] = opt;
+      }
+    }
+
     function optionHighlight(q, opt) {
-      const chosen = q.response?.chosen_option;
-      if (q.correct_option === opt) return "border-success bg-success-subtle";
-      if (chosen === opt && q.correct_option && chosen !== q.correct_option) return "border-danger bg-danger-subtle";
+      const chosen = String(q.response?.chosen_option || "");
+      const correct = String(q.correct_option || "");
+      const chosenSet = q.question_type === "multiple_correct" ? chosen.split(",").map((s) => s.trim()) : [chosen];
+      const correctSet = q.question_type === "multiple_correct" ? correct.split(",").map((s) => s.trim()) : [correct];
+      if (correct && correctSet.includes(opt)) return "border-success bg-success-subtle";
+      if (chosen && chosenSet.includes(opt) && correct && !correctSet.includes(opt)) return "border-danger bg-danger-subtle";
       return "";
     }
 
@@ -297,6 +489,15 @@ const SolutionsView = {
       loadAttempt,
       statusLabel,
       statusChipClass,
+      isTypedQ,
+      formatBlankAnswer,
+      formatAcceptedKey,
+      canAcceptAlternative,
+      overrideResponseGrade,
+      acceptAsAlternative,
+      questionOptionKeys,
+      isGridSelected,
+      toggleGridOption,
       optionHighlight,
       uploadAnswerKeyPdf,
       openManualKeyModal,

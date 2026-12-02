@@ -6,14 +6,19 @@ const store = Vue.reactive({
   installPrompt: null,
   hostingStatus: null,
   hostingToastShown: false,
+  quotaModalOpen: false,
+  quotaModalMessage: "",
   theme: localStorage.getItem("ef_theme") || "system",
   accent: localStorage.getItem("ef_accent") || "indigo",
   settings: {
     marks_correct: "4",
     marks_negative: "0",
+    marks_by_type: "{}",
+    default_submit_unlock_minutes: "10",
     timer_sound: "true",
     shuffle_questions: "false",
     shuffle_options: "false",
+    partial_blanks: "false",
     daily_goal_questions: "30",
   },
   streakDays: 0,
@@ -201,5 +206,12 @@ if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
       }
     });
   }
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("ef-quota-exceeded", () => {
+    store.quotaModalMessage = "Your browser's local device storage is full (QuotaExceededError). Affected images remain safely on the server, or you can export a backup ZIP and free space under Settings -> Device storage.";
+    store.quotaModalOpen = true;
+  });
 }
 

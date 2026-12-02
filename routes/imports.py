@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -12,7 +13,10 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 from models import (
+    Asset,
     ParseJob,
+    compute_asset_key,
+    db,
 )
 from schemas import (
     CropRegionSchema,
@@ -61,6 +65,8 @@ def diagnostics():
 def import_questions():
     source = (request.form.get("source") or (request.json.get("source") if request.is_json else None) or "pdf").strip().lower()
     if source == "markdown":
+        if not current_app.config.get("MARKDOWN_IMPORT", False) and os.getenv("MARKDOWN_IMPORT", "0").strip() != "1":
+            return jsonify({"error": "Markdown import is disabled."}), 404
         body = request.get_json(silent=True) or {}
         try:
             result = parse_markdown(body.get("markdown", ""))
@@ -216,7 +222,35 @@ def manual_crop_question():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     recompute_user_storage(current_user.id, current_app.config["UPLOAD_FOLDER"])
-    return jsonify({"image_path": out_rel})
+    norm_rel = out_rel.replace("\\", "/")
+    fp = Path(current_app.config["UPLOAD_FOLDER"]) / norm_rel
+    akey = compute_asset_key(current_user.id, norm_rel)
+    sha = compute_sha256(fp) if fp.is_file() else None
+    sz = fp.stat().st_size if fp.is_file() else 0
+    parts = norm_rel.split("/")
+    jid = parts[1] if len(parts) >= 2 else None
+    if not Asset.query.filter_by(user_id=current_user.id, asset_key=akey).first():
+        db.session.add(
+            Asset(
+                user_id=current_user.id,
+                job_id=jid,
+                kind="diagram",
+                asset_key=akey,
+                sha256=sha,
+                mime_type="image/webp",
+                byte_size=sz,
+                rel_path=norm_rel,
+                storage="server",
+            )
+        )
+        db.session.commit()
+    return jsonify({
+        "image_path": out_rel,
+        "asset_key": akey,
+        "sha256": sha,
+        "byte_size": sz,
+        "url": f"/uploads/{out_rel}",
+    })
 
 @bp.post("/api/import/reparse-page")
 @login_required

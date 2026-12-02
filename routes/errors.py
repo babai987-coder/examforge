@@ -26,6 +26,7 @@ from schemas import (
 from services.analytics import (
     get_zone,
 )
+from services.grading import resolve_question_marks
 from routes.helpers import (
     DURATION_MAP,
     finalize_expired_attempts,
@@ -154,7 +155,7 @@ def create_retry_quiz():
         started_at=now,
         ends_at=now + timedelta(seconds=rem_sec),
         status="in_progress",
-        max_score=round(sum(float(q.exam.marks_correct) for q in unique_questions), 2),
+        max_score=round(sum(resolve_question_marks(q, q.exam)[0] for q in unique_questions), 2),
         remaining_sec=rem_sec,
         is_retry=True,
     )

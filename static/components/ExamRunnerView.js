@@ -15,8 +15,8 @@ const ExamRunnerView = {
             <i class="bi bi-arrow-left"></i>
           </button>
           <div>
-            <div class="fw-bold">{{ exam.title }}</div>
-            <div class="small text-secondary">
+            <h1 class="h6 fw-bold mb-0">{{ exam.title }}</h1>
+            <div class="small" style="color: #cbd5e1;">
               Q {{ currentIdx + 1 }} of {{ questions.length }}
               <span v-if="tabSwitches > 0" class="ms-2 text-warning">
                 <i class="bi bi-exclamation-triangle me-1"></i>Tab switches: {{ tabSwitches }}
@@ -30,9 +30,18 @@ const ExamRunnerView = {
             <i class="bi" :class="syncStatus === 'Saved' ? 'bi-cloud-check' : 'bi-wifi-off'"></i>
             {{ syncStatus }}
           </span>
-          <div class="ef-timer-pill" :class="timerStateClass" aria-live="polite">
+          <div class="ef-timer-pill" :class="timerStateClass" aria-live="off">
             <i class="bi bi-clock me-2"></i>{{ formattedTimer }}
           </div>
+          <button
+            type="button"
+            id="submitTestBtn"
+            class="btn btn-sm fw-semibold"
+            :class="submitLocked ? 'btn-secondary' : (submitPulse ? 'btn-success ef-submit-pulse' : 'btn-success')"
+            :disabled="submitLocked || submitting"
+            :aria-disabled="(submitLocked || submitting) ? 'true' : 'false'"
+            @click="openSubmitConfirm"
+          >{{ submitButtonLabel }}</button>
           <button class="btn btn-sm ef-icon-btn d-none d-md-inline-flex" @click="toggleFullscreen" title="Toggle Fullscreen">
             <i class="bi" :class="isFullscreen ? 'bi-fullscreen-exit' : 'bi-fullscreen'"></i>
           </button>
@@ -50,43 +59,66 @@ const ExamRunnerView = {
                   <span class="badge bg-secondary-subtle text-body">{{ currentQ.subject }} · {{ currentQ.topic }}</span>
                 </div>
                 <div class="small text-muted">
-                  +{{ exam.marks_correct }} / -{{ exam.marks_negative }}
+                  {{ questionMarksText(currentQ) }}
                 </div>
               </div>
 
               <div class="fs-5 mb-4 lh-base" style="white-space: pre-line;" dir="auto">{{ currentQ.text }}</div>
 
               <div v-if="currentQ.image_path" class="mb-4 text-center">
-                <img :src="'/uploads/' + currentQ.image_path" class="img-fluid rounded border" style="max-height: 320px;" alt="Question diagram" />
-              </div>
-
-              <!-- Numerical / Fill Blank Input -->
-              <div v-if="currentQ.question_type === 'numerical' || currentQ.question_type === 'fill_blank'" class="mb-4">
-                <label class="form-label fw-semibold">Enter your answer:</label>
-                <input
-                  type="text"
-                  class="form-control form-control-lg ef-mono"
-                  style="max-width: 260px;"
-                  :value="currentResp.chosen_option || ''"
-                  @input="setNumerical($event.target.value)"
-                  placeholder="Type answer..."
+                <ef-asset
+                  :asset-key="currentQ.image_asset_key || ''"
+                  :src="'/uploads/' + currentQ.image_path"
+                  :sha256="currentQ.image_sha256 || ''"
+                  :storage="currentQ.image_storage || 'server'"
+                  :exam-id="currentQ.exam_id"
+                  :exam-title="exam.title"
+                  :question-id="currentQ.id"
+                  alt="Question diagram"
+                  img-class="img-fluid rounded border"
+                  img-style="max-height: 320px;"
                 />
               </div>
 
-              <!-- Clickable Option Cards (Single / Multiple / Snapshot) -->
-              <div v-else class="d-flex flex-column gap-3 mb-4">
-                <button
-                  v-for="opt in ['A', 'B', 'C', 'D']"
-                  :key="opt"
-                  type="button"
-                  class="ef-option-card"
-                  :class="{ selected: isOptionSelected(opt) }"
-                  :aria-pressed="isOptionSelected(opt)"
-                  @click="selectOption(opt)"
-                >
-                  <span class="ef-option-badge">{{ opt }}</span>
-                  <span class="pt-1" dir="auto">{{ currentQ.options[opt] || 'Option ' + opt }}</span>
-                </button>
+              <!-- Typed Input (TITA / Fill in the Blank) -->
+              <div v-if="isCurrentTyped" :key="'typed-' + currentQ.id" class="mb-4">
+                <div class="d-flex flex-column gap-3" style="max-width: 420px;">
+                  <div v-for="bIdx in blankIndices" :key="currentQ.id + '-b-' + bIdx">
+                    <label :for="'typedBlank-' + currentQ.id + '-' + bIdx" class="form-label fw-semibold small mb-1">
+                      Blank {{ bIdx + 1 }}<span v-if="currentQ.answer_kind === 'number'" class="text-muted fw-normal ms-1">(Numeric)</span>
+                    </label>
+                    <input
+                      :id="'typedBlank-' + currentQ.id + '-' + bIdx"
+                      type="text"
+                      class="form-control form-control-lg ef-mono"
+                      :inputmode="currentQ.answer_kind === 'number' ? 'decimal' : 'text'"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      maxlength="500"
+                      :value="getTypedBlankVal(currentQ, bIdx)"
+                      @input="onTypedBlankInput(currentQ, bIdx, $event.target.value)"
+                      @keydown.enter.prevent="flushTypedDebounce()"
+                      :placeholder="currentQ.answer_kind === 'number' ? 'Enter number...' : 'Type answer...'"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div v-else :key="'opts-' + currentQ.id" :class="displayedOptions.length >= 6 ? 'row g-3 mb-4 ef-options-grid-2col' : 'd-flex flex-column gap-3 mb-4'">
+                <div v-for="item in displayedOptions" :key="item.canonicalKey" :class="displayedOptions.length >= 6 ? 'col-12 col-md-6' : ''">
+                  <button
+                    type="button"
+                    class="ef-option-card h-100"
+                    :data-canonical-key="item.canonicalKey"
+                    :data-display-label="item.displayLabel"
+                    :class="{ selected: isOptionSelected(item.canonicalKey) }"
+                    :aria-pressed="isOptionSelected(item.canonicalKey)"
+                    @click="selectOption(item.canonicalKey)"
+                  >
+                    <span class="ef-option-badge">{{ item.displayLabel }}</span>
+                    <span class="pt-1" dir="auto">{{ item.text }}</span>
+                  </button>
+                </div>
               </div>
 
               <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top">
@@ -101,7 +133,7 @@ const ExamRunnerView = {
                   >
                     <i class="bi bi-bookmark-fill me-1"></i>{{ currentResp.marked ? 'Marked' : 'Mark for Review (M)' }}
                   </button>
-                  <button class="btn btn-outline-danger btn-sm" @click="clearOption" :disabled="!currentResp.chosen_option">
+                  <button class="btn btn-outline-danger btn-sm" @click="clearOption" :disabled="!canClearCurrent">
                     Clear (C)
                   </button>
                 </div>
@@ -114,7 +146,7 @@ const ExamRunnerView = {
 
           <div class="col-lg-4">
             <div class="ef-card sticky-top" style="top: 84px;">
-              <h6 class="mb-3">Question Palette</h6>
+              <h2 class="h6 mb-3">Question Palette</h2>
               <div class="ef-palette-grid mb-3">
                 <button
                   v-for="(q, idx) in questions"
@@ -143,6 +175,37 @@ const ExamRunnerView = {
           </div>
         </div>
       </div>
+
+      <div id="submitUnlockLive" class="visually-hidden" aria-live="polite" aria-atomic="true">{{ submitLiveAnnouncement }}</div>
+      <ef-modal :open="submitModalOpen" title="Submit Test?" @close="submitModalOpen = false">
+        <p class="text-muted small mb-3">Review your response summary before finalizing. You cannot change answers after submitting.</p>
+        <div class="row g-2 text-center mb-3">
+          <div class="col-4">
+            <div class="p-2 border rounded">
+              <div class="fw-bold fs-5 text-success">{{ counts.answered + counts.answered_marked }}</div>
+              <div class="small text-muted">Answered</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="p-2 border rounded">
+              <div class="fw-bold fs-5 text-warning">{{ counts.marked + counts.answered_marked }}</div>
+              <div class="small text-muted">Marked</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="p-2 border rounded">
+              <div class="fw-bold fs-5 text-danger">{{ counts.not_answered + counts.not_visited }}</div>
+              <div class="small text-muted">Unanswered</div>
+            </div>
+          </div>
+        </div>
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn btn-outline-secondary" @click="submitModalOpen = false">Continue Test</button>
+          <button type="button" id="confirmSubmitBtn" class="btn btn-success" :disabled="submitting || submitLocked" @click="confirmSubmitNow">
+            {{ submitting ? 'Submitting...' : 'Confirm Submit' }}
+          </button>
+        </div>
+      </ef-modal>
     </div>
   `,
 
@@ -163,19 +226,76 @@ const ExamRunnerView = {
     const tabSwitches = ref(0);
     const submitModalOpen = ref(false);
     const submitting = ref(false);
+    const unlocksInSec = ref(0);
+    const submitPulse = ref(false);
+    const submitLiveAnnouncement = ref("");
     const isFullscreen = ref(false);
     const syncStatus = ref("Saved");
     const lastSavedLabel = ref("Synced");
     const questionCardRef = ref(null);
 
     let serverDeadlineMs = 0;
+    let serverUnlockAtMs = 0;
+    let wasSubmitLocked = false;
+    let unlockToastShown = false;
+    let pulseTimer = null;
     let tickTimer = null;
     let autosaveTimer = null;
     let resyncTimer = null;
 
+    const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+    const typedDrafts = reactive({});
+    let typedDebounceTimer = null;
+    let pendingTypedQid = null;
+
     const currentQ = computed(() => questions.value[currentIdx.value] || null);
     const currentResp = computed(() => (currentQ.value ? responses[currentQ.value.id] : {}));
+    const isCurrentTyped = computed(() => Boolean(currentQ.value && TYPED_QTYPES.has(currentQ.value.question_type)));
+    const blankIndices = computed(() => {
+      const n = Math.max(1, Number(currentQ.value?.blank_count || 1));
+      return Array.from({ length: n }, (_, i) => i);
+    });
+    const canClearCurrent = computed(() => {
+      if (!currentQ.value) return false;
+      if (currentResp.value?.chosen_option) return true;
+      const arr = typedDrafts[currentQ.value.id];
+      return Array.isArray(arr) && arr.some((v) => String(v || "").length > 0);
+    });
+    function questionMarksText(q) {
+      if (!q || !exam.value) return "";
+      const qtype = q.question_type || "single_correct";
+      const byType = (exam.value.marks_by_type && exam.value.marks_by_type[qtype]) || {};
+      const pos = q.marks_correct != null ? q.marks_correct : (byType.correct != null ? byType.correct : exam.value.marks_correct);
+      const neg = q.marks_negative != null ? q.marks_negative : (byType.negative != null ? byType.negative : (TYPED_QTYPES.has(qtype) ? 0 : exam.value.marks_negative));
+      return `+${pos} / -${neg}`;
+    }
+    const displayedOptions = computed(() => {
+      const q = currentQ.value;
+      if (!q || TYPED_QTYPES.has(q.question_type)) return [];
+      const opts = q.options || {};
+      const fallbackOrder = OPTION_LETTERS.filter((k) => k in opts);
+      const rawOrder = Array.isArray(q.option_order) && q.option_order.length ? q.option_order : fallbackOrder;
+      const validOrder = rawOrder.filter((k) => k in opts);
+      const keys = validOrder.length ? validOrder : (q.is_snapshot ? OPTION_LETTERS.slice(0, 4) : []);
+      return keys.map((canonicalKey, idx) => ({
+        canonicalKey,
+        displayLabel: OPTION_LETTERS[idx] || canonicalKey,
+        text: opts[canonicalKey] || ("Option " + (OPTION_LETTERS[idx] || canonicalKey)),
+      }));
+    });
     const localMirrorKey = () => `ef_attempt_${route.params.attemptId}`;
+    const submitLocked = computed(() => unlocksInSec.value > 0 && remainingSec.value > 0);
+    const submitButtonLabel = computed(() => {
+      if (submitLocked.value) {
+        const s = Math.max(0, unlocksInSec.value);
+        const mins = Math.floor(s / 60);
+        const secs = s % 60;
+        const pad = (n) => String(n).padStart(2, "0");
+        return `Submit unlocks in ${pad(mins)}:${pad(secs)}`;
+      }
+      return submitting.value ? "Submitting..." : "Submit Test";
+    });
 
     const formattedTimer = computed(() => {
       const s = Math.max(0, remainingSec.value);
@@ -203,11 +323,15 @@ const ExamRunnerView = {
     });
 
     function mirrorLocal() {
+      const snap = {
+        savedAt: Date.now(),
+        responses: Object.values(responses),
+      };
+      if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id && attempt.value?.id) {
+        localDb.saveAttemptMirror(store.user.id, attempt.value.id, snap);
+      }
       try {
-        localStorage.setItem(localMirrorKey(), JSON.stringify({
-          savedAt: Date.now(),
-          responses: Object.values(responses),
-        }));
+        localStorage.setItem(localMirrorKey(), JSON.stringify(snap));
       } catch (_) {}
     }
 
@@ -233,6 +357,7 @@ const ExamRunnerView = {
 
     function goTo(idx) {
       if (idx < 0 || idx >= questions.value.length) return;
+      flushTypedDebounce();
       currentIdx.value = idx;
       markVisited(idx);
       nextTick(() => renderMathIn(questionCardRef.value));
@@ -260,16 +385,78 @@ const ExamRunnerView = {
       updateStatus(q.id);
     }
 
-    function setNumerical(val) {
-      const q = currentQ.value;
+    function _commitTypedDraft(qid) {
+      const q = questions.value.find((item) => item.id === qid);
+      if (!q || !responses[qid]) return;
+      const n = Math.max(1, Number(q.blank_count || 1));
+      const arr = typedDrafts[qid] || [];
+      const parts = [];
+      for (let i = 0; i < n; i++) {
+        parts.push(String(arr[i] || "").trim());
+      }
+      const hasAny = parts.some((p) => p.length > 0);
+      responses[qid].chosen_option = hasAny ? (n === 1 ? parts[0] : parts.join(" ;; ")) : null;
+      updateStatus(qid);
+    }
+
+    function flushTypedDebounce() {
+      if (typedDebounceTimer) {
+        clearTimeout(typedDebounceTimer);
+        typedDebounceTimer = null;
+      }
+      if (pendingTypedQid != null) {
+        const qid = pendingTypedQid;
+        pendingTypedQid = null;
+        _commitTypedDraft(qid);
+      }
+    }
+
+    function getTypedBlankVal(q, bIdx) {
+      if (!q) return "";
+      if (!typedDrafts[q.id]) {
+        const raw = responses[q.id]?.chosen_option || "";
+        const n = Math.max(1, Number(q.blank_count || 1));
+        const split = String(raw).split(/\s*;;\s*/);
+        const arr = [];
+        for (let i = 0; i < n; i++) arr.push(split[i] || "");
+        typedDrafts[q.id] = arr;
+      }
+      return typedDrafts[q.id][bIdx] ?? "";
+    }
+
+    function onTypedBlankInput(q, bIdx, val) {
       if (!q) return;
-      responses[q.id].chosen_option = val.trim() || null;
-      updateStatus(q.id);
+      const n = Math.max(1, Number(q.blank_count || 1));
+      if (!typedDrafts[q.id]) {
+        getTypedBlankVal(q, bIdx);
+      }
+      while (typedDrafts[q.id].length < n) typedDrafts[q.id].push("");
+      typedDrafts[q.id][bIdx] = String(val ?? "");
+      if (typedDebounceTimer) clearTimeout(typedDebounceTimer);
+      pendingTypedQid = q.id;
+      typedDebounceTimer = setTimeout(() => {
+        typedDebounceTimer = null;
+        pendingTypedQid = null;
+        _commitTypedDraft(q.id);
+      }, 300);
+    }
+
+    function setNumerical(val) {
+      onTypedBlankInput(currentQ.value, 0, val);
     }
 
     function clearOption() {
       const q = currentQ.value;
       if (!q) return;
+      if (typedDebounceTimer) {
+        clearTimeout(typedDebounceTimer);
+        typedDebounceTimer = null;
+      }
+      pendingTypedQid = null;
+      if (TYPED_QTYPES.has(q.question_type)) {
+        const n = Math.max(1, Number(q.blank_count || 1));
+        typedDrafts[q.id] = Array(n).fill("");
+      }
       responses[q.id].chosen_option = null;
       updateStatus(q.id);
     }
@@ -289,53 +476,130 @@ const ExamRunnerView = {
       if (currentIdx.value > 0) goTo(currentIdx.value - 1);
     }
 
-    function syncServerClock(att) {
+    function parseUtcMs(iso) {
+      if (!iso) return NaN;
+      return new Date(iso.endsWith("Z") ? iso : iso + "Z").getTime();
+    }
+
+    function triggerUnlockFeedback() {
+      if (!wasSubmitLocked || unlockToastShown) return;
+      unlockToastShown = true;
+      wasSubmitLocked = false;
+      submitPulse.value = true;
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(() => { submitPulse.value = false; }, 2200);
+      store.toast("Submit button is now unlocked.", "success");
+      submitLiveAnnouncement.value = "Submit button is now unlocked. You can now submit your test.";
+    }
+
+    function syncServerClock(att, isInitial = false) {
       if (att.ends_at && att.server_now) {
-        const serverNowMs = new Date(att.server_now + "Z").getTime();
-        const endsMs = new Date(att.ends_at + "Z").getTime();
+        const serverNowMs = parseUtcMs(att.server_now);
+        const endsMs = parseUtcMs(att.ends_at);
         const offset = serverNowMs - Date.now();
         serverDeadlineMs = endsMs - offset;
         remainingSec.value = Math.max(0, Math.floor((serverDeadlineMs - Date.now()) / 1000));
+        if (att.submit_unlock_at) {
+          const unlockMs = parseUtcMs(att.submit_unlock_at);
+          serverUnlockAtMs = unlockMs - offset;
+          if (Date.now() < serverUnlockAtMs && Date.now() < serverDeadlineMs) {
+            unlocksInSec.value = Math.max(1, Math.ceil((serverUnlockAtMs - Date.now()) / 1000));
+          } else {
+            unlocksInSec.value = 0;
+          }
+        } else {
+          serverUnlockAtMs = 0;
+          unlocksInSec.value = 0;
+        }
       } else {
         remainingSec.value = att.remaining_sec ?? totalDurationSec.value;
         serverDeadlineMs = Date.now() + remainingSec.value * 1000;
+        if (att.submit_locked && typeof att.unlocks_in_sec === "number" && att.unlocks_in_sec > 0) {
+          serverUnlockAtMs = Date.now() + att.unlocks_in_sec * 1000;
+          unlocksInSec.value = att.unlocks_in_sec;
+        } else {
+          serverUnlockAtMs = 0;
+          unlocksInSec.value = 0;
+        }
+      }
+      if (isInitial) {
+        wasSubmitLocked = unlocksInSec.value > 0 && remainingSec.value > 0;
+        unlockToastShown = false;
+      } else if (wasSubmitLocked && unlocksInSec.value === 0 && remainingSec.value > 0) {
+        triggerUnlockFeedback();
       }
     }
 
     async function saveProgress() {
       if (!attempt.value || attempt.value.status === "submitted") return;
+      flushTypedDebounce();
       mirrorLocal();
+      const payload = {
+        time_spent_sec: elapsedSec.value,
+        tab_switches: tabSwitches.value,
+        responses: Object.values(responses),
+      };
       if (!navigator.onLine) {
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          await localDb.enqueueOutbox(store.user.id, attempt.value.id, payload);
+        }
         syncStatus.value = "Offline, will sync";
         return;
       }
       try {
-        const res = await api.post(`/api/attempts/${attempt.value.id}/autosave`, {
-          time_spent_sec: elapsedSec.value,
-          tab_switches: tabSwitches.value,
-          responses: Object.values(responses),
-        });
+        const res = await api.post(`/api/attempts/${attempt.value.id}/autosave`, payload);
         if (res.expired) {
           localStorage.removeItem(localMirrorKey());
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          await localDb.deleteAttemptMirror(store.user.id, attempt.value.id);
+          await localDb.removeOutbox(store.user.id, attempt.value.id);
+        }
+          if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+            await localDb.deleteAttemptMirror(store.user.id, attempt.value.id);
+            await localDb.removeOutbox(store.user.id, attempt.value.id);
+          }
           clearInterval(tickTimer);
           clearInterval(autosaveTimer);
           store.toast("Time's up! Your test was finalized automatically.", "info");
           router.replace(`/solutions?attempt=${attempt.value.id}`);
           return;
         }
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          await localDb.removeOutbox(store.user.id, attempt.value.id);
+        }
         syncStatus.value = "Saved";
-        if (typeof res.remaining_sec === "number") {
+        if (res.server_now && res.ends_at) {
+          syncServerClock(res, false);
+        } else if (typeof res.remaining_sec === "number") {
           remainingSec.value = res.remaining_sec;
           serverDeadlineMs = Date.now() + res.remaining_sec * 1000;
         }
         lastSavedLabel.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       } catch (_) {
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          await localDb.enqueueOutbox(store.user.id, attempt.value.id, payload);
+        }
         syncStatus.value = "Offline, will sync";
       }
     }
 
-    async function submitTest() {
+    function openSubmitConfirm() {
+      if (submitLocked.value || submitting.value) return;
+      flushTypedDebounce();
+      submitModalOpen.value = true;
+    }
+
+    function confirmSubmitNow() {
+      if (submitLocked.value || submitting.value) return;
+      flushTypedDebounce();
+      submitModalOpen.value = false;
+      submitTest(false);
+    }
+
+    async function submitTest(isAuto = false) {
       if (submitting.value) return;
+      if (!isAuto && submitLocked.value) return;
+      flushTypedDebounce();
       submitting.value = true;
       try {
         const res = await api.post(`/api/attempts/${attempt.value.id}/submit`, {
@@ -344,16 +608,55 @@ const ExamRunnerView = {
           responses: Object.values(responses),
         });
         localStorage.removeItem(localMirrorKey());
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          await localDb.deleteAttemptMirror(store.user.id, attempt.value.id);
+          await localDb.removeOutbox(store.user.id, attempt.value.id);
+        }
         if (res.is_personal_best && typeof window.confetti === "function") {
           window.confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+          document.querySelectorAll("body > canvas").forEach((el) => {
+            el.setAttribute("aria-hidden", "true");
+            el.setAttribute("role", "presentation");
+          });
           store.toast("New Personal Best! Great job!", "success");
         } else {
           store.toast("Test submitted! View your solutions and error analysis.", "success");
         }
         router.push(`/solutions?attempt=${attempt.value.id}`);
       } catch (err) {
-        store.toast(err.message, "error");
         submitting.value = false;
+        if (err && err.status === 403 && err.code === "submit_locked") {
+          submitModalOpen.value = false;
+          wasSubmitLocked = true;
+          unlockToastShown = false;
+          if (err.data?.server_now || err.data?.submit_unlock_at) {
+            syncServerClock({
+              server_now: err.data.server_now,
+              submit_unlock_at: err.data.submit_unlock_at,
+              ends_at: attempt.value?.ends_at,
+              submit_locked: true,
+              unlocks_in_sec: err.data.unlocks_in_sec,
+            }, false);
+          } else if (typeof err.data?.unlocks_in_sec === "number") {
+            serverUnlockAtMs = Date.now() + err.data.unlocks_in_sec * 1000;
+            unlocksInSec.value = Math.max(1, err.data.unlocks_in_sec);
+          }
+          try {
+            const latest = await api.get(`/api/attempts/${attempt.value.id}`);
+            if (latest?.attempt) {
+              attempt.value = latest.attempt;
+              syncServerClock(latest.attempt, false);
+            }
+          } catch (_) {}
+          const s = Math.max(0, unlocksInSec.value);
+          const pad = (n) => String(n).padStart(2, "0");
+          store.toast(
+            `Submit is still locked by server time. Unlocks in ${pad(Math.floor(s / 60))}:${pad(s % 60)}.`,
+            "warning"
+          );
+          return;
+        }
+        store.toast(err.message, "error");
       }
     }
 
@@ -377,10 +680,27 @@ const ExamRunnerView = {
     }
 
     function onKeyDown(e) {
-      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const active = document.activeElement;
+      if (active && (["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName) || active.isContentEditable)) return;
+      if (submitModalOpen.value) return;
       const k = e.key.toUpperCase();
-      if (["A", "B", "C", "D"].includes(k)) selectOption(k);
-      else if (k === "N") nextQuestion();
+      const opts = displayedOptions.value;
+      if (opts.length > 0) {
+        const letterIdx = OPTION_LETTERS.indexOf(k);
+        if (letterIdx >= 0 && letterIdx < opts.length) {
+          selectOption(opts[letterIdx].canonicalKey);
+          return;
+        }
+        if (/^[1-9]$/.test(e.key)) {
+          const numIdx = parseInt(e.key, 10) - 1;
+          if (numIdx >= 0 && numIdx < opts.length) {
+            selectOption(opts[numIdx].canonicalKey);
+          }
+          return;
+        }
+      }
+      if (k === "N") nextQuestion();
       else if (k === "P") prevQuestion();
       else if (k === "M") toggleMark();
       else if (k === "C") clearOption();
@@ -400,7 +720,7 @@ const ExamRunnerView = {
         totalDurationSec.value = (exam.value.duration_min || 60) * 60;
         elapsedSec.value = attempt.value.time_spent_sec || 0;
         tabSwitches.value = attempt.value.tab_switches || 0;
-        syncServerClock(attempt.value);
+        syncServerClock(attempt.value, true);
 
         for (const q of questions.value) {
           responses[q.id] = q.response || {
@@ -413,7 +733,23 @@ const ExamRunnerView = {
           };
         }
 
-        // Reconcile offline mirror using integer rev (higher rev wins)
+        // Flush any queued offline outbox first, then reconcile IndexedDB + legacy localStorage mirror using integer rev
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          if (navigator.onLine) {
+            try {
+              await localDb.flushOutbox(store.user.id, (url, body) => api.post(url, body));
+            } catch (_) {}
+          }
+          try {
+            const idbMirror = await localDb.loadAttemptMirror(store.user.id, attempt.value.id);
+            for (const lr of idbMirror?.responses || []) {
+              const cur = responses[lr.question_id];
+              if (cur && (lr.rev || 0) > (cur.rev || 0)) {
+                Object.assign(cur, lr);
+              }
+            }
+          } catch (_) {}
+        }
         try {
           const rawLocal = localStorage.getItem(localMirrorKey());
           if (rawLocal) {
@@ -434,22 +770,42 @@ const ExamRunnerView = {
 
         // Server-authoritative countdown tick
         tickTimer = setInterval(() => {
-          const secsLeft = Math.max(0, Math.floor((serverDeadlineMs - Date.now()) / 1000));
+          const nowMs = Date.now();
+          const secsLeft = Math.max(0, Math.floor((serverDeadlineMs - nowMs) / 1000));
           remainingSec.value = secsLeft;
           elapsedSec.value += 1;
           const cq = currentQ.value;
           if (cq && responses[cq.id]) {
             responses[cq.id].time_spent_sec = (responses[cq.id].time_spent_sec || 0) + 1;
           }
+          if (serverUnlockAtMs > 0 && nowMs < serverUnlockAtMs && secsLeft > 0) {
+            unlocksInSec.value = Math.max(1, Math.ceil((serverUnlockAtMs - nowMs) / 1000));
+            wasSubmitLocked = true;
+          } else {
+            unlocksInSec.value = 0;
+            if (secsLeft > 0 && wasSubmitLocked) {
+              triggerUnlockFeedback();
+            }
+          }
           if (secsLeft <= 0) {
             clearInterval(tickTimer);
-            submitTest();
+            submitTest(true);
           }
         }, 1000);
 
+        async function onBackOnline() {
+          if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+            try {
+              await localDb.flushOutbox(store.user.id, (u, b) => api.post(u, b));
+            } catch (_) {}
+          }
+          await saveProgress();
+        }
+
         autosaveTimer = setInterval(saveProgress, 5000);
         resyncTimer = setInterval(saveProgress, 30000);
-        window.addEventListener("online", saveProgress);
+        window.addEventListener("online", onBackOnline);
+        ExamRunnerView._onBackOnline = onBackOnline;
         document.addEventListener("visibilitychange", onVisibilityChange);
         window.addEventListener("keydown", onKeyDown);
       } catch (err) {
@@ -459,10 +815,15 @@ const ExamRunnerView = {
     });
 
     onUnmounted(() => {
+      clearTimeout(pulseTimer);
+      clearTimeout(typedDebounceTimer);
+      flushTypedDebounce();
       clearInterval(tickTimer);
       clearInterval(autosaveTimer);
       clearInterval(resyncTimer);
-      window.removeEventListener("online", saveProgress);
+      if (ExamRunnerView._onBackOnline) {
+        window.removeEventListener("online", ExamRunnerView._onBackOnline);
+      }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", onKeyDown);
       saveProgress();
@@ -497,6 +858,14 @@ const ExamRunnerView = {
       currentIdx,
       currentQ,
       currentResp,
+      isCurrentTyped,
+      blankIndices,
+      canClearCurrent,
+      questionMarksText,
+      getTypedBlankVal,
+      onTypedBlankInput,
+      flushTypedDebounce,
+      displayedOptions,
       remainingSec,
       formattedTimer,
       timerStateClass,
@@ -504,6 +873,13 @@ const ExamRunnerView = {
       counts,
       submitModalOpen,
       submitting,
+      submitLocked,
+      unlocksInSec,
+      submitButtonLabel,
+      submitPulse,
+      submitLiveAnnouncement,
+      openSubmitConfirm,
+      confirmSubmitNow,
       isFullscreen,
       syncStatus,
       lastSavedLabel,

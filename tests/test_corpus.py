@@ -100,7 +100,7 @@ def test_10_pdf_parser_corpus(tmp_path):
     # 9. Numerical question
     p9 = tmp_path / "09_numerical.pdf"
     _build_text_pdf(p9, [[(45, 50, "1. Numerical value of 12 + 30 is equal to what integer?")]])
-    corpus.append(("09_numerical", p9, 1, "numerical"))
+    corpus.append(("09_numerical", p9, 1, "tita"))
 
     # 10. Snapshot-only (0 text -> Snapshot Mode fallback)
     p10 = tmp_path / "10_snapshot_only.pdf"

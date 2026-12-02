@@ -6,12 +6,163 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from services.grading import TYPED_QUESTION_TYPES, parse_answer_key_expression
+
+OPTION_LETTERS = tuple("ABCDEFGHIJ")
+CHOICE_QUESTION_TYPES = frozenset(
+    {
+        "single_correct",
+        "multiple_correct",
+        "assertion_reason",
+        "match_following",
+        "passage",
+        "true_false",
+    }
+)
+_OPT_KEY_RE = re.compile(r"^[A-J]$")
+
+
+def validate_choice_options(
+    options: dict[str, Any],
+    is_snapshot: bool = False,
+    question_number: int | None = None,
+) -> dict[str, str]:
+    """Validate choice options: keys ^[A-J]$, contiguous from A, count 2..10, non-empty unless snapshot."""
+    if not isinstance(options, dict):
+        raise ValueError("Options must be an object mapping option letters A-J to text.")
+    prefix = f"Question {question_number} " if question_number is not None else "Question "
+    cleaned: dict[str, str] = {}
+    for k, v in options.items():
+        key = str(k).strip()
+        if not _OPT_KEY_RE.match(key):
+            raise ValueError(f"{prefix}has invalid option key '{k}'. Option keys must match ^[A-J]$.")
+        if key in cleaned:
+            raise ValueError(f"{prefix}has duplicate option key '{key}'.")
+        cleaned[key] = str(v or "").strip()
+
+    if is_snapshot and len(cleaned) == 0:
+        return {}
+
+    keys = sorted(cleaned.keys(), key=OPTION_LETTERS.index)
+    if len(keys) < 2 or len(keys) > 10:
+        raise ValueError(f"{prefix}must have between 2 and 10 options (got {len(keys)}).")
+
+    expected = list(OPTION_LETTERS[: len(keys)])
+    if keys != expected:
+        raise ValueError(
+            f"{prefix}options must be contiguous starting from A (expected {', '.join(expected)}, got {', '.join(keys)})."
+        )
+
+    if not is_snapshot:
+        empty_keys = [k for k in keys if not cleaned[k]]
+        if empty_keys:
+            raise ValueError(
+                f"{prefix}has empty text for option(s) {', '.join(empty_keys)}."
+            )
+
+    return {k: cleaned[k] for k in keys}
+
+
+def validate_answer_for_question(
+    raw: str | None,
+    question_type: str,
+    options: dict[str, Any],
+    had_numeric_labels: bool = False,
+    question_number: int | None = None,
+) -> str | None:
+    """Validate and normalize answer key against the question's own option set."""
+    if raw is None or not str(raw).strip():
+        return None
+    s = str(raw).strip()
+    prefix = f"Q{question_number} " if question_number is not None else ""
+    if question_type in CHOICE_QUESTION_TYPES:
+        if len(s) > 60:
+            raise ValueError(f"{prefix}choice answer key must be 60 characters or fewer.")
+        valid_keys = set(options.keys()) if options else set(OPTION_LETTERS[:4])
+        if question_type == "multiple_correct":
+            parts = [p.strip() for p in s.split(",") if p.strip()]
+            if not parts:
+                return None
+            mapped: list[str] = []
+            for p in parts:
+                if p.isdigit() and 1 <= int(p) <= 10:
+                    if not had_numeric_labels:
+                        raise ValueError(
+                            f"{prefix}answer '{p}' is numeric, but this question uses letter options ({', '.join(sorted(valid_keys))})."
+                        )
+                    letter = OPTION_LETTERS[int(p) - 1]
+                else:
+                    letter = p.upper()
+                if letter not in valid_keys:
+                    raise ValueError(
+                        f"{prefix}answer '{letter}' is not in the question's options ({', '.join(sorted(valid_keys))})."
+                    )
+                mapped.append(letter)
+            unique_sorted = sorted(set(mapped), key=OPTION_LETTERS.index)
+            return ",".join(unique_sorted)
+
+        if s.isdigit() and 1 <= int(s) <= 10:
+            if not had_numeric_labels:
+                raise ValueError(
+                    f"{prefix}answer '{s}' is numeric, but this question uses letter options ({', '.join(sorted(valid_keys))})."
+                )
+            letter = OPTION_LETTERS[int(s) - 1]
+        else:
+            letter = s.upper()
+        if letter not in valid_keys:
+            raise ValueError(
+                f"{prefix}answer '{letter}' is not in the question's options ({', '.join(sorted(valid_keys))})."
+            )
+        return letter
+
+    if question_type in TYPED_QUESTION_TYPES:
+        if len(s) > 2000:
+            raise ValueError(f"{prefix}typed answer key is too long (max 2000 characters).")
+        parsed = parse_answer_key_expression(s, question_type=question_type)
+        for blank_alts in parsed["accepted_answers"]:
+            for alt in blank_alts:
+                if len(alt) > 500:
+                    raise ValueError(f"{prefix}accepted answer alternative exceeds 500 characters.")
+        return parsed["correct_option"]
+
+    return s
+
+
+def validate_marks_by_type(raw: dict[str, Any] | None) -> dict[str, dict[str, float]]:
+    """Validate optional per-type marking overrides: {qtype: {correct: float, negative: float}}."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("marks_by_type must be an object mapping question type to marks.")
+    allowed_types = CHOICE_QUESTION_TYPES | {"tita", "fill_blank", "numerical"}
+    out: dict[str, dict[str, float]] = {}
+    for qtype, cfg in raw.items():
+        qt = "tita" if str(qtype).strip() == "numerical" else str(qtype).strip()
+        if qt not in allowed_types:
+            raise ValueError(f"Unsupported question type '{qtype}' in marks_by_type.")
+        if not isinstance(cfg, dict):
+            raise ValueError(f"marks_by_type['{qtype}'] must be an object.")
+        cleaned_cfg: dict[str, float] = {}
+        for k in ("correct", "negative"):
+            if cfg.get(k) is not None and str(cfg.get(k)).strip() != "":
+                try:
+                    val = float(cfg[k])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"Invalid {k} marks for type '{qtype}'.") from exc
+                if val < 0 or val > 100:
+                    raise ValueError(f"{k} marks for type '{qtype}' must be between 0 and 100.")
+                cleaned_cfg[k] = round(val, 4)
+        if cleaned_cfg:
+            out[qt] = cleaned_cfg
+    return out
+
 
 class QuestionInput(BaseModel):
     number: int = Field(ge=1, le=999, default=1)
     question_type: Literal[
         "single_correct",
         "multiple_correct",
+        "tita",
         "numerical",
         "true_false",
         "assertion_reason",
@@ -21,7 +172,15 @@ class QuestionInput(BaseModel):
     ] = "single_correct"
     text: str = Field(default="", max_length=20000)
     options: dict[str, str] = Field(default_factory=dict)
-    correct_option: str | None = Field(default=None, max_length=60)
+    option_label_style: Literal["alpha", "numeric"] = "alpha"
+    correct_option: str | None = Field(default=None, max_length=2000)
+    answer_kind: Literal["number", "text"] | None = None
+    accepted_answers: list[list[str]] = Field(default_factory=list)
+    abs_tol: float = Field(default=0.0, ge=0.0, le=1e6)
+    rel_tol: float = Field(default=0.0, ge=0.0, le=1.0)
+    blank_count: int = Field(default=1, ge=1, le=20)
+    marks_correct: float | None = Field(default=None, ge=0.0, le=100.0)
+    marks_negative: float | None = Field(default=None, ge=0.0, le=100.0)
     explanation: str = Field(default="", max_length=20000)
     subject: str = Field(default="General", max_length=100)
     topic: str = Field(default="General", max_length=100)
@@ -34,10 +193,72 @@ class QuestionInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_mcq_options(self) -> "QuestionInput":
-        if self.question_type in {"single_correct", "multiple_correct"} and not self.is_snapshot:
-            present = sum(1 for k in ("A", "B", "C", "D") if str(self.options.get(k, "")).strip())
-            if present < 2:
-                raise ValueError(f"Question {self.number} must have at least 2 options (unless Snapshot Mode).")
+        if self.question_type == "numerical":
+            self.question_type = "tita"
+            if self.answer_kind is None:
+                self.answer_kind = "number"
+
+        if self.question_type in CHOICE_QUESTION_TYPES:
+            self.options = validate_choice_options(
+                self.options,
+                is_snapshot=self.is_snapshot,
+                question_number=self.number,
+            )
+            self.answer_kind = self.answer_kind or "text"
+            self.accepted_answers = []
+            self.blank_count = 1
+        else:
+            self.options = {}
+
+        if self.accepted_answers:
+            cleaned_acc: list[list[str]] = []
+            for grp in self.accepted_answers:
+                if not isinstance(grp, list):
+                    raise ValueError(f"Q{self.number} accepted_answers must be a list of lists.")
+                alts = [str(a).strip() for a in grp if str(a or "").strip()]
+                for a in alts:
+                    if len(a) > 500:
+                        raise ValueError(f"Q{self.number} accepted answer alternative exceeds 500 characters.")
+                if alts:
+                    cleaned_acc.append(alts)
+            self.accepted_answers = cleaned_acc
+
+        if self.correct_option is not None and str(self.correct_option).strip():
+            opts_for_val = self.options if self.options else ({k: "" for k in OPTION_LETTERS[:4]} if self.is_snapshot else {})
+            self.correct_option = validate_answer_for_question(
+                self.correct_option,
+                self.question_type,
+                opts_for_val,
+                had_numeric_labels=(self.option_label_style == "numeric"),
+                question_number=self.number,
+            )
+            if self.question_type in TYPED_QUESTION_TYPES and self.correct_option:
+                parsed = parse_answer_key_expression(
+                    self.correct_option,
+                    question_type=self.question_type,
+                    hint_answer_kind=self.answer_kind,
+                )
+                if not self.accepted_answers:
+                    self.accepted_answers = parsed["accepted_answers"]
+                if self.abs_tol == 0.0 and parsed["abs_tol"] > 0.0:
+                    self.abs_tol = parsed["abs_tol"]
+                if self.blank_count == 1 and parsed["blank_count"] > 1:
+                    self.blank_count = parsed["blank_count"]
+                if self.answer_kind is None:
+                    self.answer_kind = parsed["answer_kind"]
+        else:
+            self.correct_option = None
+
+        if self.question_type in TYPED_QUESTION_TYPES:
+            if self.accepted_answers:
+                self.blank_count = max(self.blank_count, len(self.accepted_answers))
+                if not self.correct_option:
+                    canonical = " ;; ".join(" | ".join(alts) for alts in self.accepted_answers)
+                    if self.abs_tol > 0:
+                        canonical = f"{canonical} ±{self.abs_tol:g}"
+                    self.correct_option = canonical
+            if self.answer_kind is None:
+                self.answer_kind = "text"
         return self
 
 
@@ -47,11 +268,18 @@ class PublishExamSchema(BaseModel):
     duration_min: int | None = Field(default=None, ge=1, le=600)
     marks_correct: float = Field(default=4.0, ge=0.0, le=100.0)
     marks_negative: float = Field(default=0.0, ge=0.0, le=100.0)
+    marks_by_type: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    submit_unlock_minutes: int | None = Field(default=None, ge=0, le=600)
     shuffle_questions: bool = False
     shuffle_options: bool = False
     source: Literal["pdf", "markdown"] = "pdf"
     pdf_filename: str | None = Field(default=None, max_length=255)
     questions: list[QuestionInput] = Field(min_length=1, max_length=500)
+
+    @field_validator("marks_by_type")
+    @classmethod
+    def check_marks_by_type(cls, v: dict[str, dict[str, Any]]) -> dict[str, dict[str, float]]:
+        return validate_marks_by_type(v)
 
     @model_validator(mode="after")
     def validate_unique_numbers(self) -> "PublishExamSchema":
@@ -60,6 +288,12 @@ class PublishExamSchema(BaseModel):
             if q.number in seen:
                 raise ValueError(f"Duplicate question number Q{q.number}. Question numbers must be unique.")
             seen.add(q.number)
+        dur_map = {"1h": 60, "2h": 120, "3h": 180}
+        eff_dur = self.duration_min or dur_map.get(self.type, 60)
+        if self.submit_unlock_minutes is not None and self.submit_unlock_minutes > eff_dur:
+            raise ValueError(
+                f"submit_unlock_minutes ({self.submit_unlock_minutes}) cannot exceed exam duration ({eff_dur} min)."
+            )
         return self
 
 
@@ -67,13 +301,22 @@ class UpdateExamSchema(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     marks_correct: float | None = Field(default=None, ge=0.0, le=100.0)
     marks_negative: float | None = Field(default=None, ge=0.0, le=100.0)
+    marks_by_type: dict[str, dict[str, Any]] | None = None
+    submit_unlock_minutes: int | None = Field(default=None, ge=0, le=600)
     shuffle_questions: bool | None = None
     shuffle_options: bool | None = None
+
+    @field_validator("marks_by_type")
+    @classmethod
+    def check_marks_by_type(cls, v: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, float]] | None:
+        if v is None:
+            return None
+        return validate_marks_by_type(v)
 
 
 class ResponseItemSchema(BaseModel):
     question_id: int = Field(ge=1)
-    chosen_option: str | None = Field(default=None, max_length=60)
+    chosen_option: str | None = Field(default=None, max_length=10000)
     marked: bool = False
     status: Literal["not_visited", "not_answered", "answered", "marked", "answered_marked"] = "not_visited"
     time_spent_sec: int = Field(default=0, ge=0, le=86400)
@@ -97,7 +340,28 @@ class CropRegionSchema(BaseModel):
 
 class UpdateQuestionSchema(BaseModel):
     starred: bool | None = None
-    correct_option: str | None = Field(default=None, max_length=60)
+    question_type: Literal[
+        "single_correct",
+        "multiple_correct",
+        "tita",
+        "numerical",
+        "true_false",
+        "assertion_reason",
+        "match_following",
+        "passage",
+        "fill_blank",
+    ] | None = None
+    options: dict[str, str] | None = None
+    option_label_style: Literal["alpha", "numeric"] | None = None
+    correct_option: str | None = Field(default=None, max_length=2000)
+    answer_kind: Literal["number", "text"] | None = None
+    accepted_answers: list[list[str]] | None = None
+    abs_tol: float | None = Field(default=None, ge=0.0, le=1e6)
+    rel_tol: float | None = Field(default=None, ge=0.0, le=1.0)
+    blank_count: int | None = Field(default=None, ge=1, le=20)
+    marks_correct: float | None = Field(default=None, ge=0.0, le=100.0)
+    marks_negative: float | None = Field(default=None, ge=0.0, le=100.0)
+    clear_marks_override: bool = False
     explanation: str | None = Field(default=None, max_length=20000)
     subject: str | None = Field(default=None, max_length=100)
     topic: str | None = Field(default=None, max_length=100)
@@ -110,6 +374,15 @@ class UpdateQuestionSchema(BaseModel):
             return None
         s = v.strip()
         return s if s else None
+
+
+class OverrideResponseSchema(BaseModel):
+    override_correct: bool | None = None
+
+
+class AcceptAlternativeSchema(BaseModel):
+    blank_index: int = Field(default=0, ge=0, le=19)
+    answer: str = Field(min_length=1, max_length=500)
 
 
 class UpdateErrorSchema(BaseModel):
@@ -136,7 +409,7 @@ class ChangePasswordSchema(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
-_AK_VAL_RE = re.compile(r"^(?:[A-Da-d](?:,[A-Da-d])*|-?\d+(?:\.\d+)?)$")
+_CHOICE_MULTI_RE = re.compile(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])+$")
 
 
 class AnswerKeyGridSchema(BaseModel):
@@ -155,9 +428,15 @@ class AnswerKeyGridSchema(BaseModel):
                 raise ValueError(f"Question number {q_num} must be between 1 and 999.")
             s = str(val or "").strip()
             if s:
-                if len(s) > 60 or not _AK_VAL_RE.match(s):
-                    raise ValueError(f"Invalid answer '{s}' for Q{q_num}. Use A-D, comma-separated options, or a number.")
-                cleaned[str(q_num)] = s.upper() if s[0].isalpha() else s
+                if len(s) > 2000:
+                    raise ValueError(f"Answer for Q{q_num} is too long.")
+                if len(s) == 1 and s.upper() in OPTION_LETTERS:
+                    cleaned[str(q_num)] = s.upper()
+                elif _CHOICE_MULTI_RE.match(s):
+                    parts = [p.strip().upper() for p in s.split(",") if p.strip()]
+                    cleaned[str(q_num)] = ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
+                else:
+                    cleaned[str(q_num)] = s
         if not cleaned:
             raise ValueError("Provide at least one valid answer.")
         return cleaned
@@ -169,19 +448,25 @@ class SettingsUpdateSchema(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     marks_correct: str | float | None = None
     marks_negative: str | float | None = None
+    marks_by_type: dict[str, Any] | str | None = None
     timer_sound: Literal["true", "false"] | bool | None = None
     shuffle_questions: Literal["true", "false"] | bool | None = None
     shuffle_options: Literal["true", "false"] | bool | None = None
+    partial_blanks: Literal["true", "false"] | bool | None = None
     daily_goal_questions: str | int | None = None
     pomodoro_work_min: str | int | None = None
     pomodoro_break_min: str | int | None = None
+    default_submit_unlock_minutes: str | int | None = None
 
 
 class ImportBackupSchema(BaseModel):
+    manifest: dict[str, Any] = Field(default_factory=dict)
     settings: dict[str, Any] = Field(default_factory=dict)
     exams: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     attempts: list[dict[str, Any]] = Field(default_factory=list, max_length=2000)
     errors: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
+    notes: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
+    assets: list[dict[str, Any]] = Field(default_factory=list, max_length=20000)
 
 
 class RetryErrorsSchema(BaseModel):
@@ -209,3 +494,7 @@ class HostingUpdateSchema(BaseModel):
 
 class HostingExtendedSchema(BaseModel):
     expiry_date: str | None = Field(default=None, max_length=20)
+
+
+class AckAssetsSchema(BaseModel):
+    asset_keys: list[str] = Field(default_factory=list, max_length=5000)

@@ -50,11 +50,18 @@ python run_checks.py
 | `PARSE_EXECUTOR` | `process` | PDF parse mode: `process`, `thread`, or `inline` |
 | `MAX_PDF_PAGES` | `200` | Page limit enforced on uploads (and `inline` executor) |
 | `OCR_ENABLED` | `true` | Enable/disable Tesseract OCR fallback |
+| `MARKDOWN_IMPORT` | `0` | Enable optional `"Paste Markdown"` exam importer (`1` to enable) |
 | `SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
 | `FLASK_DEBUG` | `false` | Flask debug mode (`false` in production) |
 | `HOST` | `127.0.0.1` | Server bind address |
 | `PORT` | `5050` | Server port |
 | `CORS_ORIGINS` | `http://127.0.0.1:5050,http://localhost:5050` | Comma-separated allowed API origins |
+
+## What's New: Format V1.1, Typed Questions & Device Storage
+
+- **Format V1.1 Question Papers**: Supports 2–10 contiguous options (`A`–`J`), `MCQ`, `MULTI`, `TF`, `TITA` (numeric/short text with tolerances and `|` alternatives), and `FILL` (multi-blank with `;;` delimiters), plus per-question tags (`[Topic] [Difficulty] [Type] [Marks] [Negative]`) and `SUBMIT UNLOCK: <minutes>`. See [docs/FORMAT_V1_1.md](docs/FORMAT_V1_1.md) and [docs/GENERATOR_PROMPT_V1_1.txt](docs/GENERATOR_PROMPT_V1_1.txt).
+- **Submit Safety Lock**: By default, Submit stays visible but locked until the final `10` minutes of a timed exam (configurable per exam and in **Settings**, never locked in Retry Mode).
+- **Browser Device Storage (IndexedDB)**: Uploaded PDF page snapshots and diagrams can be stored locally in your browser's IndexedDB (`Settings -> Device storage`) so free servers save disk space. Export/import ZIP backups regularly—Safari may evict unpinned site storage after ~7 days of inactivity, and clearing browser site data removes unbacked local images.
 
 ## Staying Online on the Free Plan
 

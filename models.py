@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import bcrypt
 from flask_login import UserMixin
 from flask_sqlalchemy import SQLAlchemy
@@ -17,6 +19,12 @@ db = SQLAlchemy()
 def utcnow() -> datetime:
     """Return current UTC datetime (naive for SQLite/Postgres compatibility)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def compute_asset_key(user_id: int, rel_path: str) -> str:
+    """Return deterministic 32-char asset key scoped to user_id and relative upload path."""
+    raw = f"{int(user_id)}:{str(rel_path).replace(chr(92), '/')}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 @event.listens_for(Engine, "connect")
@@ -90,6 +98,8 @@ class Exam(db.Model):
     duration_min = db.Column(db.Integer, nullable=False, default=60)
     marks_correct = db.Column(db.Float, nullable=False, default=4.0)
     marks_negative = db.Column(db.Float, nullable=False, default=0.0)
+    submit_unlock_minutes = db.Column(db.Integer, nullable=False, default=10)
+    marks_by_type_json = db.Column(db.Text, nullable=False, default="{}")
     shuffle_questions = db.Column(db.Boolean, nullable=False, default=False)
     shuffle_options = db.Column(db.Boolean, nullable=False, default=False)
     source = db.Column(db.String(20), nullable=False, default="pdf")
@@ -105,11 +115,26 @@ class Exam(db.Model):
         "Attempt", backref="exam", cascade="all, delete-orphan", order_by="Attempt.started_at.desc()", lazy=True
     )
 
+    @property
+    def marks_by_type(self) -> dict[str, dict[str, float]]:
+        try:
+            parsed = json.loads(self.marks_by_type_json or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    @marks_by_type.setter
+    def marks_by_type(self, value: dict | None) -> None:
+        self.marks_by_type_json = json.dumps(value or {}, ensure_ascii=False)
+
     def to_dict(self, include_questions: bool = False) -> dict:
+        from services.grading import resolve_question_marks
+
         active_qs = [q for q in self.questions if q.deleted_at is None]
         non_retry_submitted = [a for a in self.attempts if a.status == "submitted" and not a.is_retry]
         best_score = max((a.score for a in non_retry_submitted), default=None)
         in_progress = next((a for a in self.attempts if a.status == "in_progress" and not a.is_retry), None)
+        max_sc = round(sum(resolve_question_marks(q, self)[0] for q in active_qs), 2)
         data = {
             "id": self.id,
             "user_id": self.user_id,
@@ -118,6 +143,8 @@ class Exam(db.Model):
             "duration_min": self.duration_min,
             "marks_correct": self.marks_correct,
             "marks_negative": self.marks_negative,
+            "submit_unlock_minutes": int(self.submit_unlock_minutes if self.submit_unlock_minutes is not None else 10),
+            "marks_by_type": self.marks_by_type,
             "shuffle_questions": self.shuffle_questions,
             "shuffle_options": self.shuffle_options,
             "source": self.source,
@@ -128,9 +155,9 @@ class Exam(db.Model):
             "question_count": len(active_qs),
             "attempt_count": len(non_retry_submitted),
             "best_score": best_score,
-            "max_score": round(len(active_qs) * self.marks_correct, 2),
+            "max_score": max_sc,
             "in_progress_attempt_id": in_progress.id if in_progress else None,
-            "has_answer_key": any(bool(q.correct_option) for q in active_qs),
+            "has_answer_key": any(bool(q.correct_option or q.accepted_answers) for q in active_qs),
         }
         if include_questions:
             data["questions"] = [q.to_dict() for q in active_qs]
@@ -149,7 +176,16 @@ class Question(db.Model):
     page_image_path = db.Column(db.String(255), nullable=True)
     is_snapshot = db.Column(db.Boolean, nullable=False, default=False)
     options_json = db.Column(db.Text, nullable=False, default="{}")
-    correct_option = db.Column(db.String(60), nullable=True)
+    option_label_style = db.Column(db.String(20), nullable=False, default="alpha")
+    correct_option = db.Column(db.Text, nullable=True)
+    answer_kind = db.Column(db.String(20), nullable=False, default="text")
+    accepted_answers_json = db.Column(db.Text, nullable=False, default="[]")
+    abs_tol = db.Column(db.Float, nullable=False, default=0.0)
+    rel_tol = db.Column(db.Float, nullable=False, default=0.0)
+    blank_count = db.Column(db.Integer, nullable=False, default=1)
+    marks_correct = db.Column(db.Float, nullable=True)
+    marks_negative = db.Column(db.Float, nullable=True)
+    audit_log_json = db.Column(db.Text, nullable=False, default="[]")
     explanation = db.Column(db.Text, nullable=True)
     subject = db.Column(db.String(100), nullable=False, default="General", index=True)
     topic = db.Column(db.String(100), nullable=False, default="General")
@@ -162,6 +198,7 @@ class Question(db.Model):
     note_rel = db.relationship("Note", backref="question", uselist=False, cascade="all, delete-orphan", lazy=True)
     responses = db.relationship("Response", backref="question", cascade="all, delete-orphan", lazy=True)
     error_entries = db.relationship("ErrorEntry", backref="question", cascade="all, delete-orphan", lazy=True)
+    assets = db.relationship("Asset", backref="question", cascade="all, delete-orphan", lazy="selectin")
 
     @property
     def options(self) -> dict[str, str]:
@@ -175,10 +212,62 @@ class Question(db.Model):
     def options(self, value: dict[str, str]) -> None:
         self.options_json = json.dumps(value or {}, ensure_ascii=False)
 
+    @property
+    def accepted_answers(self) -> list[list[str]]:
+        try:
+            parsed = json.loads(self.accepted_answers_json or "[]")
+            if isinstance(parsed, list):
+                return [
+                    [str(item) for item in grp if str(item).strip()]
+                    for grp in parsed
+                    if isinstance(grp, list)
+                ]
+            return []
+        except (ValueError, TypeError):
+            return []
+
+    @accepted_answers.setter
+    def accepted_answers(self, value: list[list[str]] | None) -> None:
+        self.accepted_answers_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
+    def audit_log(self) -> list[dict]:
+        try:
+            parsed = json.loads(self.audit_log_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @audit_log.setter
+    def audit_log(self, value: list[dict] | None) -> None:
+        self.audit_log_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
+    def option_count(self) -> int:
+        return len(self.options)
+
     def to_dict(self, include_answer: bool = True) -> dict:
         note_txt = ""
         if self.note_rel and self.note_rel.deleted_at is None:
             note_txt = self.note_rel.text
+        opts = self.options
+        img_asset = None
+        page_asset = None
+        if self.image_path or self.page_image_path or self.assets:
+            asset_by_rel = {a.rel_path: a for a in (self.assets or []) if a.rel_path}
+            asset_by_kind = {a.kind: a for a in (self.assets or [])}
+            img_asset = (asset_by_rel.get(self.image_path) if self.image_path else None) or asset_by_kind.get("diagram")
+            page_asset = (asset_by_rel.get(self.page_image_path) if self.page_image_path else None) or asset_by_kind.get("page")
+            uid = self.exam.user_id if self.exam else None
+            if uid and self.image_path and img_asset is None:
+                img_key = compute_asset_key(uid, self.image_path)
+                img_asset = Asset.query.filter_by(user_id=uid, asset_key=img_key).first()
+            if uid and self.page_image_path and page_asset is None:
+                pg_key = compute_asset_key(uid, self.page_image_path)
+                page_asset = Asset.query.filter_by(user_id=uid, asset_key=pg_key).first()
+        uid = self.exam.user_id if self.exam else None
+        img_key = img_asset.asset_key if img_asset else (compute_asset_key(uid, self.image_path) if uid and self.image_path else None)
+        pg_key = page_asset.asset_key if page_asset else (compute_asset_key(uid, self.page_image_path) if uid and self.page_image_path else None)
         data = {
             "id": self.id,
             "exam_id": self.exam_id,
@@ -186,9 +275,21 @@ class Question(db.Model):
             "question_type": self.question_type or "single_correct",
             "text": self.text,
             "image_path": self.image_path,
+            "image_asset_key": img_key,
+            "image_storage": img_asset.storage if img_asset else ("server" if self.image_path else None),
+            "image_sha256": img_asset.sha256 if img_asset else None,
             "page_image_path": self.page_image_path,
+            "page_asset_key": pg_key,
+            "page_storage": page_asset.storage if page_asset else ("server" if self.page_image_path else None),
+            "page_sha256": page_asset.sha256 if page_asset else None,
             "is_snapshot": bool(self.is_snapshot),
-            "options": self.options,
+            "options": opts,
+            "option_count": len(opts),
+            "option_label_style": self.option_label_style or "alpha",
+            "answer_kind": self.answer_kind or "text",
+            "blank_count": max(1, int(self.blank_count or 1)),
+            "marks_correct": self.marks_correct,
+            "marks_negative": self.marks_negative,
             "subject": self.subject,
             "topic": self.topic,
             "difficulty": self.difficulty,
@@ -199,7 +300,11 @@ class Question(db.Model):
         }
         if include_answer:
             data["correct_option"] = self.correct_option
+            data["accepted_answers"] = self.accepted_answers
+            data["abs_tol"] = float(self.abs_tol or 0.0)
+            data["rel_tol"] = float(self.rel_tol or 0.0)
             data["explanation"] = self.explanation or ""
+            data["audit_log"] = self.audit_log
         return data
 
 
@@ -232,36 +337,74 @@ class Attempt(db.Model):
 
     responses = db.relationship("Response", backref="attempt", cascade="all, delete-orphan", lazy=True)
 
-    def authoritative_remaining_sec(self) -> int:
+    def authoritative_remaining_sec(self, now: datetime | None = None) -> int:
         if self.status == "submitted":
             return 0
+        now_dt = now or utcnow()
         if self.ends_at is not None:
-            delta = (self.ends_at - utcnow()).total_seconds()
+            delta = (self.ends_at - now_dt).total_seconds()
             return max(0, int(delta))
         return max(0, int(self.remaining_sec or 0))
 
+    def effective_submit_unlock_minutes(self) -> int:
+        if self.is_retry:
+            return 0
+        raw = 10
+        dur = 60
+        if self.exam is not None:
+            if self.exam.submit_unlock_minutes is not None:
+                raw = int(self.exam.submit_unlock_minutes)
+            dur = int(self.exam.duration_min or 60)
+        if raw <= 0:
+            return 0
+        return min(raw, dur // 2)
+
+    def submit_unlock_at(self) -> datetime | None:
+        if self.is_retry or self.ends_at is None:
+            return None
+        window = self.effective_submit_unlock_minutes()
+        if window <= 0:
+            return None
+        return self.ends_at - timedelta(minutes=window)
+
+    def submit_lock_status(self, now: datetime | None = None) -> tuple[bool, int, datetime | None]:
+        unlock_at = self.submit_unlock_at()
+        if self.is_retry or self.status == "submitted" or self.ends_at is None or unlock_at is None:
+            return False, 0, unlock_at
+        now_dt = now or utcnow()
+        if now_dt < unlock_at and now_dt < self.ends_at:
+            unlocks_in = max(1, math.ceil((unlock_at - now_dt).total_seconds()))
+            return True, unlocks_in, unlock_at
+        return False, 0, unlock_at
+
     def to_dict(self) -> dict:
+        now_dt = utcnow()
         attempted_count = sum(1 for r in self.responses if r.chosen_option)
         skipped_count = max(0, len(self.responses) - attempted_count)
         correct_count = sum(1 for r in self.responses if r.is_correct is True)
         wrong_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is False)
         unscored_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is None)
-        has_answer_key = any(bool(r.question and r.question.correct_option) for r in self.responses)
+        has_answer_key = any(bool(r.question and (r.question.correct_option or r.question.accepted_answers)) for r in self.responses)
+        submit_locked, unlocks_in_sec, unlock_at = self.submit_lock_status(now=now_dt)
         return {
             "id": self.id,
             "user_id": self.user_id,
             "exam_id": self.exam_id,
             "exam_title": self.exam.title if self.exam else "",
             "exam_type": self.exam.type if self.exam else "1h",
+            "submit_unlock_minutes": self.effective_submit_unlock_minutes(),
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "ends_at": self.ends_at.isoformat() if self.ends_at else None,
-            "server_now": utcnow().isoformat(),
+            "submit_unlock_at": unlock_at.isoformat() if unlock_at else None,
+            "submit_locked": submit_locked,
+            "unlocks_in_sec": unlocks_in_sec,
+            "server_now": now_dt.isoformat(),
             "submitted_at": self.submitted_at.isoformat() if self.submitted_at else None,
             "status": self.status,
             "score": round(float(self.score or 0.0), 2),
             "max_score": round(float(self.max_score or 0.0), 2),
             "time_spent_sec": self.time_spent_sec,
-            "remaining_sec": self.authoritative_remaining_sec(),
+            "remaining_sec": self.authoritative_remaining_sec(now=now_dt),
             "tab_switches": self.tab_switches,
             "is_retry": self.is_retry,
             "attempted_count": attempted_count,
@@ -281,11 +424,12 @@ class Response(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
     attempt_id = db.Column(db.Integer, db.ForeignKey("attempts.id"), nullable=False, index=True)
     question_id = db.Column(db.Integer, db.ForeignKey("questions.id"), nullable=False, index=True)
-    chosen_option = db.Column(db.String(60), nullable=True)
+    chosen_option = db.Column(db.Text, nullable=True)
     status = db.Column(db.String(30), nullable=False, default="not_visited")
     marked = db.Column(db.Boolean, nullable=False, default=False)
     time_spent_sec = db.Column(db.Integer, nullable=False, default=0)
     is_correct = db.Column(db.Boolean, nullable=True)
+    override_correct = db.Column(db.Boolean, nullable=True)
     rev = db.Column(db.Integer, nullable=False, default=0)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
@@ -299,6 +443,7 @@ class Response(db.Model):
             "marked": bool(self.marked),
             "time_spent_sec": self.time_spent_sec,
             "is_correct": self.is_correct,
+            "override_correct": self.override_correct,
             "rev": int(self.rev or 0),
         }
 
@@ -343,6 +488,9 @@ class ErrorEntry(db.Model):
             "times_retried": self.times_retried,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "chosen_option": resp.chosen_option if resp else None,
+            "response_id": resp.id if resp else None,
+            "override_correct": resp.override_correct if resp else None,
+            "is_correct": resp.is_correct if resp else None,
             "time_spent_sec": resp.time_spent_sec if resp else 0,
             "question": q.to_dict(include_answer=True) if q else None,
         }
@@ -412,3 +560,44 @@ class AuthRateLimit(db.Model):
     failures = db.Column(db.Integer, nullable=False, default=0)
     locked_until = db.Column(db.DateTime, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Asset(db.Model):
+    """Tracks exam/question image assets and whether they reside on server or user's device (IndexedDB)."""
+
+    __tablename__ = "assets"
+    __table_args__ = (db.UniqueConstraint("user_id", "asset_key", name="uq_asset_user_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    exam_id = db.Column(db.Integer, db.ForeignKey("exams.id"), nullable=True, index=True)
+    question_id = db.Column(db.Integer, db.ForeignKey("questions.id"), nullable=True, index=True)
+    job_id = db.Column(db.String(64), nullable=True, index=True)
+    kind = db.Column(db.String(20), nullable=False, default="diagram")  # diagram | page
+    asset_key = db.Column(db.String(64), nullable=False, index=True)
+    sha256 = db.Column(db.String(64), nullable=True)
+    mime_type = db.Column(db.String(64), nullable=False, default="image/webp")
+    byte_size = db.Column(db.Integer, nullable=False, default=0)
+    rel_path = db.Column(db.String(255), nullable=True)
+    storage = db.Column(db.String(20), nullable=False, default="server", index=True)  # server | device
+    acked_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "exam_id": self.exam_id,
+            "question_id": self.question_id,
+            "job_id": self.job_id,
+            "kind": self.kind,
+            "asset_key": self.asset_key,
+            "sha256": self.sha256,
+            "mime_type": self.mime_type,
+            "byte_size": int(self.byte_size or 0),
+            "rel_path": self.rel_path,
+            "url": f"/uploads/{self.rel_path}" if self.rel_path and self.storage == "server" else None,
+            "storage": self.storage,
+            "acked_at": self.acked_at.isoformat() if self.acked_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

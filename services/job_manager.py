@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import create_engine, text
 
-from models import Exam, ParseJob, Question, User, db, utcnow
+from models import Asset, Exam, ParseJob, Question, User, compute_asset_key, db, utcnow
 from services.importers.pdf_importer import MAX_PDF_PAGES, PARSER_VERSION, PdfImporter, validate_pdf_file
 
 logger = logging.getLogger("examforge.jobs")
@@ -40,6 +40,54 @@ def compute_sha256(file_path: str | Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def build_assets_manifest_for_payload(
+    payload: dict[str, Any],
+    upload_dir: str | Path,
+    user_id: int,
+    job_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build deterministic asset metadata (asset_key, sha256, byte_size, kind, url) for all images in a parse payload."""
+    base = Path(upload_dir).resolve()
+    seen: set[str] = set()
+    manifest: list[dict[str, Any]] = []
+
+    def _add_rel(rel: str | None, kind: str) -> None:
+        if not rel:
+            return
+        norm_rel = str(rel).replace("\\", "/")
+        if norm_rel in seen:
+            return
+        seen.add(norm_rel)
+        fp = (base / norm_rel).resolve()
+        try:
+            fp.relative_to(base)
+        except ValueError:
+            return
+        if not fp.is_file():
+            return
+        low = norm_rel.lower()
+        mime = "image/png" if low.endswith(".png") else ("image/jpeg" if low.endswith((".jpg", ".jpeg")) else "image/webp")
+        manifest.append(
+            {
+                "asset_key": compute_asset_key(user_id, norm_rel),
+                "rel_path": norm_rel,
+                "url": f"/uploads/{norm_rel}",
+                "sha256": compute_sha256(fp),
+                "byte_size": fp.stat().st_size,
+                "mime_type": mime,
+                "kind": kind,
+                "job_id": job_id,
+            }
+        )
+
+    for rel in payload.get("page_images") or []:
+        _add_rel(rel, "page")
+    for q in payload.get("questions") or []:
+        _add_rel(q.get("image_path"), "diagram")
+        _add_rel(q.get("page_image_path"), "page")
+    return manifest
 
 
 def compute_user_disk_bytes(upload_root: str | Path, user_id: int) -> int:
@@ -124,6 +172,7 @@ def _run_parse_in_process(
             "has_answer_key": bool(meta.get("has_answer_key", False)),
             "has_solutions": bool(meta.get("has_solutions", False)),
         }
+        payload["assets"] = build_assets_manifest_for_payload(payload, upload_dir, user_id, job_id=job_id)
         Path(cache_file_path).parent.mkdir(parents=True, exist_ok=True)
         Path(cache_file_path).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         Path(result_file_path).parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +233,7 @@ def _copy_cached_assets_for_job(
         q["image_path"] = _copy_rel(q.get("image_path"))
         q["page_image_path"] = _copy_rel(q.get("page_image_path"))
         q["page_thumb_path"] = _copy_rel(q.get("page_thumb_path"))
+    copied["assets"] = build_assets_manifest_for_payload(copied, upload_dir, user_id, job_id=new_job_id)
     return copied
 
 
@@ -358,11 +408,26 @@ def run_ttl_and_trash_cleanup(upload_root: str | Path, cache_dir: str | Path) ->
         db.session.delete(j)
         removed_jobs += 1
 
+    # Remove unacknowledged staging Asset rows & files older than 24h
+    affected_users: set[int] = set()
+    removed_unacked = 0
+    for asset in Asset.query.filter(
+        Asset.exam_id.is_(None),
+        Asset.storage == "server",
+        Asset.created_at < cutoff_24h,
+    ).all():
+        affected_users.add(asset.user_id)
+        if asset.rel_path:
+            fp = Path(upload_root) / asset.rel_path
+            fp.unlink(missing_ok=True)
+        db.session.delete(asset)
+        removed_unacked += 1
+
     # Purge soft-deleted exams older than 30 days
     purged_exams = 0
-    affected_users: set[int] = set()
     for ex in Exam.query.filter(Exam.deleted_at.isnot(None), Exam.deleted_at < cutoff_30d).all():
         affected_users.add(ex.user_id)
+        Asset.query.filter_by(exam_id=ex.id).delete(synchronize_session=False)
         for q in ex.questions:
             for rel in (q.image_path, q.page_image_path):
                 if rel:
@@ -401,4 +466,9 @@ def run_ttl_and_trash_cleanup(upload_root: str | Path, cache_dir: str | Path) ->
     for uid in affected_users:
         recompute_user_storage(uid, upload_root)
 
-    return {"removed_jobs": removed_jobs, "purged_exams": purged_exams, "removed_drafts": removed_drafts}
+    return {
+        "removed_jobs": removed_jobs,
+        "purged_exams": purged_exams,
+        "removed_drafts": removed_drafts,
+        "removed_unacked": removed_unacked,
+    }

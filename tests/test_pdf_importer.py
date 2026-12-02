@@ -99,22 +99,27 @@ B) Madrid
 C) Paris
 D) Rome
 
-2. Incomplete?
+2. True or false?
 A) Yes
 B) No
 
+3. Incomplete?
+A) Only one
+
 Answer Key
 1. C
-2. A"""
+2. A
+3. A"""
     _make_pdf(pdf_path, [text])
 
     imp = PdfImporter(upload_dir=tmp_path)
     qs = imp.parse(pdf_path)
-    assert len(qs) == 2
+    assert len(qs) == 3
     assert qs[0]["correct_option"] == "C"
     assert qs[1]["correct_option"] == "A"
-    assert qs[1]["low_confidence"] is True
-    assert qs[1]["confidence"] < 0.75
+    assert qs[1]["low_confidence"] is False
+    assert qs[2]["low_confidence"] is True
+    assert qs[2]["confidence"] < 0.75
 
 
 def test_standalone_answer_key_and_solutions_pdf(tmp_path):

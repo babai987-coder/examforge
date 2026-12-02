@@ -85,6 +85,7 @@ def test_strict_per_user_data_isolation_two_users(app):
         json={
             "title": "Alice Secret Mock",
             "type": "1h",
+            "submit_unlock_minutes": 0,
             "questions": [
                 {"number": 1, "text": "Secret Q?", "options": {"A": "1", "B": "2", "C": "3", "D": "4"}, "correct_option": "B"}
             ],

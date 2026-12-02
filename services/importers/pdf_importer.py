@@ -18,6 +18,7 @@ import pymupdf
 import pytesseract
 from PIL import Image
 
+from services.grading import parse_answer_key_expression
 from services.importers.base import BaseImporter, QuestionDict
 
 logger = logging.getLogger("examforge.pdf_importer")
@@ -42,26 +43,48 @@ QUESTION_START_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Format V1 exact patterns
+# Format V1 / V1.1 exact patterns
+V1_HEADER_FORMAT_RE = re.compile(r"^\s*FORMAT(?:\s+VERSION)?\s*:\s*V?(1(?:\.\d+)?)\s*$", re.IGNORECASE)
 V1_HEADER_EXAM_TYPE_RE = re.compile(r"^\s*EXAM\s+TYPE\s*:\s*(.+)$", re.IGNORECASE)
 V1_HEADER_TITLE_RE = re.compile(r"^\s*EXAM\s+TITLE\s*:\s*(.+)$", re.IGNORECASE)
 V1_HEADER_TOTAL_RE = re.compile(r"^\s*TOTAL\s+QUESTIONS\s*:\s*(\d+)\s*$", re.IGNORECASE)
 V1_HEADER_MARKS_RE = re.compile(r"^\s*MARKS\s+PER\s+CORRECT\s*:\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE)
 V1_HEADER_NEG_RE = re.compile(r"^\s*NEGATIVE\s+MARKING\s*:\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE)
+V1_HEADER_SUBMIT_UNLOCK_RE = re.compile(r"^\s*SUBMIT\s+UNLOCK\s*:\s*(\d+)\s*(?:min(?:utes?)?)?\s*$", re.IGNORECASE)
 V1_SECTION_RE = re.compile(r"^\s*SECTION\s*:\s*(.+?)\s*$", re.IGNORECASE)
-V1_QUESTION_RE = re.compile(
-    r"^Q(\d+)\.\s*(?:\[Topic:\s*(.+?)\])?\s*(?:\[Difficulty:\s*(Easy|Medium|Hard)\])?\s*(.*)$"
-)
-V1_OPTION_RE = re.compile(r"^([A-D])\)\s+(.+)$")
+V1_QUESTION_RE = re.compile(r"^Q(\d+)\.\s*(.*)$")
+V1_TAG_RE = re.compile(r"\[\s*(Topic|Difficulty|Type|Marks|Negative)\s*:\s*([^\]]+?)\s*\]", re.IGNORECASE)
+V1_TYPE_ALIAS_MAP = {
+    "mcq": "single_correct",
+    "single": "single_correct",
+    "single_correct": "single_correct",
+    "multi": "multiple_correct",
+    "multiple": "multiple_correct",
+    "multiple_correct": "multiple_correct",
+    "tf": "true_false",
+    "true_false": "true_false",
+    "true/false": "true_false",
+    "tita": "tita",
+    "numerical": "tita",
+    "type_in": "tita",
+    "fill": "fill_blank",
+    "fill_blank": "fill_blank",
+    "fill_in_the_blank": "fill_blank",
+    "fib": "fill_blank",
+    "assertion_reason": "assertion_reason",
+    "match_following": "match_following",
+    "passage": "passage",
+}
+V1_OPTION_RE = re.compile(r"^(?:([A-J])\)|\(([a-jA-J])\))\s+(.+)$")
 V1_KEY_MARKER_RE = re.compile(r"^\s*===\s*ANSWER\s+KEY\s*===\s*$", re.IGNORECASE)
 V1_SOL_MARKER_RE = re.compile(r"^\s*===\s*SOLUTIONS\s*===\s*$", re.IGNORECASE)
-V1_KEY_LINE_RE = re.compile(r"^(\d+)\.\s*([A-D])$")
-V1_SOL_LINE_RE = re.compile(r"^S(\d+)\.\s*Answer:\s*([A-D])\.\s*(.*)$")
+V1_KEY_LINE_RE = re.compile(r"^(\d+)\.\s*(.+)$")
+V1_SOL_LINE_RE = re.compile(r"^S(\d+)\.\s*Answer:\s*(.+?)(?:(?:\.(?:\s+(.*)|$))|$)", re.IGNORECASE)
 
-ALPHA_OPT_LINE_RE = re.compile(r"^\s*(?:-\s*)?(?:\(([A-Da-d])\)|([A-Da-d])\s*[).:])\s*(.*)$")
-NUM_OPT_LINE_RE = re.compile(r"^\s*(?:\(([1-4])\)|([1-4])\s*[).:])\s*(.*)$")
-INLINE_ALPHA_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\(([A-Da-d])\)|([A-Da-d])\s*[).])(?=\s|$)")
-INLINE_NUM_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\(([1-4])\)|([1-4])\s*[).])(?=\s|$)")
+ALPHA_OPT_LINE_RE = re.compile(r"^\s*(?:-\s*)?(?:\(([A-Ja-j])\)|([A-Ja-j])\s*[).:])\s*(.*)$")
+NUM_OPT_LINE_RE = re.compile(r"^\s*(?:\((10|[1-9])\)|(10|[1-9])\s*[).:])\s*(.*)$")
+INLINE_ALPHA_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\(([A-Ja-j])\)|([A-Ja-j])\s*[).])(?=\s|$)")
+INLINE_NUM_OPT_RE = re.compile(r"(?:^|\s{2,}|\t)(?:\((10|[1-9])\)|(10|[1-9])\s*[).])(?=\s|$)")
 
 # B1: Only matched inside top/bottom 6% of page by y-coordinate
 PAGE_NOISE_RE = re.compile(
@@ -81,8 +104,14 @@ ANSWER_KEY_HEADER_RE = re.compile(
     r"^\s*(?:=+\s*)?(?:answer\s*key|answers|correct\s*answers|key)(?:\s*=+)?\s*[:\-]?\s*$",
     re.IGNORECASE,
 )
-ANSWER_PAIR_RE = re.compile(r"^\s*(?:Q\.?\s*)?(\d{1,3})\s*[.):\-]\s*\(?([A-D])\)?\s*$", re.IGNORECASE)
-ANSWER_TABLE_PAIR_RE = re.compile(r"(?<!\w)(\d{1,3})\s*[.):\-]\s*\(?([A-D])\)?(?!\w)")
+ANSWER_PAIR_RE = re.compile(
+    r"^\s*(?:Q\.?\s*)?(\d{1,3})\s*[.):\-]\s*\(?([A-J](?:\s*,\s*[A-J])*|10|[1-9])\)?\s*$",
+    re.IGNORECASE,
+)
+ANSWER_TABLE_PAIR_RE = re.compile(
+    r"(?<!\w)(\d{1,3})\s*[.):\-]\s*\(?([A-J](?:,[A-J])*|10|[1-9])\)?(?!\w)",
+    re.IGNORECASE,
+)
 
 # B6: Solution headers
 SOLUTION_PREFIXED_RE = re.compile(
@@ -141,10 +170,87 @@ def get_installed_ocr_languages() -> list[dict[str, str]]:
     return out or [{"code": "eng", "label": "English (eng)"}]
 
 
+OPTION_LETTERS = tuple("ABCDEFGHIJ")
+CHOICE_QTYPES = frozenset(
+    {
+        "single_correct",
+        "multiple_correct",
+        "assertion_reason",
+        "match_following",
+        "passage",
+        "true_false",
+    }
+)
+
+
 def _num_to_letter(label: str) -> str:
-    mapping = {"1": "A", "2": "B", "3": "C", "4": "D"}
+    mapping = {str(i + 1): OPTION_LETTERS[i] for i in range(10)}
     upper = label.strip().upper()
     return mapping.get(upper, upper)
+
+
+def _normalize_option_dict(
+    raw_opts: dict[str, str],
+    duplicate_keys: set[str] | None = None,
+) -> tuple[dict[str, str], list[str], bool]:
+    """Return ordered parsed options dict, list of structural warnings, and whether low-confidence issues exist."""
+    warnings: list[str] = []
+    present_keys = [k for k in OPTION_LETTERS if str(raw_opts.get(k, "")).strip()]
+    ordered = {k: str(raw_opts[k]).strip() for k in present_keys}
+    has_issue = False
+    if duplicate_keys:
+        warnings.append("Duplicate option label(s): " + ", ".join(sorted(duplicate_keys)))
+        has_issue = True
+    if len(present_keys) < 2:
+        warnings.append("Fewer than 2 non-empty options detected.")
+        has_issue = True
+    elif present_keys != list(OPTION_LETTERS[: len(present_keys)]):
+        expected = list(OPTION_LETTERS[: len(present_keys)])
+        missing = [k for k in expected if k not in present_keys]
+        if not missing:
+            missing = [k for k in OPTION_LETTERS[: OPTION_LETTERS.index(present_keys[-1])] if k not in present_keys]
+        warnings.append("Option sequence has gap(s): " + ", ".join(missing or present_keys))
+        has_issue = True
+    return ordered, warnings, has_issue
+
+
+def _normalize_parsed_answer(
+    raw: str | None,
+    qtype: str,
+    opts: dict[str, str],
+    had_numeric_labels: bool,
+) -> str | None:
+    if not raw or not str(raw).strip():
+        return None
+    s = str(raw).strip()
+    if qtype not in CHOICE_QTYPES:
+        return s
+    valid_keys = set(opts.keys())
+    if "," in s or qtype == "multiple_correct":
+        parts = [p.strip() for p in s.split(",") if p.strip()]
+        mapped: list[str] = []
+        for p in parts:
+            if p.isdigit() and 1 <= int(p) <= 10:
+                if not had_numeric_labels:
+                    return None
+                letter = OPTION_LETTERS[int(p) - 1]
+            else:
+                letter = p.upper()
+            if valid_keys and letter not in valid_keys:
+                return None
+            mapped.append(letter)
+        if not mapped:
+            return None
+        return ",".join(sorted(set(mapped), key=OPTION_LETTERS.index))
+    if s.isdigit() and 1 <= int(s) <= 10:
+        if not had_numeric_labels:
+            return None
+        letter = OPTION_LETTERS[int(s) - 1]
+    else:
+        letter = s.upper()
+    if valid_keys and letter not in valid_keys:
+        return None
+    return letter
 
 
 def normalize_text(text: str) -> str:
@@ -272,12 +378,58 @@ def _detect_question_type(text: str, opts: dict[str, str], has_passage: bool) ->
         return "true_false"
     if "one or more" in low or "multiple correct" in low or "more than one" in low:
         return "multiple_correct"
-    if "____" in text or "fill in the blank" in low:
+    if "____" in text or re.search(r"_{3,}", text) or "fill in the blank" in low or "fill in the blanks" in low or "[fill" in low:
         return "fill_blank"
     present = sum(1 for v in opts.values() if v.strip())
-    if present == 0 and ("integer" in low or "numerical" in low or "value of" in low or "find " in low):
-        return "numerical"
+    if present == 0 and any(
+        kw in low
+        for kw in (
+            "integer",
+            "numerical",
+            "value of",
+            "find ",
+            "calculate",
+            "tita",
+            "type in the answer",
+            "type your answer",
+            "enter value",
+            "nearest integer",
+        )
+    ):
+        return "tita"
     return "single_correct"
+
+
+def _build_typed_metadata(
+    qtype: str,
+    q_text: str,
+    raw_ans: str | None,
+) -> dict[str, Any]:
+    """Build answer_kind, accepted_answers, abs_tol, rel_tol, blank_count, and normalized correct_option."""
+    blank_count = max(1, len(re.findall(r"_{3,}", q_text or ""))) if qtype == "fill_blank" else 1
+    low = (q_text or "").lower()
+    numeric_hint = qtype == "tita" and any(
+        kw in low for kw in ("integer", "numerical", "value of", "find ", "calculate", "how many", "number of")
+    )
+    hint_kind: str | None = "number" if numeric_hint else None
+    if raw_ans and str(raw_ans).strip():
+        parsed = parse_answer_key_expression(str(raw_ans), question_type=qtype, hint_answer_kind=hint_kind)
+        return {
+            "correct_option": parsed["correct_option"],
+            "accepted_answers": parsed["accepted_answers"],
+            "abs_tol": parsed["abs_tol"],
+            "rel_tol": 0.0,
+            "blank_count": max(blank_count, parsed["blank_count"]),
+            "answer_kind": parsed["answer_kind"],
+        }
+    return {
+        "correct_option": None,
+        "accepted_answers": [],
+        "abs_tol": 0.0,
+        "rel_tol": 0.0,
+        "blank_count": blank_count,
+        "answer_kind": hint_kind or "text",
+    }
 
 
 def build_validation_report(questions: list[QuestionDict]) -> dict[str, Any]:
@@ -293,13 +445,13 @@ def build_validation_report(questions: list[QuestionDict]) -> dict[str, Any]:
             existing = set(nums)
             missing_numbers = [n for n in range(1, max_n + 1) if n not in existing]
 
-    incomplete_options = [
-        q["number"]
-        for q in questions
-        if q.get("question_type") in {"single_correct", "multiple_correct"}
-        and not q.get("is_snapshot")
-        and sum(1 for k in ("A", "B", "C", "D") if str(q.get("options", {}).get(k, "")).strip()) < 4
-    ]
+    incomplete_options = []
+    for q in questions:
+        if q.get("question_type") in CHOICE_QTYPES and not q.get("is_snapshot"):
+            q_opts = q.get("options") or {}
+            keys = [k for k in OPTION_LETTERS if str(q_opts.get(k, "")).strip()]
+            if len(keys) < 2 or keys != list(OPTION_LETTERS[: len(keys)]):
+                incomplete_options.append(q["number"])
     low_conf = [q["number"] for q in questions if float(q.get("confidence", 1.0)) < 0.7]
     snapshots = [q["number"] for q in questions if q.get("is_snapshot")]
 
@@ -338,13 +490,13 @@ def _split_inline_options(line: str, expected_style: str | None = None) -> list[
             out.append(("alpha", label, line[start:end].strip()))
         return out
 
-    # Single-space ascending A -> B -> C -> D (e.g. "A) 10 B) 20 C) 30 D) 40" or "a. 14 b. 20 c. 24 d. 10")
+    # Single-space ascending A -> B -> ... -> J (e.g. "A) 10 B) 20 C) 30 D) 40 E) 50")
     if expected_style != "numeric":
-        single_re = re.compile(r"(?:^|\s)(?:\(([A-Da-d])\)|([A-Da-d])\s*[).])(?=\s+\S)")
+        single_re = re.compile(r"(?:^|\s)(?:\(([A-Ja-j])\)|([A-Ja-j])\s*[).])(?=\s+\S)")
         cand = list(single_re.finditer(line))
         if len(cand) >= 2:
             labels = [(m.group(1) or m.group(2)).upper() for m in cand]
-            order = {"A": 0, "B": 1, "C": 2, "D": 3}
+            order = {ch: idx for idx, ch in enumerate(OPTION_LETTERS)}
             if all(order[labels[i]] < order[labels[i + 1]] for i in range(len(labels) - 1)) and labels[0] in {"A", "B"}:
                 out = []
                 for idx, m in enumerate(cand):
@@ -368,18 +520,46 @@ def _split_inline_options(line: str, expected_style: str | None = None) -> list[
 
 
 def _parse_answer_lines(lines: list[str]) -> dict[int, str]:
-    """Parse answer key lines strictly (B3): whole-line or <=40-char word-boundary grid."""
+    """Parse answer key lines strictly (B3): whole-line or <=40-char word-boundary grid, plus typed keys."""
     answers: dict[int, str] = {}
+    valid_letters = set(OPTION_LETTERS)
+    typed_line_re = re.compile(r"^\s*(?:Q\.?\s*)?(\d{1,3})\s*[.):\-]\s*(.+?)\s*$", re.IGNORECASE)
+    typed_val_re = re.compile(
+        r"^(?:[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*/\s*\d+)?%?(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?)?|[^;\n|]{1,120}(?:\s*(?:\||;;)\s*[^;\n|]{1,120})+)$"
+    )
+
+    def _clean_tok(raw_tok: str) -> str | None:
+        tok = raw_tok.strip().upper()
+        if "," in tok:
+            parts = [p.strip().upper() for p in tok.split(",") if p.strip()]
+            if parts and all(p in valid_letters for p in parts):
+                return ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
+            return None
+        if tok in valid_letters:
+            return tok
+        if tok.isdigit() and 1 <= int(tok) <= 10:
+            return tok
+        return None
+
     for raw in lines:
         line = normalize_text(raw)
-        if not line or len(line) > 40:
+        if not line:
+            continue
+        if len(line) <= 120:
+            tm = typed_line_re.match(line)
+            if tm and not ANSWER_PAIR_RE.match(line):
+                rhs = tm.group(2).strip()
+                if typed_val_re.match(rhs) and not re.match(r"^[A-Za-z]\s+and\s+", rhs, re.I):
+                    answers[int(tm.group(1))] = rhs
+                    continue
+        if len(line) > 40:
             continue
         m = ANSWER_PAIR_RE.match(line)
         if m:
             q_num = int(m.group(1))
-            opt = m.group(2).upper()
-            if opt in {"A", "B", "C", "D"}:
-                answers[q_num] = opt
+            ans = _clean_tok(m.group(2))
+            if ans:
+                answers[q_num] = ans
             continue
         # Table/grid style: only accept if the entire line is made up of pairs + whitespace
         pairs = list(ANSWER_TABLE_PAIR_RE.finditer(line))
@@ -388,9 +568,9 @@ def _parse_answer_lines(lines: list[str]) -> dict[int, str]:
             if covered + line.count(" ") + line.count("\t") >= len(line) - 2:
                 for p in pairs:
                     q_num = int(p.group(1))
-                    opt = p.group(2).upper()
-                    if opt in {"A", "B", "C", "D"}:
-                        answers[q_num] = opt
+                    ans = _clean_tok(p.group(2))
+                    if ans:
+                        answers[q_num] = ans
     return answers
 
 
@@ -533,12 +713,12 @@ def _order_blocks_column_aware(blocks: list[dict[str, Any]], page_width: float, 
 
 
 def is_format_v1(full_text: str) -> bool:
-    """Detect Format V1 by presence of an 'EXAM TYPE:' header and a 'Q1.' line."""
+    """Detect Format V1/V1.1 by presence of 'EXAM TYPE:' (or 'FORMAT: V1.1') and a 'Q1.' line."""
     has_exam_type = False
     has_q1 = False
     for raw in full_text.splitlines():
         line = normalize_text(raw)
-        if V1_HEADER_EXAM_TYPE_RE.match(line):
+        if V1_HEADER_EXAM_TYPE_RE.match(line) or V1_HEADER_FORMAT_RE.match(line):
             has_exam_type = True
         if re.match(r"^Q1\.\s*", line):
             has_q1 = True
@@ -573,6 +753,8 @@ def parse_format_v1_lines(
 
     section = "General"
     mode = "questions"  # questions | key | solutions
+    uses_v1_1 = False
+    tag_errors: list[str] = []
     current_q: dict[str, Any] | None = None
     current_opt: str | None = None
     current_sol_num: int | None = None
@@ -611,6 +793,11 @@ def parse_format_v1_lines(
         if mode == "questions":
             # Header fields (before Q1 or anytime before questions)
             if current_q is None:
+                if m := V1_HEADER_FORMAT_RE.match(line):
+                    ver = m.group(1).strip()
+                    if ver != "1":
+                        uses_v1_1 = True
+                    continue
                 if m := V1_HEADER_TITLE_RE.match(line):
                     exam_meta["title"] = m.group(1).strip()
                     continue
@@ -626,6 +813,9 @@ def parse_format_v1_lines(
                 if m := V1_HEADER_NEG_RE.match(line):
                     exam_meta["marks_negative"] = float(m.group(1))
                     continue
+                if m := V1_HEADER_SUBMIT_UNLOCK_RE.match(line):
+                    exam_meta["submit_unlock_minutes"] = max(0, int(m.group(1)))
+                    continue
 
             if m := V1_SECTION_RE.match(line):
                 _flush_q()
@@ -635,16 +825,64 @@ def parse_format_v1_lines(
             if m := V1_QUESTION_RE.match(line):
                 _flush_q()
                 q_num = int(m.group(1))
-                topic = (m.group(2) or "").strip() or "General"
-                difficulty = (m.group(3) or "").strip() or None
-                q_text = (m.group(4) or "").strip()
+                raw_rest = (m.group(2) or "").strip()
+                topic = "General"
+                difficulty = None
+                explicit_type = None
+                q_marks_correct = None
+                q_marks_negative = None
+
+                for tm in V1_TAG_RE.finditer(raw_rest):
+                    tag_key = tm.group(1).lower()
+                    tag_val = tm.group(2).strip()
+                    if tag_key == "topic":
+                        topic = tag_val or "General"
+                    elif tag_key == "difficulty":
+                        diff_cap = tag_val.title()
+                        if diff_cap in {"Easy", "Medium", "Hard"}:
+                            difficulty = diff_cap
+                        else:
+                            tag_errors.append(f"Q{q_num} invalid difficulty '{tag_val}'")
+                    elif tag_key == "type":
+                        uses_v1_1 = True
+                        mapped = V1_TYPE_ALIAS_MAP.get(tag_val.lower().replace("-", "_").replace(" ", "_"))
+                        if mapped:
+                            explicit_type = mapped
+                        else:
+                            tag_errors.append(f"Q{q_num} unknown question type tag '{tag_val}'")
+                    elif tag_key == "marks":
+                        uses_v1_1 = True
+                        try:
+                            mv = float(tag_val)
+                            if mv < 0:
+                                tag_errors.append(f"Q{q_num} negative Marks value ({mv})")
+                            else:
+                                q_marks_correct = mv
+                        except ValueError:
+                            tag_errors.append(f"Q{q_num} invalid Marks tag '{tag_val}'")
+                    elif tag_key == "negative":
+                        uses_v1_1 = True
+                        try:
+                            nv = float(tag_val)
+                            if nv < 0:
+                                tag_errors.append(f"Q{q_num} negative Negative tag ({nv})")
+                            else:
+                                q_marks_negative = nv
+                        except ValueError:
+                            tag_errors.append(f"Q{q_num} invalid Negative tag '{tag_val}'")
+
+                q_text = V1_TAG_RE.sub("", raw_rest).strip()
                 current_q = {
                     "number": q_num,
                     "subject": section,
                     "topic": topic,
                     "difficulty": difficulty,
+                    "explicit_type": explicit_type,
+                    "marks_correct": q_marks_correct,
+                    "marks_negative": q_marks_negative,
                     "text": q_text,
                     "options": {},
+                    "dup_opts": set(),
                     "page_number": rec.get("page", 1),
                     "y0": rec.get("y0", 0.0),
                     "y1": rec.get("y1", 0.0),
@@ -654,8 +892,10 @@ def parse_format_v1_lines(
 
             if current_q is not None:
                 if m := V1_OPTION_RE.match(line):
-                    opt_key = m.group(1)
-                    opt_val = m.group(2).strip()
+                    opt_key = (m.group(1) or m.group(2)).upper()
+                    opt_val = m.group(3).strip()
+                    if opt_key in current_q["options"]:
+                        current_q["dup_opts"].add(opt_key)
                     current_q["options"][opt_key] = opt_val
                     current_opt = opt_key
                     current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
@@ -671,13 +911,21 @@ def parse_format_v1_lines(
 
         elif mode == "key":
             if m := V1_KEY_LINE_RE.match(line):
-                key_map[int(m.group(1))] = m.group(2)
+                key_raw = m.group(2).strip()
+                if re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", key_raw):
+                    parts = [p.strip().upper() for p in key_raw.split(",") if p.strip()]
+                    key_raw = ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
+                key_map[int(m.group(1))] = key_raw
 
         elif mode == "solutions":
             if m := V1_SOL_LINE_RE.match(line):
                 _flush_sol()
                 current_sol_num = int(m.group(1))
-                current_sol_ans = m.group(2)
+                sol_raw = m.group(2).strip()
+                if re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", sol_raw):
+                    parts = [p.strip().upper() for p in sol_raw.split(",") if p.strip()]
+                    sol_raw = ",".join(sorted(set(parts), key=OPTION_LETTERS.index))
+                current_sol_ans = sol_raw
                 rest = (m.group(3) or "").strip()
                 if rest:
                     current_sol_lines.append(rest)
@@ -688,7 +936,7 @@ def parse_format_v1_lines(
     _flush_sol()
 
     # Validation
-    errors: list[str] = []
+    errors: list[str] = list(tag_errors)
     expected_total = exam_meta.get("total_questions")
     if expected_total is not None and len(questions) != expected_total:
         errors.append(f"Expected {expected_total} questions, found {len(questions)}")
@@ -705,17 +953,57 @@ def parse_format_v1_lines(
 
     for q in questions:
         qn = q["number"]
-        opts = q["options"]
-        present = [k for k in ("A", "B", "C", "D") if opts.get(k, "").strip()]
-        if len(present) != 4:
-            errors.append(f"Q{qn} has {len(present)} options")
+        opts, opt_warnings, opt_issue = _normalize_option_dict(q["options"], q.get("dup_opts"))
+        qtype = q.get("explicit_type") or _detect_question_type(q["text"], opts, False)
+        if qtype == "single_correct" and not opts and qn in key_map:
+            if not re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", key_map[qn]):
+                qtype = "tita"
+        if qtype == "true_false" and len(opts) < 2:
+            opts = {"A": "True", "B": "False"}
+            opt_warnings, opt_issue = [], False
+        if qtype not in CHOICE_QTYPES or len(opts) != 4:
+            uses_v1_1 = True
+        if qn in key_map and any(sym in key_map[qn] for sym in ("±", "+/-", "|", ";;")):
+            uses_v1_1 = True
+        q["_norm_opts"] = opts
+        q["_qtype"] = qtype
+        q["_warnings"] = opt_warnings
+        q["_opt_issue"] = opt_issue
+        if qtype in CHOICE_QTYPES and opt_issue:
+            errors.extend(f"Q{qn} {w}" for w in opt_warnings)
+        if qtype not in CHOICE_QTYPES and opts:
+            errors.append(f"Q{qn} typed question should not define letter options ({', '.join(opts.keys())})")
+        if qtype == "fill_blank" and qn in key_map:
+            text_blanks = len(re.findall(r"_{3,}", q["text"]))
+            parsed_fill = parse_answer_key_expression(key_map[qn], question_type="fill_blank")
+            if not parsed_fill["accepted_answers"]:
+                errors.append(f"Q{qn} missing valid fill_blank answer key")
+            elif text_blanks > 1 and parsed_fill["blank_count"] != text_blanks:
+                errors.append(f"Q{qn} fill_blank text has {text_blanks} blanks but answer key specifies {parsed_fill['blank_count']}")
+        if qtype == "tita" and qn in key_map:
+            parsed_tita = parse_answer_key_expression(key_map[qn], question_type="tita")
+            if not parsed_tita["accepted_answers"]:
+                errors.append(f"Q{qn} missing valid TITA answer key")
         if key_map and qn not in key_map:
             errors.append(f"Missing answer key for Q{qn}")
+        elif qn in key_map and qtype in CHOICE_QTYPES:
+            if _normalize_parsed_answer(key_map[qn], qtype, opts, had_numeric_labels=False) is None:
+                errors.append(f"Q{qn} answer key ({key_map[qn]}) is outside question options ({', '.join(opts.keys())})")
         if sol_map and qn not in sol_map:
             errors.append(f"Missing solution for Q{qn}")
         if qn in key_map and qn in sol_map:
             sol_ans = sol_map[qn][0]
-            if sol_ans != key_map[qn]:
+            cmp_key = (
+                parse_answer_key_expression(key_map[qn], qtype)["correct_option"]
+                if qtype not in CHOICE_QTYPES
+                else key_map[qn]
+            )
+            cmp_sol = (
+                parse_answer_key_expression(sol_ans, qtype)["correct_option"]
+                if qtype not in CHOICE_QTYPES
+                else sol_ans
+            )
+            if cmp_sol != cmp_key:
                 errors.append(f"Q{qn} solution answer ({sol_ans}) mismatches answer key ({key_map[qn]})")
 
     if not key_map:
@@ -726,37 +1014,56 @@ def parse_format_v1_lines(
     normalized_qs: list[QuestionDict] = []
     for q in questions:
         qn = q["number"]
-        opts = {k: q["options"].get(k, "") for k in ("A", "B", "C", "D")}
-        correct = key_map.get(qn) or (sol_map[qn][0] if qn in sol_map else None)
+        opts = q["_norm_opts"]
+        qtype = q["_qtype"]
+        raw_ans = key_map.get(qn) or (sol_map[qn][0] if qn in sol_map else None)
+        if qtype in CHOICE_QTYPES:
+            correct = _normalize_parsed_answer(raw_ans, qtype, opts, had_numeric_labels=False)
+            typed_meta = {
+                "answer_kind": "text",
+                "accepted_answers": [],
+                "abs_tol": 0.0,
+                "rel_tol": 0.0,
+                "blank_count": 1,
+            }
+        else:
+            typed_meta = _build_typed_metadata(qtype, q["text"], raw_ans)
+            correct = typed_meta["correct_option"]
         explanation = sol_map[qn][1] if qn in sol_map else ""
-        has_4_opts = all(opts.get(k, "").strip() for k in ("A", "B", "C", "D"))
+        opt_issue = q["_opt_issue"] and (qtype in CHOICE_QTYPES)
         normalized_qs.append(
             {
                 "number": qn,
-                "question_type": _detect_question_type(q["text"], opts, False),
+                "question_type": qtype,
                 "text": q["text"],
-                "options": opts,
+                "options": opts if qtype in CHOICE_QTYPES else {},
+                "option_label_style": "alpha",
                 "correct_option": correct,
+                **typed_meta,
+                "marks_correct": q.get("marks_correct"),
+                "marks_negative": q.get("marks_negative"),
                 "explanation": explanation,
                 "subject": q["subject"],
                 "topic": q["topic"],
                 "difficulty": q["difficulty"],
                 "passage": None,
                 "passage_id": None,
-                "confidence": 1.0 if has_4_opts else 0.65,
+                "confidence": 1.0 if not opt_issue else 0.55,
                 "image_path": None,
                 "page_image_path": None,
                 "page_thumb_path": None,
                 "is_snapshot": False,
                 "page_number": q["page_number"],
-                "low_confidence": not has_4_opts,
-                "warnings": [],
+                "low_confidence": opt_issue,
+                "warnings": q["_warnings"] if opt_issue else [],
             }
         )
 
-    banner = "Format V1 verified" if not errors else "; ".join(errors[:8])
+    fmt_label = "v1.1" if uses_v1_1 else "v1"
+    ok_banner = "Format V1.1 verified" if uses_v1_1 else "Format V1 verified"
+    banner = ok_banner if not errors else "; ".join(errors[:8])
     meta = {
-        "format": "v1",
+        "format": fmt_label,
         "exam_meta": exam_meta,
         "validation_banner": banner,
         "v1_errors": errors,
@@ -1070,7 +1377,7 @@ class PdfImporter(BaseImporter):
                 return
             numbered_items = [
                 f"{idx}. {current_q['options'][label].strip()}"
-                for idx, label in enumerate(("A", "B", "C", "D"), start=1)
+                for idx, label in enumerate(OPTION_LETTERS, start=1)
                 if current_q["options"].get(label, "").strip()
             ]
             if not numbered_items:
@@ -1079,6 +1386,7 @@ class PdfImporter(BaseImporter):
                 part for part in (current_q["text"], *numbered_items) if part
             )
             current_q["options"] = {}
+            current_q["dup_opts"] = set()
             current_q["opt_style"] = None
             current_opt = None
 
@@ -1107,11 +1415,21 @@ class PdfImporter(BaseImporter):
             # B5: Disambiguate "2. ..." between numeric option vs new question
             treat_as_num_opt = False
             if num_opt_m and current_q is not None:
+                raw_n = num_opt_m.group(1) or num_opt_m.group(2)
+                cand_label = _num_to_letter(raw_n)
                 if current_q["opt_style"] == "numeric":
-                    treat_as_num_opt = True
+                    if (
+                        qm
+                        and len(current_q["options"]) >= 2
+                        and cand_label in current_q["options"]
+                        and int(raw_n) == current_q["number"] + 1
+                    ):
+                        treat_as_num_opt = False
+                    else:
+                        treat_as_num_opt = True
                 elif current_q["opt_style"] is None and not qm:
                     treat_as_num_opt = True
-                elif current_q["opt_style"] is None and (num_opt_m.group(1) or num_opt_m.group(2)) == "1" and not current_q["options"]:
+                elif current_q["opt_style"] is None and raw_n == "1" and not current_q["options"]:
                     # Only if question already had text and starts option 1
                     treat_as_num_opt = True
 
@@ -1135,6 +1453,7 @@ class PdfImporter(BaseImporter):
                     "number": q_num,
                     "text": q_text,
                     "options": {},
+                    "dup_opts": set(),
                     "opt_style": None,
                     "passage": p_txt,
                     "passage_id": p_id,
@@ -1163,6 +1482,8 @@ class PdfImporter(BaseImporter):
                     for style, label, val in inline:
                         if current_q["opt_style"] is None:
                             current_q["opt_style"] = style
+                        if label in current_q["options"]:
+                            current_q["dup_opts"].add(label)
                         current_q["options"][label] = val
                         current_opt = label
                     continue
@@ -1170,6 +1491,8 @@ class PdfImporter(BaseImporter):
                 if alpha_opt_m and current_q["opt_style"] != "numeric":
                     current_q["opt_style"] = "alpha"
                     label = (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper()
+                    if label in current_q["options"]:
+                        current_q["dup_opts"].add(label)
                     current_q["options"][label] = (alpha_opt_m.group(3) or "").strip()
                     current_opt = label
                     continue
@@ -1177,6 +1500,8 @@ class PdfImporter(BaseImporter):
                 if treat_as_num_opt and num_opt_m:
                     current_q["opt_style"] = "numeric"
                     label = _num_to_letter(num_opt_m.group(1) or num_opt_m.group(2))
+                    if label in current_q["options"]:
+                        current_q["dup_opts"].add(label)
                     current_q["options"][label] = (num_opt_m.group(3) or "").strip()
                     current_opt = label
                     continue
@@ -1209,8 +1534,7 @@ class PdfImporter(BaseImporter):
         for q in questions:
             pnum = q["page_number"]
             page_obj = doc[pnum - 1]
-            opts = {k: q["options"].get(k, "") for k in ("A", "B", "C", "D")}
-            present_opts = sum(1 for v in opts.values() if v.strip())
+            opts, opt_warnings, opt_issue = _normalize_option_dict(q["options"], q.get("dup_opts"))
             warnings: list[str] = []
             is_snap = False
             image_path: str | None = None
@@ -1232,20 +1556,50 @@ class PdfImporter(BaseImporter):
                 image_path = self._render_question_bbox_snapshot(page_obj, q["recs"], q["number"], pnum)
 
             qtype = _detect_question_type(q["text"], opts, bool(q["passage"]))
+            raw_ans = embedded_key.get(q["number"])
+            if qtype == "single_correct" and not opts and raw_ans:
+                if not re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", raw_ans.strip()):
+                    qtype = "tita"
+            if qtype == "true_false" and len(opts) < 2 and not is_snap:
+                opts = {"A": "True", "B": "False"}
+                opt_warnings, opt_issue = [], False
+
             if is_snap:
                 conf = 0.5
-            elif qtype in {"single_correct", "multiple_correct", "passage"} and present_opts < 4:
+            elif qtype in CHOICE_QTYPES and opt_issue:
                 conf = 0.55
+                warnings.extend(opt_warnings)
             else:
-                conf = 1.0 if present_opts == 4 else 0.72
+                conf = 1.0
+
+            opt_style = "numeric" if q.get("opt_style") == "numeric" else "alpha"
+            if qtype in CHOICE_QTYPES:
+                norm_ans = _normalize_parsed_answer(
+                    raw_ans,
+                    qtype,
+                    opts,
+                    had_numeric_labels=(opt_style == "numeric"),
+                )
+                typed_meta = {
+                    "answer_kind": "text",
+                    "accepted_answers": [],
+                    "abs_tol": 0.0,
+                    "rel_tol": 0.0,
+                    "blank_count": 1,
+                }
+            else:
+                typed_meta = _build_typed_metadata(qtype, q["text"], raw_ans)
+                norm_ans = typed_meta["correct_option"]
 
             out_questions.append(
                 {
                     "number": q["number"],
                     "question_type": qtype,
                     "text": q["text"],
-                    "options": opts,
-                    "correct_option": embedded_key.get(q["number"]),
+                    "options": opts if qtype in CHOICE_QTYPES else {},
+                    "option_label_style": opt_style,
+                    "correct_option": norm_ans,
+                    **typed_meta,
                     "explanation": "",
                     "subject": "General",
                     "topic": "General",

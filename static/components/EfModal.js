@@ -20,7 +20,7 @@ const EfModal = {
     >
       <div class="ef-modal-card shadow-lg" :style="{ maxWidth: maxWidth, width: '100%' }" tabindex="-1" ref="cardRef">
         <div class="d-flex justify-content-between align-items-center mb-3">
-          <h5 :id="titleId" class="mb-0">{{ title }}</h5>
+          <h2 :id="titleId" class="h5 mb-0">{{ title }}</h2>
           <button type="button" class="btn-close" aria-label="Close modal" @click="$emit('close')"></button>
         </div>
         <slot></slot>

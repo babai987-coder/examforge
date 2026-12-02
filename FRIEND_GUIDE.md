@@ -21,12 +21,17 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 5. Tap **Publish Test**, then tap **Start Test**.
 
 ## 4. During the Test
-- Tap an option card (`A`, `B`, `C`, or `D`) to answer.
-- Your answers save automatically every 5 seconds—even if your internet drops briefly.
+- Tap an option card (`A`–`J`, depending on the question) or type your answer in the **TITA / Fill-in-the-blank** box.
+- Your answers save automatically every 5 seconds—even if your internet drops briefly (offline answers wait safely on your device and sync when back online).
+- The **Submit** button unlocks automatically near the end of your test (usually the last 10 minutes) so you can't end an exam by mistake early.
 - Keep going until the timer finishes! When time ends, your test moves automatically to **Answers & Solutions**.
 
 ## 5. Check Solutions & Use Error Analysis
-- Open **Answers & Solutions** to upload the Answer Key PDF (or tap the **Manual Key Grid**) and Solutions PDF.
+- Open **Answers & Solutions** to upload the Answer Key PDF (or tap the **Manual Key Grid**) and Solutions PDF, or accept an alternative answer on typed questions.
 - Every question you got wrong or skipped is saved automatically in **Error Analysis**.
 - Tag why you missed a question (*Silly mistake*, *Concept gap*, etc.) and tap **Retry Mode** to practice only your mistakes!
+
+## 6. Device Storage & Backups
+- ExamForge keeps your exam diagrams/page snapshots on your device in **Settings -> Device storage** so the site stays fast and light.
+- Export a backup ZIP from **Settings** every few weeks—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local images.
 

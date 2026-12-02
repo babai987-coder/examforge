@@ -46,7 +46,11 @@ const api = {
             await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt - 1)));
             continue;
           }
-          throw new Error(data.error || `Request failed (${res.status})`);
+          const err = new Error(data.error || `Request failed (${res.status})`);
+          err.status = res.status;
+          err.data = data;
+          err.code = data.code || null;
+          throw err;
         }
         return data;
       } catch (err) {
