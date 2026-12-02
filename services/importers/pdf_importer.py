@@ -36,12 +36,14 @@ QUESTION_START_RE = re.compile(
     r"^\s*(?:"
     r"Question\s*(?:No\.?)?\s*(\d{1,3})\s*[:.)\-]?"
     r"|Q\.?\s*(?:No\.?)?\s*(\d{1,3})\s*[:.)\-]"
-    r"|Q\.?\s*(\d{1,3})\b"
+    r"|Q\.?\s*(\d{1,3})(?=\s+[A-Za-z\"'(])"
     r"|\((\d{1,3})\)\s+"
     r"|(\d{1,3})\s*[.)]\s+"
     r")(.*)$",
     re.IGNORECASE,
 )
+
+FORMAT_ISSUE_RE = re.compile(r"\[FORMAT\s+ISSUE\s*:\s*([^\]]+)\]", re.IGNORECASE)
 
 # Format V1 / V1.1 exact patterns
 V1_HEADER_FORMAT_RE = re.compile(r"^\s*FORMAT(?:\s+VERSION)?\s*:\s*V?(1(?:\.\d+)?)\s*$", re.IGNORECASE)
@@ -254,12 +256,14 @@ def _normalize_parsed_answer(
 
 
 def normalize_text(text: str) -> str:
-    """Normalize ligatures, NFC, strip zero-width chars, de-hyphenate line-end hyphens, preserve newlines."""
+    """Normalize ligatures, NFC, strip zero-width chars, repair isolated replacement hyphens, de-hyphenate newlines."""
     if not text:
         return ""
     for lig, rep in LIGATURE_MAP.items():
         text = text.replace(lig, rep)
     text = ZERO_WIDTH_RE.sub("", text)
+    # Repair single U+FFFD replacement char sitting between letters (e.g. "well\ufffdpaid" -> "well-paid")
+    text = re.sub(r"(?<=[A-Za-z])\ufffd(?=[A-Za-z])", "-", text)
     text = unicodedata.normalize("NFC", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     # De-hyphenate word broken across newline (e.g. "re-\nsult" -> "result")
@@ -269,6 +273,51 @@ def normalize_text(text: str) -> str:
     out = "\n".join(lines)
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out.strip()
+
+
+def _extract_format_issues(text: str) -> tuple[str, list[str]]:
+    """Extract '[FORMAT ISSUE: ...]' editorial notes across lines and return cleaned text + messages."""
+    issues = [" ".join(m.group(1).split()) for m in FORMAT_ISSUE_RE.finditer(text) if m.group(1).strip()]
+    cleaned = FORMAT_ISSUE_RE.sub("", text)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in cleaned.split("\n")]
+    out = "\n".join(ln for ln in lines if ln).strip()
+    return out, issues
+
+
+def _is_plausible_alpha_option(
+    current_q: dict[str, Any],
+    label: str,
+    raw_line: str,
+) -> bool:
+    """Reject Roman numerals (I., II., i.) and far-jumped letters when they are stem prose rather than MCQ choices."""
+    if current_q.get("opt_style") == "numeric":
+        return label.upper() == "A"
+    upper_label = label.upper()
+    if upper_label not in OPTION_LETTERS:
+        return False
+    idx = OPTION_LETTERS.index(upper_label)
+    opts = current_q.get("options") or {}
+    present_idxs = [OPTION_LETTERS.index(k) for k in opts if str(opts.get(k, "")).strip()]
+
+    # Lowercase or Roman 'I.' / '(i)' / 'I:' before any options reach H is always a Roman numeral statement, not Option I
+    if upper_label == "I":
+        if re.match(r"^\s*(?:\([Ii]\)|[Ii]\s*[.:])\s*", raw_line) and (not present_idxs or max(present_idxs) < 7):
+            return False
+        if not present_idxs or max(present_idxs) < 6:
+            return False
+
+    if not present_idxs:
+        # First option of a block should start at A (or B only if A was lost, never C..J)
+        if idx > 1:
+            return False
+        # Avoid bare lowercase "(b) " or "b. " mid-sentence without parentheses/punctuation cues? Keep lowercase "(a)" when it's first.
+        return True
+
+    max_idx = max(present_idxs)
+    # Allow replacing an existing option (duplicate warning) or advancing 1..2 letters; reject huge forward jumps like D -> I
+    if idx > max_idx + 2:
+        return False
+    return True
 
 
 def is_garbled_text(text: str) -> bool:
@@ -378,25 +427,27 @@ def _detect_question_type(text: str, opts: dict[str, str], has_passage: bool) ->
         return "true_false"
     if "one or more" in low or "multiple correct" in low or "more than one" in low:
         return "multiple_correct"
-    if "____" in text or re.search(r"_{3,}", text) or "fill in the blank" in low or "fill in the blanks" in low or "[fill" in low:
-        return "fill_blank"
     present = sum(1 for v in opts.values() if v.strip())
-    if present == 0 and any(
-        kw in low
-        for kw in (
-            "integer",
-            "numerical",
-            "value of",
-            "find ",
-            "calculate",
-            "tita",
-            "type in the answer",
-            "type your answer",
-            "enter value",
-            "nearest integer",
-        )
-    ):
-        return "tita"
+    # Only infer fill_blank or tita when fewer than 2 real options exist (MCQs with blanks stay choice MCQs!)
+    if present < 2:
+        if "____" in text or re.search(r"_{3,}", text) or "fill in the blank" in low or "fill in the blanks" in low or "[fill" in low:
+            return "fill_blank"
+        if any(
+            kw in low
+            for kw in (
+                "integer",
+                "numerical",
+                "value of",
+                "find ",
+                "calculate",
+                "tita",
+                "type in the answer",
+                "type your answer",
+                "enter value",
+                "nearest integer",
+            )
+        ):
+            return "tita"
     return "single_correct"
 
 
@@ -543,6 +594,9 @@ def _parse_answer_lines(lines: list[str]) -> dict[int, str]:
 
     for raw in lines:
         line = normalize_text(raw)
+        if not line:
+            continue
+        line, _issues = _extract_format_issues(line)
         if not line:
             continue
         if len(line) <= 120:
@@ -871,7 +925,7 @@ def parse_format_v1_lines(
                         except ValueError:
                             tag_errors.append(f"Q{q_num} invalid Negative tag '{tag_val}'")
 
-                q_text = V1_TAG_RE.sub("", raw_rest).strip()
+                q_text, fmt_issues = _extract_format_issues(V1_TAG_RE.sub("", raw_rest).strip())
                 current_q = {
                     "number": q_num,
                     "subject": section,
@@ -883,6 +937,8 @@ def parse_format_v1_lines(
                     "text": q_text,
                     "options": {},
                     "dup_opts": set(),
+                    "opt_style": "alpha",
+                    "format_issues": fmt_issues,
                     "page_number": rec.get("page", 1),
                     "y0": rec.get("y0", 0.0),
                     "y1": rec.get("y1", 0.0),
@@ -891,22 +947,28 @@ def parse_format_v1_lines(
                 continue
 
             if current_q is not None:
-                if m := V1_OPTION_RE.match(line):
-                    opt_key = (m.group(1) or m.group(2)).upper()
-                    opt_val = m.group(3).strip()
-                    if opt_key in current_q["options"]:
-                        current_q["dup_opts"].add(opt_key)
-                    current_q["options"][opt_key] = opt_val
-                    current_opt = opt_key
-                    current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
+                clean_line, fmt_issues = _extract_format_issues(line)
+                if fmt_issues:
+                    current_q["format_issues"].extend(fmt_issues)
+                if not clean_line:
                     continue
+                if m := V1_OPTION_RE.match(clean_line):
+                    opt_key = (m.group(1) or m.group(2)).upper()
+                    if _is_plausible_alpha_option(current_q, opt_key, clean_line):
+                        opt_val = m.group(3).strip()
+                        if opt_key in current_q["options"]:
+                            current_q["dup_opts"].add(opt_key)
+                        current_q["options"][opt_key] = opt_val
+                        current_opt = opt_key
+                        current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
+                        continue
 
                 if current_opt is not None:
                     prev = current_q["options"].get(current_opt, "")
-                    current_q["options"][current_opt] = f"{prev}\n{line}".strip() if prev else line
+                    current_q["options"][current_opt] = f"{prev}\n{clean_line}".strip() if prev else clean_line
                 else:
                     prev = current_q["text"]
-                    current_q["text"] = f"{prev}\n{line}".strip() if prev else line
+                    current_q["text"] = f"{prev}\n{clean_line}".strip() if prev else clean_line
                 current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
 
         elif mode == "key":
@@ -953,6 +1015,15 @@ def parse_format_v1_lines(
 
     for q in questions:
         qn = q["number"]
+        q_text_clean, stem_issues = _extract_format_issues(q["text"])
+        q["text"] = q_text_clean
+        if stem_issues:
+            q.setdefault("format_issues", []).extend(stem_issues)
+        for ok in list(q["options"].keys()):
+            ok_clean, ok_issues = _extract_format_issues(q["options"][ok])
+            q["options"][ok] = ok_clean
+            if ok_issues:
+                q.setdefault("format_issues", []).extend(ok_issues)
         opts, opt_warnings, opt_issue = _normalize_option_dict(q["options"], q.get("dup_opts"))
         qtype = q.get("explicit_type") or _detect_question_type(q["text"], opts, False)
         if qtype == "single_correct" and not opts and qn in key_map:
@@ -1011,6 +1082,8 @@ def parse_format_v1_lines(
     if not sol_map:
         errors.append("Missing === SOLUTIONS === entries")
 
+    num_counts = Counter(q["number"] for q in questions)
+    seen_stems: dict[str, int] = {}
     normalized_qs: list[QuestionDict] = []
     for q in questions:
         qn = q["number"]
@@ -1031,6 +1104,25 @@ def parse_format_v1_lines(
             correct = typed_meta["correct_option"]
         explanation = sol_map[qn][1] if qn in sol_map else ""
         opt_issue = q["_opt_issue"] and (qtype in CHOICE_QTYPES)
+        q_warnings: list[str] = list(q["_warnings"]) if opt_issue else []
+        for fi in q.get("format_issues") or []:
+            if fi not in q_warnings:
+                q_warnings.append(fi)
+        dup_issue = False
+        stem_fp = re.sub(r"\W+", "", q["text"].lower())
+        if len(stem_fp) >= 24:
+            if stem_fp in seen_stems:
+                dup_issue = True
+                q_warnings.append(f"Possible duplicate of Q{seen_stems[stem_fp]} (matching question text).")
+            else:
+                seen_stems[stem_fp] = qn
+        if num_counts.get(qn, 0) > 1:
+            dup_issue = True
+            msg_dup = f"Duplicate question number Q{qn} in source PDF."
+            if msg_dup not in q_warnings:
+                q_warnings.append(msg_dup)
+        low_conf = bool(opt_issue or dup_issue or (q.get("format_issues") or []))
+        conf = 0.55 if (opt_issue or dup_issue) else (0.65 if low_conf else 1.0)
         normalized_qs.append(
             {
                 "number": qn,
@@ -1048,14 +1140,15 @@ def parse_format_v1_lines(
                 "difficulty": q["difficulty"],
                 "passage": None,
                 "passage_id": None,
-                "confidence": 1.0 if not opt_issue else 0.55,
+                "confidence": conf,
                 "image_path": None,
                 "page_image_path": None,
                 "page_thumb_path": None,
                 "is_snapshot": False,
                 "page_number": q["page_number"],
-                "low_confidence": opt_issue,
-                "warnings": q["_warnings"] if opt_issue else [],
+                "low_confidence": low_conf,
+                "warnings": q_warnings,
+                "parse_warnings": q_warnings,
             }
         )
 
@@ -1178,22 +1271,26 @@ class PdfImporter(BaseImporter):
         return lines_out, col_mode, garbled, used_ocr
 
     def _strip_repeated_headers_footers(self, pages_lines: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
-        """B2: Remove repeated top/bottom 8% headers/footers, NEVER removing option or question lines."""
+        """B2: Remove repeated top/bottom 8% headers/footers (including numbered footers like Page 1 of 13)."""
         if len(pages_lines) < 2:
             return pages_lines
+
+        def _edge_fp(txt: str) -> str:
+            return re.sub(r"\d+", "#", txt.lower()).strip()
+
         counts: Counter[str] = Counter()
         for page_recs in pages_lines:
             seen_on_page: set[str] = set()
             for rec in page_recs:
                 ph = rec.get("page_height", 800.0)
                 if rec["y0"] < ph * 0.08 or rec["y1"] > ph * 0.92:
-                    seen_on_page.add(rec["text"])
-            for txt in seen_on_page:
-                counts[txt] += 1
+                    seen_on_page.add(_edge_fp(rec["text"]))
+            for fp in seen_on_page:
+                counts[fp] += 1
 
         min_repeat = 2 if len(pages_lines) <= 4 else max(2, int(len(pages_lines) * 0.4))
-        repeated = {txt for txt, c in counts.items() if c >= min_repeat}
-        if not repeated:
+        repeated_fps = {fp for fp, c in counts.items() if c >= min_repeat}
+        if not repeated_fps:
             return pages_lines
 
         cleaned: list[list[dict[str, Any]]] = []
@@ -1209,8 +1306,10 @@ class PdfImporter(BaseImporter):
                     or NUM_OPT_LINE_RE.match(txt)
                     or V1_QUESTION_RE.match(txt)
                     or V1_OPTION_RE.match(txt)
+                    or ANSWER_KEY_HEADER_RE.match(txt)
+                    or V1_SOL_MARKER_RE.match(txt)
                 )
-                if in_edge and txt in repeated and not is_protected:
+                if in_edge and _edge_fp(txt) in repeated_fps and not is_protected:
                     continue
                 out.append(rec)
             cleaned.append(out)
@@ -1329,24 +1428,69 @@ class PdfImporter(BaseImporter):
         page_thumbs: list[str],
         diagrams_by_page: dict[int, list[dict[str, Any]]],
     ) -> tuple[list[QuestionDict], dict[str, Any]]:
-        """Parse non-V1 PDFs using fixed B1-B6 logic, shared passages, and bbox snapshots."""
+        """Parse non-V1 PDFs with section headers, Roman/sub-list guards, duplicate tracking, and bbox snapshots."""
         flat_lines = [rec for page_recs in pages_lines for rec in page_recs]
 
-        # Extract embedded answer key section if present
+        # Extract embedded answer key & optional === SOLUTIONS === sections if present
         embedded_key: dict[int, str] = {}
+        embedded_sols: dict[int, tuple[str, str]] = {}
         q_section_lines: list[dict[str, Any]] = []
-        in_key_section = False
+        section_mode = "questions"  # questions | key | solutions
         key_lines_buf: list[str] = []
+        sol_lines_buf: list[str] = []
         for rec in flat_lines:
-            if ANSWER_KEY_HEADER_RE.match(rec["text"]):
-                in_key_section = True
+            txt = rec["text"]
+            if ANSWER_KEY_HEADER_RE.match(txt):
+                section_mode = "key"
                 continue
-            if in_key_section:
-                key_lines_buf.append(rec["text"])
+            if V1_SOL_MARKER_RE.match(txt):
+                section_mode = "solutions"
+                continue
+            if section_mode == "key":
+                key_lines_buf.append(txt)
+            elif section_mode == "solutions":
+                sol_lines_buf.append(txt)
             else:
                 q_section_lines.append(rec)
         if key_lines_buf:
             embedded_key = _parse_answer_lines(key_lines_buf)
+        if sol_lines_buf:
+            cur_snum: int | None = None
+            cur_sans = ""
+            cur_slines: list[str] = []
+            for sraw in sol_lines_buf:
+                sline, _ = _extract_format_issues(sraw)
+                if not sline:
+                    continue
+                if sm := V1_SOL_LINE_RE.match(sline):
+                    if cur_snum is not None:
+                        embedded_sols[cur_snum] = (cur_sans, "\n".join(cur_slines).strip())
+                    cur_snum = int(sm.group(1))
+                    cur_sans = sm.group(2).strip()
+                    rest_s = (sm.group(3) or "").strip()
+                    cur_slines = [rest_s] if rest_s else []
+                elif cur_snum is not None:
+                    cur_slines.append(sline)
+            if cur_snum is not None:
+                embedded_sols[cur_snum] = (cur_sans, "\n".join(cur_slines).strip())
+
+        q_prefixed_count = sum(
+            1
+            for rec in q_section_lines
+            if re.match(r"^\s*(?:Q\.?\s*(?:No\.?)?|Question\s*(?:No\.?)?)\s*\d{1,3}(?:[:.)\-]|\s+[A-Za-z\"'(])", rec["text"], re.I)
+        )
+        prefer_q_prefix = q_prefixed_count >= 3
+
+        gen_exam_meta: dict[str, Any] = {
+            "title": None,
+            "type": "1h",
+            "total_questions": None,
+            "marks_correct": 4.0,
+            "marks_negative": 0.0,
+            "submit_unlock_minutes": None,
+        }
+        has_header_meta = False
+        current_subject = "General"
 
         questions: list[dict[str, Any]] = []
         current_q: dict[str, Any] | None = None
@@ -1391,8 +1535,49 @@ class PdfImporter(BaseImporter):
             current_opt = None
 
         for rec in q_section_lines:
-            line = rec["text"]
+            raw_line = rec["text"]
             pnum = rec["page"]
+
+            if current_q is None and not in_passage:
+                if V1_HEADER_FORMAT_RE.match(raw_line):
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_TITLE_RE.match(raw_line):
+                    gen_exam_meta["title"] = hm.group(1).strip()
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_EXAM_TYPE_RE.match(raw_line):
+                    gen_exam_meta["type"] = _map_exam_type(hm.group(1))
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_TOTAL_RE.match(raw_line):
+                    gen_exam_meta["total_questions"] = int(hm.group(1))
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_MARKS_RE.match(raw_line):
+                    gen_exam_meta["marks_correct"] = float(hm.group(1))
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_NEG_RE.match(raw_line):
+                    gen_exam_meta["marks_negative"] = float(hm.group(1))
+                    has_header_meta = True
+                    continue
+                if hm := V1_HEADER_SUBMIT_UNLOCK_RE.match(raw_line):
+                    gen_exam_meta["submit_unlock_minutes"] = max(0, int(hm.group(1)))
+                    has_header_meta = True
+                    continue
+
+            if sm := V1_SECTION_RE.match(raw_line):
+                _flush_passage()
+                _flush_q()
+                current_subject = sm.group(1).strip() or "General"
+                continue
+
+            line, line_fmt_issues = _extract_format_issues(raw_line)
+            if not line:
+                if line_fmt_issues and current_q is not None:
+                    current_q["format_issues"].extend(line_fmt_issues)
+                continue
 
             # B4: Strict PASSAGE_HEADER_RE
             if pm := PASSAGE_HEADER_RE.match(line):
@@ -1412,6 +1597,18 @@ class PdfImporter(BaseImporter):
             num_opt_m = NUM_OPT_LINE_RE.match(line)
             alpha_opt_m = ALPHA_OPT_LINE_RE.match(line)
 
+            if alpha_opt_m and current_q is not None:
+                cand_alpha_lbl = (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper()
+                if not _is_plausible_alpha_option(current_q, cand_alpha_lbl, line):
+                    alpha_opt_m = None
+
+            # Reject bare numbered stem lists ("1. Juncture", "2. Justice") inside a Q-prefixed paper
+            is_new_question = False
+            if qm and not alpha_opt_m:
+                explicit_q_prefix = bool(qm.group(1) or qm.group(2) or qm.group(3))
+                if not (prefer_q_prefix and current_q is not None and not explicit_q_prefix):
+                    is_new_question = True
+
             # B5: Disambiguate "2. ..." between numeric option vs new question
             treat_as_num_opt = False
             if num_opt_m and current_q is not None:
@@ -1419,7 +1616,7 @@ class PdfImporter(BaseImporter):
                 cand_label = _num_to_letter(raw_n)
                 if current_q["opt_style"] == "numeric":
                     if (
-                        qm
+                        is_new_question
                         and len(current_q["options"]) >= 2
                         and cand_label in current_q["options"]
                         and int(raw_n) == current_q["number"] + 1
@@ -1427,18 +1624,49 @@ class PdfImporter(BaseImporter):
                         treat_as_num_opt = False
                     else:
                         treat_as_num_opt = True
+                elif prefer_q_prefix and not is_new_question:
+                    treat_as_num_opt = False
                 elif current_q["opt_style"] is None and not qm:
                     treat_as_num_opt = True
                 elif current_q["opt_style"] is None and raw_n == "1" and not current_q["options"]:
-                    # Only if question already had text and starts option 1
                     treat_as_num_opt = True
 
-            if qm and not alpha_opt_m and not treat_as_num_opt:
+            if is_new_question and not treat_as_num_opt:
                 _flush_passage()
                 _flush_q()
                 q_num_str = next((g for g in qm.groups()[:5] if g is not None), None)
                 q_num = int(q_num_str) if q_num_str else (len(questions) + 1)
-                q_text = (qm.group(6) or "").strip()
+                raw_q_rest = (qm.group(6) or "").strip()
+
+                q_topic = "General"
+                q_diff = None
+                q_explicit_type = None
+                q_mc = None
+                q_mn = None
+                for tm in V1_TAG_RE.finditer(raw_q_rest):
+                    tk = tm.group(1).lower()
+                    tv = tm.group(2).strip()
+                    if tk == "topic" and tv:
+                        q_topic = tv
+                    elif tk == "difficulty" and tv.title() in {"Easy", "Medium", "Hard"}:
+                        q_diff = tv.title()
+                    elif tk == "type":
+                        q_explicit_type = V1_TYPE_ALIAS_MAP.get(tv.lower().replace("-", "_").replace(" ", "_"))
+                    elif tk == "marks":
+                        try:
+                            val_m = float(tv)
+                            if val_m >= 0:
+                                q_mc = val_m
+                        except ValueError:
+                            pass
+                    elif tk == "negative":
+                        try:
+                            val_n = float(tv)
+                            if val_n >= 0:
+                                q_mn = val_n
+                        except ValueError:
+                            pass
+                q_text = V1_TAG_RE.sub("", raw_q_rest).strip()
 
                 p_txt = None
                 p_id = None
@@ -1451,10 +1679,17 @@ class PdfImporter(BaseImporter):
 
                 current_q = {
                     "number": q_num,
+                    "subject": current_subject,
+                    "topic": q_topic,
+                    "difficulty": q_diff,
+                    "explicit_type": q_explicit_type,
+                    "marks_correct": q_mc,
+                    "marks_negative": q_mn,
                     "text": q_text,
                     "options": {},
                     "dup_opts": set(),
                     "opt_style": None,
+                    "format_issues": list(line_fmt_issues),
                     "passage": p_txt,
                     "passage_id": p_id,
                     "page_number": pnum,
@@ -1470,6 +1705,8 @@ class PdfImporter(BaseImporter):
 
             if current_q is not None:
                 current_q["recs"].append(rec)
+                if line_fmt_issues:
+                    current_q["format_issues"].extend(line_fmt_issues)
                 if (
                     alpha_opt_m
                     and current_q["opt_style"] == "numeric"
@@ -1478,8 +1715,13 @@ class PdfImporter(BaseImporter):
                     _restore_numbered_list_to_question()
                 # Check inline options first
                 inline = _split_inline_options(line, expected_style=current_q["opt_style"])
-                if inline:
+                if inline and any(
+                    _is_plausible_alpha_option(current_q, lbl, line) if st == "alpha" else True
+                    for st, lbl, _ in inline
+                ):
                     for style, label, val in inline:
+                        if style == "alpha" and not _is_plausible_alpha_option(current_q, label, line):
+                            continue
                         if current_q["opt_style"] is None:
                             current_q["opt_style"] = style
                         if label in current_q["options"]:
@@ -1530,10 +1772,21 @@ class PdfImporter(BaseImporter):
             except Exception:
                 pass
 
+        num_counts = Counter(q["number"] for q in questions)
+        seen_stems: dict[str, int] = {}
         out_questions: list[QuestionDict] = []
         for q in questions:
             pnum = q["page_number"]
             page_obj = doc[pnum - 1]
+            q_text_clean, stem_issues = _extract_format_issues(q["text"])
+            q["text"] = q_text_clean
+            if stem_issues:
+                q.setdefault("format_issues", []).extend(stem_issues)
+            for ok in list(q["options"].keys()):
+                ok_clean, ok_issues = _extract_format_issues(q["options"][ok])
+                q["options"][ok] = ok_clean
+                if ok_issues:
+                    q.setdefault("format_issues", []).extend(ok_issues)
             opts, opt_warnings, opt_issue = _normalize_option_dict(q["options"], q.get("dup_opts"))
             warnings: list[str] = []
             is_snap = False
@@ -1555,8 +1808,8 @@ class PdfImporter(BaseImporter):
                 warnings.append("Garbled or unreadable font encoding detected; captured visual snapshot.")
                 image_path = self._render_question_bbox_snapshot(page_obj, q["recs"], q["number"], pnum)
 
-            qtype = _detect_question_type(q["text"], opts, bool(q["passage"]))
-            raw_ans = embedded_key.get(q["number"])
+            qtype = q.get("explicit_type") or _detect_question_type(q["text"], opts, bool(q["passage"]))
+            raw_ans = embedded_key.get(q["number"]) or (embedded_sols[q["number"]][0] if q["number"] in embedded_sols else None)
             if qtype == "single_correct" and not opts and raw_ans:
                 if not re.match(r"^[A-Ja-j](?:\s*,\s*[A-Ja-j])*$", raw_ans.strip()):
                     qtype = "tita"
@@ -1564,13 +1817,31 @@ class PdfImporter(BaseImporter):
                 opts = {"A": "True", "B": "False"}
                 opt_warnings, opt_issue = [], False
 
+            conf = 1.0
             if is_snap:
                 conf = 0.5
             elif qtype in CHOICE_QTYPES and opt_issue:
                 conf = 0.55
                 warnings.extend(opt_warnings)
-            else:
-                conf = 1.0
+
+            for fi in q.get("format_issues") or []:
+                if fi not in warnings:
+                    warnings.append(fi)
+                conf = min(conf, 0.55 if any(k in fi.lower() for k in ("missing", "obscured", "truncated", "duplicate")) else 0.65)
+
+            stem_fp = re.sub(r"\W+", "", q["text"].lower())
+            if len(stem_fp) >= 24:
+                if stem_fp in seen_stems:
+                    warnings.append(f"Possible duplicate of Q{seen_stems[stem_fp]} (matching question text).")
+                    conf = min(conf, 0.55)
+                else:
+                    seen_stems[stem_fp] = q["number"]
+
+            if num_counts.get(q["number"], 0) > 1:
+                dup_msg = f"Duplicate question number Q{q['number']} in source PDF."
+                if dup_msg not in warnings:
+                    warnings.append(dup_msg)
+                conf = min(conf, 0.6)
 
             opt_style = "numeric" if q.get("opt_style") == "numeric" else "alpha"
             if qtype in CHOICE_QTYPES:
@@ -1591,6 +1862,7 @@ class PdfImporter(BaseImporter):
                 typed_meta = _build_typed_metadata(qtype, q["text"], raw_ans)
                 norm_ans = typed_meta["correct_option"]
 
+            explanation = embedded_sols[q["number"]][1] if q["number"] in embedded_sols else ""
             out_questions.append(
                 {
                     "number": q["number"],
@@ -1600,10 +1872,12 @@ class PdfImporter(BaseImporter):
                     "option_label_style": opt_style,
                     "correct_option": norm_ans,
                     **typed_meta,
-                    "explanation": "",
-                    "subject": "General",
-                    "topic": "General",
-                    "difficulty": None,
+                    "marks_correct": q.get("marks_correct"),
+                    "marks_negative": q.get("marks_negative"),
+                    "explanation": explanation,
+                    "subject": q.get("subject", "General"),
+                    "topic": q.get("topic", "General"),
+                    "difficulty": q.get("difficulty"),
                     "passage": q["passage"],
                     "passage_id": q["passage_id"],
                     "confidence": conf,
@@ -1614,6 +1888,7 @@ class PdfImporter(BaseImporter):
                     "page_number": pnum,
                     "low_confidence": conf < 0.7,
                     "warnings": warnings,
+                    "parse_warnings": warnings,
                 }
             )
 
@@ -1643,14 +1918,16 @@ class PdfImporter(BaseImporter):
                         "page_number": pnum,
                         "low_confidence": True,
                         "warnings": ["No extractable text found; captured visual snapshot."],
+                        "parse_warnings": ["No extractable text found; captured visual snapshot."],
                     }
                 )
 
         meta = {
             "format": "generic",
-            "exam_meta": None,
+            "exam_meta": gen_exam_meta if has_header_meta else None,
             "validation_banner": None,
             "has_answer_key": bool(embedded_key),
+            "has_solutions": bool(embedded_sols),
         }
         return out_questions, meta
 

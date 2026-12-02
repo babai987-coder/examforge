@@ -92,9 +92,9 @@ def test_10_pdf_parser_corpus(tmp_path):
     _build_text_pdf(p7, [[(45, 50, "1. True or False: The Earth orbits the Sun."), (45, 68, "A) True  B) False  C) N/A  D) Unknown")]])
     corpus.append(("07_true_false", p7, 1, "true_false"))
 
-    # 8. Fill in the blank
+    # 8. Fill in the blank (typed blank without choice options)
     p8 = tmp_path / "08_fill_blank.pdf"
-    _build_text_pdf(p8, [[(45, 50, "1. The chemical formula for water is ____."), (45, 68, "A) H2O  B) CO2  C) NaCl  D) O2")]])
+    _build_text_pdf(p8, [[(45, 50, "1. The chemical formula for water is ____.")]])
     corpus.append(("08_fill_blank", p8, 1, "fill_blank"))
 
     # 9. Numerical question

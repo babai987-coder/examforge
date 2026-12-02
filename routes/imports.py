@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import uuid
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request, send_file
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
@@ -26,6 +27,7 @@ from schemas import (
 from services.hosting import compute_total_upload_bytes
 from services.importers.markdown_importer import parse_markdown
 from services.importers.pdf_importer import MAX_PDF_PAGES, PdfImporter, crop_page_region
+from services.sample_pdf import build_sample_v1_1_pdf_bytes, get_generator_prompt_text
 from services.job_manager import (
     compute_sha256,
     get_job_for_user,
@@ -273,6 +275,34 @@ def reparse_import_page():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify({"questions": questions, "page_number": body.page_number, "mode": body.mode})
+
+
+@bp.get("/api/import/sample-pdf")
+@login_required
+def download_sample_pdf():
+    """Download the structured Format V1.1 all-types reference and sample exam PDF."""
+    pdf_bytes = build_sample_v1_1_pdf_bytes()
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name="ExamForge_Sample_V1_1_All_Types.pdf",
+    )
+
+
+@bp.get("/api/import/generator-prompt")
+@login_required
+def download_generator_prompt():
+    """Download the AI formatter prompt matching ExamForge Format V1.1."""
+    return Response(
+        get_generator_prompt_text(),
+        mimetype="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="ExamForge_AI_Formatter_Prompt_V1_1.txt"',
+            "Cache-Control": "no-store",
+        },
+    )
+
 
 # ------------------------------------------------------------------
 # Exams CRUD (SQL Aggregate Subqueries — Zero N+1) + Demo + Trash

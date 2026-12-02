@@ -54,12 +54,27 @@ const ExamRunnerView = {
           <div class="col-lg-8">
             <div class="ef-card" v-if="currentQ" ref="questionCardRef">
               <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
                   <span class="badge ef-badge-accent fs-6">Question {{ currentQ.number }}</span>
                   <span class="badge bg-secondary-subtle text-body">{{ currentQ.subject }} · {{ currentQ.topic }}</span>
+                  <span
+                    v-if="currentQ.low_confidence"
+                    class="badge ef-badge-warn"
+                    aria-label="Parsed in low confidence"
+                    :title="(currentQ.parse_warnings && currentQ.parse_warnings.length) ? currentQ.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
+                  ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
                 </div>
                 <div class="small text-muted">
                   {{ questionMarksText(currentQ) }}
+                </div>
+              </div>
+
+              <div v-if="currentQ.low_confidence" class="p-2 px-3 rounded mb-3 small border d-flex align-items-start gap-2 ef-lowconf-note" role="note">
+                <i class="bi bi-exclamation-triangle-fill mt-1 flex-shrink-0" aria-hidden="true"></i>
+                <div>
+                  <strong>Parsed in Low Confidence:</strong>
+                  <span v-if="currentQ.parse_warnings && currentQ.parse_warnings.length">{{ currentQ.parse_warnings.join(' · ') }}</span>
+                  <span v-else>Kept as-is from source PDF; verify question and options carefully.</span>
                 </div>
               </div>
 
@@ -105,6 +120,9 @@ const ExamRunnerView = {
                 </div>
               </div>
               <div v-else :key="'opts-' + currentQ.id" :class="displayedOptions.length >= 6 ? 'row g-3 mb-4 ef-options-grid-2col' : 'd-flex flex-column gap-3 mb-4'">
+                <div v-if="displayedOptions.length === 0" class="p-3 rounded border small ef-lowconf-note">
+                  No choice options were extracted for this low-confidence question.
+                </div>
                 <div v-for="item in displayedOptions" :key="item.canonicalKey" :class="displayedOptions.length >= 6 ? 'col-12 col-md-6' : ''">
                   <button
                     type="button"
@@ -154,11 +172,13 @@ const ExamRunnerView = {
                   type="button"
                   class="ef-q-btn"
                   :class="[responses[q.id]?.status || 'not_visited', { current: idx === currentIdx }]"
-                  :aria-label="'Question ' + (idx + 1) + ', ' + paletteStateText(q.id)"
+                  :aria-label="'Question ' + (idx + 1) + ', ' + paletteStateText(q.id) + (q.low_confidence ? ', low confidence' : '')"
+                  :title="q.low_confidence ? 'Parsed in low confidence' : undefined"
                   @click="goTo(idx)"
                 >
                   <span>{{ idx + 1 }}</span>
                   <i v-if="paletteIcon(q.id)" :class="paletteIcon(q.id)" style="font-size: 0.6rem; margin-left: 1px;" aria-hidden="true"></i>
+                  <i v-if="q.low_confidence" class="bi bi-exclamation-triangle-fill ef-q-lowconf-icon" aria-hidden="true"></i>
                 </button>
               </div>
               <div class="row g-2 small text-muted">
@@ -166,6 +186,9 @@ const ExamRunnerView = {
                 <div class="col-6"><span class="badge bg-danger me-1">&nbsp;</span>Not Answered ({{ counts.not_answered }})</div>
                 <div class="col-6"><span class="badge bg-warning me-1">&nbsp;</span>Marked ({{ counts.marked }})</div>
                 <div class="col-6"><span class="badge bg-secondary me-1">&nbsp;</span>Not Visited ({{ counts.not_visited }})</div>
+                <div class="col-12 mt-1" v-if="lowConfQuestionCount > 0">
+                  <span class="badge ef-badge-warn me-1"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i></span>Low Confidence ({{ lowConfQuestionCount }})
+                </div>
               </div>
               <div class="mt-3 pt-2 border-top small text-muted d-flex justify-content-between">
                 <span>Auto-submits when timer ends</span>
@@ -250,6 +273,7 @@ const ExamRunnerView = {
     let pendingTypedQid = null;
 
     const currentQ = computed(() => questions.value[currentIdx.value] || null);
+    const lowConfQuestionCount = computed(() => questions.value.filter((q) => q.low_confidence).length);
     const currentResp = computed(() => (currentQ.value ? responses[currentQ.value.id] : {}));
     const isCurrentTyped = computed(() => Boolean(currentQ.value && TYPED_QTYPES.has(currentQ.value.question_type)));
     const blankIndices = computed(() => {
@@ -857,6 +881,7 @@ const ExamRunnerView = {
       responses,
       currentIdx,
       currentQ,
+      lowConfQuestionCount,
       currentResp,
       isCurrentTyped,
       blankIndices,

@@ -84,6 +84,11 @@ const ErrorNotebookView = {
               <span class="badge ef-badge-accent">{{ err.exam_type }}</span>
               <span class="fw-semibold small">{{ err.exam_title }}</span>
               <span class="badge bg-secondary-subtle text-body">{{ err.question?.subject }} · {{ err.question?.topic }}</span>
+              <span
+                v-if="err.question?.low_confidence"
+                class="badge ef-badge-warn"
+                :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
+              ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
             </div>
             <div class="d-flex align-items-center gap-2 no-print">
               <select :aria-label="'Reason tag for Q' + (err.question?.number || '')" class="form-select form-select-sm" style="width: auto;" v-model="err.reason_tag" @change="updateEntry(err)">

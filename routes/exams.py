@@ -116,9 +116,11 @@ def publish_exam():
             difficulty=(qd.difficulty or "").strip() or None,
             passage=(qd.passage or "").strip() or None,
             confidence=qd.confidence,
+            low_confidence=(bool(qd.low_confidence) if qd.low_confidence is not None else float(qd.confidence or 1.0) < 0.7),
         )
         q.options = normalized_opts
         q.accepted_answers = qd.accepted_answers or []
+        q.parse_warnings = [str(w).strip()[:300] for w in (qd.parse_warnings or []) if str(w).strip()][:30]
         db.session.add(q)
         db.session.flush()
 
@@ -577,6 +579,10 @@ def update_question(question_id: int):
         q.subject = body.subject.strip() or "General"
     if body.topic is not None:
         q.topic = body.topic.strip() or "General"
+    if body.low_confidence is not None:
+        q.low_confidence = bool(body.low_confidence)
+    if body.parse_warnings is not None:
+        q.parse_warnings = [str(w).strip()[:300] for w in body.parse_warnings if str(w).strip()][:30]
     if body.note is not None:
         if q.note_rel:
             q.note_rel.text = body.note

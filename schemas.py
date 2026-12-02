@@ -26,8 +26,9 @@ def validate_choice_options(
     options: dict[str, Any],
     is_snapshot: bool = False,
     question_number: int | None = None,
+    allow_low_confidence: bool = False,
 ) -> dict[str, str]:
-    """Validate choice options: keys ^[A-J]$, contiguous from A, count 2..10, non-empty unless snapshot."""
+    """Validate choice options: keys ^[A-J]$, contiguous from A, count 2..10, non-empty unless snapshot or kept low-confidence."""
     if not isinstance(options, dict):
         raise ValueError("Options must be an object mapping option letters A-J to text.")
     prefix = f"Question {question_number} " if question_number is not None else "Question "
@@ -40,10 +41,15 @@ def validate_choice_options(
             raise ValueError(f"{prefix}has duplicate option key '{key}'.")
         cleaned[key] = str(v or "").strip()
 
-    if is_snapshot and len(cleaned) == 0:
+    if (is_snapshot or allow_low_confidence) and len(cleaned) == 0:
         return {}
 
     keys = sorted(cleaned.keys(), key=OPTION_LETTERS.index)
+    if allow_low_confidence:
+        if len(keys) > 10:
+            raise ValueError(f"{prefix}cannot have more than 10 options (got {len(keys)}).")
+        return {k: cleaned[k] for k in keys}
+
     if len(keys) < 2 or len(keys) > 10:
         raise ValueError(f"{prefix}must have between 2 and 10 options (got {len(keys)}).")
 
@@ -187,6 +193,8 @@ class QuestionInput(BaseModel):
     difficulty: str | None = Field(default=None, max_length=20)
     passage: str | None = Field(default=None, max_length=20000)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    low_confidence: bool | None = None
+    parse_warnings: list[str] = Field(default_factory=list, max_length=30)
     image_path: str | None = Field(default=None, max_length=255)
     page_image_path: str | None = Field(default=None, max_length=255)
     is_snapshot: bool = False
@@ -203,6 +211,7 @@ class QuestionInput(BaseModel):
                 self.options,
                 is_snapshot=self.is_snapshot,
                 question_number=self.number,
+                allow_low_confidence=bool(self.low_confidence),
             )
             self.answer_kind = self.answer_kind or "text"
             self.accepted_answers = []
@@ -366,6 +375,8 @@ class UpdateQuestionSchema(BaseModel):
     subject: str | None = Field(default=None, max_length=100)
     topic: str | None = Field(default=None, max_length=100)
     note: str | None = Field(default=None, max_length=10000)
+    low_confidence: bool | None = None
+    parse_warnings: list[str] | None = Field(default=None, max_length=30)
 
     @field_validator("correct_option")
     @classmethod

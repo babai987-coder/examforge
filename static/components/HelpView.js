@@ -4,7 +4,7 @@ const HelpView = {
   template: `
     <div>
       <div class="mb-4">
-        <h2 class="mb-1">How to Use ExamForge</h2>
+        <h1 class="h2 mb-1">How to Use ExamForge</h1>
         <p class="text-muted mb-0">A simple 4-step guide to turning any question PDF into a timed mock test.</p>
       </div>
 
@@ -13,7 +13,7 @@ const HelpView = {
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">1</span>
-              <h5 class="mb-0">Upload Your Question PDF</h5>
+              <h2 class="h5 mb-0">Upload Your Question PDF</h2>
             </div>
             <p class="small text-muted mb-0">
               Open <strong>Take Test</strong>, pick <strong>1 Hour</strong>, <strong>2 Hour</strong>, or <strong>3 Hour</strong>, and tap or drag your PDF file. ExamForge reads the questions automatically and shows them side-by-side with the original PDF page so you can fix anything before starting.
@@ -25,7 +25,7 @@ const HelpView = {
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">2</span>
-              <h5 class="mb-0">Take the Timed Test</h5>
+              <h2 class="h5 mb-0">Take the Timed Test</h2>
             </div>
             <p class="small text-muted mb-0">
               Tap an option card to answer, or mark tricky questions for later review. Your progress saves automatically every 5 seconds. The timer runs until time is up and then moves your test to <strong>Answers &amp; Solutions</strong>.
@@ -37,7 +37,7 @@ const HelpView = {
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">3</span>
-              <h5 class="mb-0">Check Answers &amp; Solutions</h5>
+              <h2 class="h5 mb-0">Check Answers &amp; Solutions</h2>
             </div>
             <p class="small text-muted mb-0">
               Open <strong>Answers &amp; Solutions</strong> after your test finishes. Upload the Answer Key PDF (or tap the Manual Key Grid) and Solutions PDF to see your score, explanations, and add personal notes.
@@ -49,7 +49,7 @@ const HelpView = {
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">4</span>
-              <h5 class="mb-0">Master Your Mistakes</h5>
+              <h2 class="h5 mb-0">Master Your Mistakes</h2>
             </div>
             <p class="small text-muted mb-0">
               Every wrong or skipped question goes automatically into <strong>Error Analysis</strong>. Tag why you missed it, use <strong>Retry Mode</strong> to practice only your mistakes, or export a clean printable PDF.
@@ -57,7 +57,71 @@ const HelpView = {
           </div>
         </div>
       </div>
+
+      <div class="ef-card mt-4" id="formatTemplateHelpCard">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+          <div>
+            <h2 class="h5 mb-1"><i class="bi bi-file-earmark-richtext me-2" aria-hidden="true"></i>Structured PDF Template &amp; AI Prompt (Format V1.1)</h2>
+            <p class="small text-muted mb-2">
+              Generating a question paper with ChatGPT, Claude, or Gemini? Download the sample Format V1.1 PDF and AI prompt below so your paper includes clean tags and sections for Single MCQ, Multiple Correct (MSQ), True/False, Assertion-Reason, Match the Following, TITA, Numerical Tolerance (<code>±</code>), Multi-Blank Fill-in-the-Blank (<code>;;</code>), Answer Keys, and Solutions.
+            </p>
+            <p class="small text-muted mb-0">
+              You can also upload the downloaded sample PDF directly under <strong>Take Test</strong> to preview every question type end-to-end.
+            </p>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <a
+              id="helpDownloadSamplePdfBtn"
+              class="btn btn-ef-primary btn-sm"
+              href="/api/import/sample-pdf"
+              download="ExamForge_Sample_V1_1_All_Types.pdf"
+            >
+              <i class="bi bi-download me-1" aria-hidden="true"></i>Download Sample PDF (V1.1)
+            </a>
+            <a
+              id="helpDownloadAiPromptBtn"
+              class="btn btn-outline-secondary btn-sm"
+              href="/api/import/generator-prompt"
+              download="ExamForge_AI_Formatter_Prompt_V1_1.txt"
+            >
+              <i class="bi bi-robot me-1" aria-hidden="true"></i>Download AI Prompt
+            </a>
+            <button
+              type="button"
+              id="helpCopyAiPromptBtn"
+              class="btn btn-outline-secondary btn-sm"
+              @click="copyAiPrompt"
+              :disabled="copying"
+            >
+              <i class="bi bi-clipboard me-1" aria-hidden="true"></i>{{ copying ? 'Copying...' : 'Copy AI Prompt' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
+  setup() {
+    const { ref } = Vue;
+    const copying = ref(false);
+
+    async function copyAiPrompt() {
+      copying.value = true;
+      try {
+        const res = await fetch("/api/import/generator-prompt", { credentials: "same-origin" });
+        if (!res.ok) throw new Error("Failed to load prompt");
+        const txt = await res.text();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+        }
+        store.toast("AI formatter prompt copied to clipboard!", "success");
+      } catch (err) {
+        store.toast(err.message || "Could not copy prompt.", "error");
+      } finally {
+        copying.value = false;
+      }
+    }
+
+    return { copying, copyAiPrompt };
+  },
 };
 

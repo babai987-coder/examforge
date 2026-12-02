@@ -77,9 +77,14 @@ const SolutionsView = {
         <div ref="listRef" class="d-flex flex-column gap-3">
           <div v-for="q in filteredQuestions" :key="q.id" class="ef-card">
             <div class="d-flex justify-content-between align-items-center mb-2">
-              <div class="d-flex align-items-center gap-2">
+              <div class="d-flex flex-wrap align-items-center gap-2">
                 <span class="badge ef-badge-accent">Q{{ q.number }}</span>
                 <span class="badge" :class="statusChipClass(q)">{{ statusLabel(q) }}</span>
+                <span
+                  v-if="q.low_confidence"
+                  class="badge ef-badge-warn"
+                  :title="(q.parse_warnings && q.parse_warnings.length) ? q.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
+                ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
                 <span class="small text-muted"><i class="bi bi-clock me-1"></i>{{ q.response?.time_spent_sec || 0 }}s</span>
               </div>
               <button class="btn btn-sm btn-link p-0 text-decoration-none" @click="toggleStar(q)" title="Star question">

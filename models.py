@@ -192,6 +192,8 @@ class Question(db.Model):
     difficulty = db.Column(db.String(20), nullable=True, index=True)
     passage = db.Column(db.Text, nullable=True)
     confidence = db.Column(db.Float, nullable=False, default=1.0)
+    low_confidence = db.Column(db.Boolean, nullable=False, default=False)
+    parse_warnings_json = db.Column(db.Text, nullable=False, default="[]")
     starred = db.Column(db.Boolean, nullable=False, default=False)
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
 
@@ -241,6 +243,21 @@ class Question(db.Model):
     @audit_log.setter
     def audit_log(self, value: list[dict] | None) -> None:
         self.audit_log_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
+    def parse_warnings(self) -> list[str]:
+        try:
+            parsed = json.loads(self.parse_warnings_json or "[]")
+            if isinstance(parsed, list):
+                return [str(w) for w in parsed if str(w).strip()]
+            return []
+        except (ValueError, TypeError):
+            return []
+
+    @parse_warnings.setter
+    def parse_warnings(self, value: list[str] | None) -> None:
+        cleaned = [str(w).strip() for w in (value or []) if str(w).strip()]
+        self.parse_warnings_json = json.dumps(cleaned, ensure_ascii=False)
 
     @property
     def option_count(self) -> int:
@@ -295,6 +312,8 @@ class Question(db.Model):
             "difficulty": self.difficulty,
             "passage": self.passage,
             "confidence": round(float(self.confidence or 0.0), 2),
+            "low_confidence": bool(self.low_confidence),
+            "parse_warnings": self.parse_warnings,
             "starred": bool(self.starred),
             "note": note_txt,
         }

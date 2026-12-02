@@ -40,7 +40,7 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "46f48c5f8dca"
+BACKUP_SCHEMA_REVISION = "1852ef034c16"
 
 
 @bp.get("/api/backup/export")
@@ -244,9 +244,17 @@ def import_backup():
                 subject=str(qd.get("subject", "General"))[:100],
                 topic=str(qd.get("topic", "General"))[:100],
                 confidence=float(qd.get("confidence", 1.0)),
+                low_confidence=(
+                    bool(qd.get("low_confidence"))
+                    if qd.get("low_confidence") is not None
+                    else float(qd.get("confidence", 1.0)) < 0.7
+                ),
                 starred=bool(qd.get("starred", False)),
             )
             q.options = qd.get("options") or {}
+            pw_list = qd.get("parse_warnings")
+            if isinstance(pw_list, list):
+                q.parse_warnings = [str(w).strip()[:300] for w in pw_list if str(w).strip()][:30]
             acc = qd.get("accepted_answers")
             if isinstance(acc, list) and acc:
                 q.accepted_answers = acc

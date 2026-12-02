@@ -25,22 +25,70 @@ const TakeTestView = {
       <div v-if="reviewDraft" class="ef-card mb-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
           <div>
-            <h2 class="h4 mb-0">Review &amp; Fix Extracted Questions</h2>
-            <small class="text-muted">Verify options, crop diagrams/snapshots, or tag subjects before publishing.</small>
+            <h2 class="h4 mb-0">
+              {{ reviewStage === 'triage' ? 'Step 1 of 2: Review Low-Confidence Questions' : 'Review &amp; Fix Extracted Questions' }}
+            </h2>
+            <small class="text-muted" v-if="reviewStage === 'triage'">
+              Showing only flagged questions first ({{ pendingTriageCount }} pending · {{ fixedTriageCount }} fixed · {{ keptAsIsCount }} kept as-is). Fix, delete, or keep them as-is before the full preview.
+            </small>
+            <small class="text-muted" v-else>Verify options, crop diagrams/snapshots, or tag subjects before publishing.</small>
           </div>
-          <div class="d-flex gap-2">
-            <button v-if="reviewDraft.source === 'pdf' && reviewDraft.job_id" class="btn btn-outline-warning btn-sm" @click="reparseFresh" :disabled="uploading">
-              <i class="bi bi-arrow-repeat me-1"></i>{{ uploading ? 'Re-parsing...' : 'Reparse PDF (skip cache)' }}
-            </button>
-            <button class="btn btn-outline-secondary btn-sm" @click="reviewDraft = null">Cancel</button>
-            <button class="btn btn-ef-primary btn-sm" @click="publishExam" :disabled="publishing">
-              <i class="bi bi-check-lg me-1"></i>{{ publishing ? 'Publishing...' : 'Publish Test (' + reviewDraft.questions.length + ' Qs)' }}
-            </button>
+          <div class="d-flex flex-wrap gap-2">
+            <button
+              v-if="duplicateNumberSet.size > 0"
+              type="button"
+              id="autoRenumberBtn"
+              class="btn btn-outline-primary btn-sm"
+              @click="autoRenumberDuplicates"
+            ><i class="bi bi-list-ol me-1"></i>Auto-Fix Duplicate #s</button>
+            <template v-if="reviewStage === 'triage'">
+              <button
+                type="button"
+                id="takeAllAsIsBtn"
+                class="btn btn-ef-warn btn-sm"
+                @click="keepAllLowConfAsIs"
+              ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Take All As-Is &amp; Continue</button>
+              <button
+                v-if="pendingTriageCount === 0"
+                type="button"
+                id="continueFullReviewBtn"
+                class="btn btn-ef-primary btn-sm"
+                @click="reviewStage = 'full'"
+              >Continue to Full Review</button>
+              <button class="btn btn-outline-secondary btn-sm" @click="reviewDraft = null">Cancel</button>
+            </template>
+            <template v-else>
+              <button
+                v-if="hadInitialLowConf || lowConfCount > 0"
+                type="button"
+                id="backToTriageBtn"
+                class="btn btn-outline-secondary btn-sm"
+                @click="backToTriage"
+              ><i class="bi bi-funnel me-1"></i>Low-Conf Triage ({{ lowConfCount }})</button>
+              <button v-if="reviewDraft.source === 'pdf' && reviewDraft.job_id" class="btn btn-outline-warning btn-sm" @click="reparseFresh" :disabled="uploading">
+                <i class="bi bi-arrow-repeat me-1"></i>{{ uploading ? 'Re-parsing...' : 'Reparse PDF (skip cache)' }}
+              </button>
+              <button class="btn btn-outline-secondary btn-sm" @click="reviewDraft = null">Cancel</button>
+              <button class="btn btn-ef-primary btn-sm" @click="publishExam" :disabled="publishing">
+                <i class="bi bi-check-lg me-1"></i>{{ publishing ? 'Publishing...' : 'Publish Test (' + reviewDraft.questions.length + ' Qs)' }}
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <div v-if="reviewStage === 'triage'" id="lowConfTriageBanner" class="p-3 rounded border mb-3 ef-lowconf-note small" role="region" aria-label="Low-confidence triage summary">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+              <strong>{{ triageQuestions.length }} flagged question(s) need triage first</strong> out of {{ reviewDraft.questions.length }} parsed.
+              Questions kept with <em>Take As-Is</em> remain in the test with a low-confidence warning badge.
+            </div>
+            <span class="badge ef-badge-warn">{{ pendingTriageCount }} pending</span>
           </div>
         </div>
 
         <!-- Validation Report Banner -->
-        <div v-if="reviewDraft.validation_banner || reviewDraft.validation_report" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || (reviewDraft.validation_banner && !['Format V1 verified', 'Format V1.1 verified'].includes(reviewDraft.validation_banner))) ? 'alert-warning' : 'alert-info'">
+        <div v-else-if="reviewDraft.validation_banner || reviewDraft.validation_report" class="alert py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2" :class="(reviewDraft.validation_report?.duplicate_numbers?.length || reviewDraft.validation_report?.missing_numbers?.length || (reviewDraft.validation_banner && !['Format V1 verified', 'Format V1.1 verified'].includes(reviewDraft.validation_banner))) ? 'alert-warning' : 'alert-info'">
           <div>
             <i class="bi bi-clipboard-check me-1"></i>
             <strong>{{ reviewDraft.validation_banner || reviewDraft.validation_report?.summary_banner || ('Parsed ' + reviewDraft.questions.length + ' questions') }}</strong>
@@ -59,7 +107,7 @@ const TakeTestView = {
         </div>
 
         <!-- Exam Settings Row -->
-        <div class="row g-2 mb-3">
+        <div v-if="reviewStage === 'full'" class="row g-2 mb-3">
           <div class="col-md-3">
             <label for="reviewExamTitle" class="form-label small fw-semibold">Test Title</label>
             <input id="reviewExamTitle" type="text" class="form-control form-control-sm" v-model="reviewDraft.title" />
@@ -161,8 +209,11 @@ const TakeTestView = {
 
           <div class="col-lg-7" style="max-height: 650px; overflow-y: auto;">
             <div class="d-flex justify-content-between align-items-center mb-2">
-              <span class="small text-muted">{{ lowConfCount }} low-confidence questions flagged</span>
-              <div class="d-flex gap-2">
+              <span class="small text-muted">
+                <template v-if="reviewStage === 'triage'">Showing {{ displayedReviewItems.length }} low-confidence item(s) ({{ pendingTriageCount }} pending)</template>
+                <template v-else>{{ lowConfCount }} low-confidence questions flagged (of {{ reviewDraft.questions.length }} total)</template>
+              </span>
+              <div class="d-flex gap-2" v-if="reviewStage === 'full'">
                 <button class="btn btn-sm btn-outline-secondary" @click="addSnapshotQuestion">
                   <i class="bi bi-crop me-1"></i>New Snapshot Q
                 </button>
@@ -172,8 +223,15 @@ const TakeTestView = {
               </div>
             </div>
 
+            <div v-if="reviewStage === 'triage' && displayedReviewItems.length === 0" class="border rounded p-4 text-center text-muted mb-3">
+              No flagged questions left to review.
+              <div class="mt-2">
+                <button type="button" class="btn btn-ef-primary btn-sm" @click="reviewStage = 'full'">Open Full Preview</button>
+              </div>
+            </div>
+
             <div
-              v-for="(q, idx) in reviewDraft.questions"
+              v-for="{ q, draftIdx: idx } in displayedReviewItems"
               :key="q._uid || q.id || ('q-' + q.number + '-' + idx)"
               :id="'review-q-' + q.number"
               class="border rounded p-3 mb-3"
@@ -181,12 +239,26 @@ const TakeTestView = {
               @focusin="syncPreviewPage(q)"
             >
               <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
                   <span class="badge ef-badge-accent">Q{{ q.number }}</span>
-                  <span class="badge" :class="q.confidence >= 0.75 ? 'bg-success-subtle text-success' : 'bg-warning text-dark'">
-                    {{ Math.round((q.confidence || 1) * 100) }}% conf
+                  <input
+                    type="number"
+                    min="1"
+                    max="999"
+                    class="form-control form-control-sm py-0 px-1 ef-mono"
+                    style="width: 62px;"
+                    :aria-label="'Edit number for Q' + q.number + ' item ' + (idx + 1)"
+                    title="Question number"
+                    v-model.number="q.number"
+                  />
+                  <span class="badge" :class="q.confidence >= 0.75 && !q.low_confidence ? 'ef-badge-ok' : 'ef-badge-warn'">
+                    {{ Math.round((q.confidence ?? 1) * 100) }}% conf
                   </span>
-                  <span v-if="q.is_snapshot" class="badge bg-info text-dark">Snapshot</span>
+                  <span v-if="q.low_confidence" class="badge ef-badge-warn">
+                    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>{{ q._triage_status === 'kept_as_is' ? 'Kept As-Is (Low Conf badge in test)' : 'Low Confidence' }}
+                  </span>
+                  <span v-else-if="q._triage_status === 'fixed'" class="badge ef-badge-ok">Fixed</span>
+                  <span v-if="q.is_snapshot" class="badge ef-badge-info">Snapshot</span>
                 </div>
                 <div class="btn-group btn-group-sm">
                   <button
@@ -198,10 +270,42 @@ const TakeTestView = {
                   >
                     <i class="bi bi-crop" aria-hidden="true"></i>
                   </button>
-                  <button class="btn btn-outline-secondary" v-if="idx < reviewDraft.questions.length - 1" @click="mergeWithNext(idx)">Merge</button>
-                  <button class="btn btn-outline-secondary" @click="splitQuestion(idx)">Split</button>
+                  <button class="btn btn-outline-secondary" v-if="reviewStage === 'full' && idx < reviewDraft.questions.length - 1" @click="mergeWithNext(idx)">Merge</button>
+                  <button class="btn btn-outline-secondary" v-if="reviewStage === 'full'" @click="splitQuestion(idx)">Split</button>
                   <button class="btn btn-outline-danger" :aria-label="'Remove question ' + q.number" @click="removeQuestion(idx)"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </div>
+              </div>
+
+              <div v-if="q.low_confidence && q.parse_warnings && q.parse_warnings.length" class="p-2 rounded border mb-2 small ef-lowconf-note">
+                <strong class="me-1"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Parser issues:</strong>
+                <span>{{ q.parse_warnings.join(' · ') }}</span>
+              </div>
+
+              <div v-if="q.low_confidence || q._triage_status === 'fixed' || q._triage_status === 'kept_as_is'" class="d-flex flex-wrap gap-2 mb-2">
+                <button
+                  v-if="q.low_confidence"
+                  type="button"
+                  class="btn btn-success btn-sm py-0 px-2 ef-triage-fix-btn"
+                  @click="markQuestionFixed(q)"
+                ><i class="bi bi-check-lg me-1" aria-hidden="true"></i>Mark Fixed</button>
+                <button
+                  v-if="q.low_confidence && q._triage_status !== 'kept_as_is'"
+                  type="button"
+                  class="btn btn-ef-warn btn-sm py-0 px-2 ef-triage-keep-btn"
+                  @click="keepQuestionAsIs(q)"
+                ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Take As-Is</button>
+                <button
+                  v-if="!q.low_confidence"
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm py-0 px-2"
+                  @click="keepQuestionAsIs(q)"
+                >Flag Low-Confidence Again</button>
+                <button
+                  v-if="reviewStage === 'triage'"
+                  type="button"
+                  class="btn btn-outline-danger btn-sm py-0 px-2 ef-triage-del-btn"
+                  @click="removeQuestion(idx)"
+                ><i class="bi bi-trash me-1" aria-hidden="true"></i>Delete</button>
               </div>
 
               <div class="row g-2 mb-2">
@@ -416,6 +520,24 @@ const TakeTestView = {
             </p>
           </div>
           <div class="d-flex flex-wrap gap-2">
+            <a
+              id="downloadSamplePdfBtn"
+              class="btn btn-ef-primary btn-sm"
+              href="/api/import/sample-pdf"
+              download="ExamForge_Sample_V1_1_All_Types.pdf"
+              title="Download structured Format V1.1 sample PDF with MCQ, MSQ, TITA, Numerical, and Fill-in-the-Blank examples"
+            >
+              <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Download Sample PDF
+            </a>
+            <a
+              id="downloadAiPromptBtn"
+              class="btn btn-outline-secondary btn-sm"
+              href="/api/import/generator-prompt"
+              download="ExamForge_AI_Formatter_Prompt_V1_1.txt"
+              title="Download AI prompt template to format question PDFs cleanly in Format V1.1"
+            >
+              <i class="bi bi-robot me-1" aria-hidden="true"></i>AI Formatter Prompt
+            </a>
             <button class="btn btn-outline-secondary btn-sm" @click="clearPdfCache" :disabled="clearingCache">
               <i class="bi bi-arrow-counterclockwise me-1"></i>{{ clearingCache ? 'Clearing...' : 'Clear PDF cache' }}
             </button>
@@ -552,6 +674,8 @@ const TakeTestView = {
     const uploadStatusText = ref("Uploading PDF...");
     const publishing = ref(false);
     const reviewDraft = ref(null);
+    const reviewStage = ref("full");
+    const hadInitialLowConf = ref(false);
     const markdownImportEnabled = ref(false);
     const showMarkdown = ref(false);
     const markdownText = ref("");
@@ -573,6 +697,51 @@ const TakeTestView = {
     const lowConfCount = computed(() => {
       if (!reviewDraft.value) return 0;
       return reviewDraft.value.questions.filter((q) => q.low_confidence).length;
+    });
+
+    const triageQuestions = computed(() => {
+      if (!reviewDraft.value) return [];
+      return reviewDraft.value.questions.filter(
+        (q) => q.low_confidence || q._triage_status === "fixed" || q._triage_status === "kept_as_is"
+      );
+    });
+
+    const pendingTriageCount = computed(() => {
+      if (!reviewDraft.value) return 0;
+      return reviewDraft.value.questions.filter((q) => q._triage_status === "pending").length;
+    });
+
+    const fixedTriageCount = computed(() => {
+      if (!reviewDraft.value) return 0;
+      return reviewDraft.value.questions.filter((q) => q._triage_status === "fixed").length;
+    });
+
+    const keptAsIsCount = computed(() => {
+      if (!reviewDraft.value) return 0;
+      return reviewDraft.value.questions.filter((q) => q.low_confidence && q._triage_status === "kept_as_is").length;
+    });
+
+    const duplicateNumberSet = computed(() => {
+      const dups = new Set();
+      if (!reviewDraft.value) return dups;
+      const seen = new Set();
+      for (const q of reviewDraft.value.questions) {
+        const num = Number(q.number);
+        if (seen.has(num)) dups.add(num);
+        else seen.add(num);
+      }
+      return dups;
+    });
+
+    const displayedReviewItems = computed(() => {
+      if (!reviewDraft.value) return [];
+      const items = reviewDraft.value.questions.map((q, draftIdx) => ({ q, draftIdx }));
+      if (reviewStage.value === "triage") {
+        return items.filter(
+          ({ q }) => q.low_confidence || q._triage_status === "fixed" || q._triage_status === "kept_as_is"
+        );
+      }
+      return items;
     });
 
     async function loadExams() {
@@ -659,6 +828,10 @@ const TakeTestView = {
         },
         questions: (res.questions || []).map((q, i) => {
           const qt = q.question_type === "numerical" ? "tita" : (q.question_type || "single_correct");
+          const isLow = Boolean(q.low_confidence ?? (typeof q.confidence === "number" && q.confidence < 0.7));
+          const warnList = Array.isArray(q.parse_warnings)
+            ? [...q.parse_warnings]
+            : (Array.isArray(q.warnings) ? [...q.warnings] : []);
           return Object.assign(
             {
               _uid: `q_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
@@ -671,11 +844,21 @@ const TakeTestView = {
               marks_negative: q.marks_negative ?? "",
             },
             q,
-            { question_type: qt }
+            {
+              question_type: qt,
+              low_confidence: isLow,
+              parse_warnings: warnList,
+              _triage_status: isLow ? "pending" : "clean",
+            }
           );
         }),
       };
-      activePageIdx.value = 0;
+      const firstLow = reviewDraft.value.questions.find((q) => q.low_confidence);
+      hadInitialLowConf.value = Boolean(firstLow);
+      reviewStage.value = firstLow ? "triage" : "full";
+      activePageIdx.value = firstLow && firstLow.page_number
+        ? Math.min(firstLow.page_number - 1, Math.max(0, reviewDraft.value.page_images.length - 1))
+        : 0;
       uploading.value = false;
       const keyMsg = res.has_answer_key ? " Answer key loaded automatically." : "";
       store.toast(
@@ -966,8 +1149,74 @@ const TakeTestView = {
       });
     }
 
+    function _maybeAdvanceTriage() {
+      if (reviewStage.value === "triage" && pendingTriageCount.value === 0) {
+        reviewStage.value = "full";
+        store.toast("Low-confidence triage complete. Now showing full exam review.", "info");
+      }
+    }
+
+    function markQuestionFixed(q) {
+      if (!q) return;
+      q.low_confidence = false;
+      q.confidence = 1.0;
+      q.parse_warnings = [];
+      q._triage_status = "fixed";
+      _maybeAdvanceTriage();
+    }
+
+    function keepQuestionAsIs(q) {
+      if (!q) return;
+      q.low_confidence = true;
+      q._triage_status = "kept_as_is";
+      _maybeAdvanceTriage();
+    }
+
+    function keepAllLowConfAsIs() {
+      if (!reviewDraft.value) return;
+      for (const q of reviewDraft.value.questions) {
+        if (q.low_confidence && q._triage_status === "pending") {
+          q._triage_status = "kept_as_is";
+        }
+      }
+      reviewStage.value = "full";
+      store.toast("Flagged questions kept as-is (marked with Low Confidence badge in test).", "warning");
+    }
+
+    function backToTriage() {
+      reviewStage.value = "triage";
+    }
+
+    function autoRenumberDuplicates() {
+      if (!reviewDraft.value) return;
+      const qs = reviewDraft.value.questions;
+      const used = new Set();
+      let maxNum = qs.reduce((m, item) => Math.max(m, Number(item.number) || 0), 0);
+      let changed = 0;
+      for (const item of qs) {
+        const orig = Number(item.number) || 1;
+        if (!used.has(orig)) {
+          used.add(orig);
+          continue;
+        }
+        maxNum += 1;
+        while (used.has(maxNum)) maxNum += 1;
+        item.number = maxNum;
+        used.add(maxNum);
+        changed += 1;
+        if (Array.isArray(item.parse_warnings)) {
+          item.parse_warnings = item.parse_warnings.filter((w) => !/duplicate question number/i.test(w));
+          item.parse_warnings.push(`Renumbered source duplicate Q${orig} -> Q${maxNum}`);
+        }
+      }
+      if (changed > 0) {
+        store.toast(`Renumbered ${changed} duplicate question number(s).`, "success");
+      }
+    }
+
     function removeQuestion(idx) {
       reviewDraft.value.questions.splice(idx, 1);
+      _maybeAdvanceTriage();
     }
 
     const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
@@ -1155,14 +1404,29 @@ const TakeTestView = {
           if (cfg.negative !== "" && cfg.negative != null) entry.negative = Number(cfg.negative);
           if (Object.keys(entry).length > 0) marksByType[qt] = entry;
         }
+        const usedNums = new Set();
+        let nextFreeNum = draft.questions.reduce((m, item) => Math.max(m, Number(item.number) || 0), 0) + 1;
         const payload = {
           ...draft,
           marks_by_type: marksByType,
           questions: draft.questions.map((q) => {
             const qt = q.question_type === "numerical" ? "tita" : (q.question_type || "single_correct");
             const typed = TYPED_QTYPES.has(qt);
-            return {
+            const cleanWarnings = Array.isArray(q.parse_warnings)
+              ? q.parse_warnings.map((w) => String(w || "").trim()).filter(Boolean)
+              : [];
+            let qNum = Number(q.number) || 1;
+            if (usedNums.has(qNum) && q.low_confidence) {
+              const orig = qNum;
+              while (usedNums.has(nextFreeNum)) nextFreeNum += 1;
+              qNum = nextFreeNum;
+              nextFreeNum += 1;
+              cleanWarnings.push(`Kept duplicate source Q${orig} as Q${qNum}`);
+            }
+            usedNums.add(qNum);
+            const cleaned = {
               ...q,
+              number: qNum,
               question_type: qt,
               options: typed ? {} : (q.options || {}),
               answer_kind: typed ? (q.answer_kind || "text") : "text",
@@ -1172,7 +1436,13 @@ const TakeTestView = {
               accepted_answers: typed && Array.isArray(q.accepted_answers) && !q.correct_option ? q.accepted_answers : [],
               marks_correct: q.marks_correct !== "" && q.marks_correct != null ? Number(q.marks_correct) : null,
               marks_negative: q.marks_negative !== "" && q.marks_negative != null ? Number(q.marks_negative) : null,
+              low_confidence: Boolean(q.low_confidence),
+              parse_warnings: cleanWarnings.slice(0, 30),
             };
+            delete cleaned._uid;
+            delete cleaned._altDraft;
+            delete cleaned._triage_status;
+            return cleaned;
           }),
         };
         delete payload.type_marks;
@@ -1300,6 +1570,8 @@ const TakeTestView = {
       uploadStatusText,
       publishing,
       reviewDraft,
+      reviewStage,
+      hadInitialLowConf,
       showMarkdown,
       markdownText,
       clearingCache,
@@ -1309,6 +1581,17 @@ const TakeTestView = {
       reparseCurrentPage,
       reparseFresh,
       lowConfCount,
+      triageQuestions,
+      pendingTriageCount,
+      fixedTriageCount,
+      keptAsIsCount,
+      duplicateNumberSet,
+      displayedReviewItems,
+      markQuestionFixed,
+      keepQuestionAsIs,
+      keepAllLowConfAsIs,
+      backToTriage,
+      autoRenumberDuplicates,
       cropTargetIdx,
       cropImgRef,
       cropBox,

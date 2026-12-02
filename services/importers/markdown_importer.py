@@ -9,6 +9,7 @@ from services.importers.pdf_importer import (
     CHOICE_QTYPES,
     OPTION_LETTERS,
     _build_typed_metadata,
+    _detect_question_type,
     _normalize_option_dict,
     _normalize_parsed_answer,
 )
@@ -38,25 +39,6 @@ def _clean_markdown_inline(value: str) -> str:
     for idx, b in enumerate(blanks):
         value = value.replace(f"\x00EFBLANK{idx}\x00", b)
     return value.strip()
-
-
-def _question_type(text: str, options: dict[str, str], passage: str | None) -> str:
-    low = text.lower()
-    if passage:
-        return "passage"
-    if "assertion" in low and "reason" in low:
-        return "assertion_reason"
-    if "match" in low and any(word in low for word in ("column", "following", "list")):
-        return "match_following"
-    if "true or false" in low or (options.get("A", "").lower() == "true" and options.get("B", "").lower() == "false"):
-        return "true_false"
-    if any(word in low for word in ("one or more", "multiple correct", "more than one")):
-        return "multiple_correct"
-    if "____" in text or re.search(r"_{3,}", text) or "fill in the blank" in low:
-        return "fill_blank"
-    if not any(v.strip() for v in options.values()) and any(word in low for word in ("numerical", "integer", "find ", "calculate", "value of", "tita", "type in the answer", "type your answer")):
-        return "tita"
-    return "single_correct"
 
 
 def parse_markdown(markdown: str) -> dict[str, Any]:
@@ -221,7 +203,7 @@ def parse_markdown(markdown: str) -> dict[str, Any]:
         dup_opts = q.pop("dup_opts", set())
         explicit_type = q.pop("explicit_type", None)
         opts, opt_warnings, opt_issue = _normalize_option_dict(q["options"], dup_opts)
-        qtype = explicit_type or _question_type(q["text"], opts, q["passage"])
+        qtype = explicit_type or _detect_question_type(q["text"], opts, bool(q["passage"]))
         raw_ans = answer_map.get(number) or solution_answers.get(number)
         if qtype == "single_correct" and not opts and raw_ans:
             if not re.match(r"^[A-J](?:\s*,\s*[A-J])*$", raw_ans.strip(), re.I):
@@ -254,6 +236,7 @@ def parse_markdown(markdown: str) -> dict[str, Any]:
         else:
             q["low_confidence"] = False
             q["confidence"] = 1.0
+        q["parse_warnings"] = list(q["warnings"])
 
     report = {"total": len(questions), "low_confidence_ids": [q["number"] for q in questions if q["low_confidence"]],
               "summary_banner": f"Parsed {len(questions)} questions from Markdown"}

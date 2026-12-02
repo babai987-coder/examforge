@@ -684,6 +684,27 @@ code {
   background-color: #dcfce7;
   color: #14532d;
 }
+.ef-lowconf-note {
+  background-color: #fef3c7;
+  color: #78350f;
+  border-color: #f59e0b !important;
+}
+.btn-ef-warn {
+  background-color: #b45309;
+  border-color: #92400e;
+  color: #ffffff;
+}
+.btn-ef-warn:hover, .btn-ef-warn:focus {
+  background-color: #92400e;
+  border-color: #78350f;
+  color: #ffffff;
+}
+.ef-q-lowconf-icon {
+  color: inherit;
+  font-size: 0.62rem;
+  margin-left: 2px;
+  vertical-align: top;
+}
 [data-bs-theme="dark"] .ef-badge-info {
   background-color: #1e3a8a;
   color: #dbeafe;
@@ -691,6 +712,11 @@ code {
 [data-bs-theme="dark"] .ef-badge-warn {
   background-color: #78350f;
   color: #fef3c7;
+}
+[data-bs-theme="dark"] .ef-lowconf-note {
+  background-color: #451a03;
+  color: #fef3c7;
+  border-color: #f59e0b !important;
 }
 [data-bs-theme="dark"] .ef-badge-ok {
   background-color: #14532d;
