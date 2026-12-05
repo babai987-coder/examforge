@@ -114,12 +114,22 @@ def reset_all_pin_attempts() -> None:
     db.session.commit()
 
 
-def record_admin_audit(user_id: int | None, action: str, ip_hash: str, ok: bool, now: datetime | None = None) -> None:
-    """Append security audit record for admin PIN lifecycle actions."""
+def record_admin_audit(
+    user_id: int | None,
+    action: str,
+    ip_hash: str,
+    ok: bool,
+    now: datetime | None = None,
+    target_user_id: int | None = None,
+    target_username: str | None = None,
+) -> None:
+    """Append security audit record for admin PIN lifecycle and admin user-view/mutation actions."""
     ts = _current_utc(now)
     db.session.add(
         AdminAudit(
             user_id=user_id,
+            target_user_id=target_user_id,
+            target_username=(str(target_username)[:80] if target_username else None),
             action=str(action)[:64],
             ip_hash=str(ip_hash)[:64],
             ok=bool(ok),

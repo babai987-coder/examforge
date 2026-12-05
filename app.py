@@ -52,7 +52,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -348,6 +348,23 @@ def create_app(test_config: dict | None = None) -> Flask:
             sent = request.headers.get("X-CSRF-Token") or ""
             if not expected or not hmac.compare_digest(str(expected), str(sent)):
                 return jsonify({"error": "Invalid or missing CSRF token. Refresh the page and try again."}), 403
+
+    @app.before_request
+    def _enforce_user_session():
+        if request.path.startswith("/static/") or request.path in {
+            "/health",
+            "/api/config",
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/logout",
+        }:
+            return None
+        from services.sessions import validate_and_touch_request_session
+
+        ok, err_msg = validate_and_touch_request_session()
+        if not ok and request.path.startswith("/api/") and request.path != "/api/auth/me":
+            return jsonify({"error": err_msg or "Session expired or revoked. Please sign in again."}), 401
+        return None
 
     @app.after_request
     def _security_and_cache_headers(resp):

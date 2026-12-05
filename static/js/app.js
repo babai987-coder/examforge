@@ -19,7 +19,7 @@ const app = Vue.createApp({
     const authError = ref("");
     const showPassword = ref(false);
     const authForm = reactive({ username: "", password: "", invite_code: "" });
-    const pwForm = reactive({ current_password: "", new_password: "" });
+    const pwForm = reactive({ current_password: "", new_password: "", confirm_password: "" });
     const pwError = ref("");
 
     // 4-Step Onboarding Tour state
@@ -43,6 +43,9 @@ const app = Vue.createApp({
         const res = await api.post(endpoint, Object.assign({}, authForm, { timezone: tz }));
         if (res.csrf_token) api.csrfToken = res.csrf_token;
         store.user = res.user;
+        authForm.password = "";
+        authForm.invite_code = "";
+        authMode.value = "login";
         await store.loadSettings();
         store.toast(`Welcome, ${res.user.username}!`, "success");
         await store.loadHosting(true);
@@ -55,11 +58,23 @@ const app = Vue.createApp({
 
     async function submitForceChangePw() {
       pwError.value = "";
+      if ((pwForm.new_password || "").length < 8) {
+        pwError.value = "New password must be at least 8 characters.";
+        return;
+      }
+      if (pwForm.new_password !== pwForm.confirm_password) {
+        pwError.value = "New passwords do not match.";
+        return;
+      }
       try {
-        const res = await api.post("/api/auth/change-password", pwForm);
+        const res = await api.post("/api/auth/change-password", {
+          current_password: pwForm.current_password,
+          new_password: pwForm.new_password,
+        });
         store.user = res.user;
         pwForm.current_password = "";
         pwForm.new_password = "";
+        pwForm.confirm_password = "";
         store.toast("Password updated!", "success");
       } catch (err) {
         pwError.value = err.message;

@@ -86,6 +86,9 @@
             <label for="authInvite" class="form-label small fw-semibold">Invite Code</label>
             <input id="authInvite" type="text" class="form-control" v-model="authForm.invite_code" required placeholder="Ask your admin for the invite code" />
           </div>
+          <p v-if="authMode === 'register'" id="authPrivacyNotice" class="small text-muted mb-0">
+            The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords are never visible to anyone.
+          </p>
           <button type="submit" class="btn btn-ef-primary w-100 py-2" :disabled="authLoading">
             {{ authLoading ? 'Please wait...' : (authMode === 'register' ? 'Create Account' : 'Sign In') }}
           </button>
@@ -382,18 +385,37 @@
     </ef-modal>
 
     <!-- Admin PIN Unlock / Initial Setup Modal -->
-    <ef-pin-modal />
+    <ef-pin-modal></ef-pin-modal>
 
     <!-- Force Password Change Modal (after Admin Reset) -->
-    <div class="ef-modal-backdrop" v-if="store.user && store.user.must_change_password">
-      <div class="ef-modal-card shadow-lg">
-        <h5 class="mb-2">Change Your Password</h5>
-        <p class="text-muted small mb-3">Your password was reset by an administrator. Please set a new password (at least 8 characters).</p>
-        <div v-if="pwError" class="alert alert-danger py-2 small">{{ pwError }}</div>
+    <div
+      class="ef-modal-backdrop"
+      v-if="store.user && store.user.must_change_password"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="forcePwModalTitle"
+      id="forceChangePwDialog"
+    >
+      <div class="ef-modal-card shadow-lg" tabindex="-1">
+        <h2 id="forcePwModalTitle" class="h5 mb-2">Choose a new password</h2>
+        <p class="text-muted small mb-3">
+          Your password was reset by an administrator. Choose a new password (at least 8 characters, different from your temporary password).
+        </p>
+        <div v-if="pwError" class="alert alert-danger py-2 small" role="alert">{{ pwError }}</div>
         <form @submit.prevent="submitForceChangePw" class="d-flex flex-column gap-3">
-          <input type="password" class="form-control" v-model="pwForm.current_password" required placeholder="Current (temporary) password" />
-          <input type="password" class="form-control" v-model="pwForm.new_password" required minlength="8" placeholder="New password (min 8 chars)" />
-          <button type="submit" class="btn btn-ef-primary">Update Password</button>
+          <div>
+            <label for="forceCurPw" class="form-label small fw-semibold">Current (temporary) password</label>
+            <input id="forceCurPw" type="password" autocomplete="current-password" class="form-control" v-model="pwForm.current_password" required placeholder="Current (temporary) password" />
+          </div>
+          <div>
+            <label for="forceNewPw" class="form-label small fw-semibold">New password</label>
+            <input id="forceNewPw" type="password" autocomplete="new-password" class="form-control" v-model="pwForm.new_password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
+          </div>
+          <div>
+            <label for="forceConfirmPw" class="form-label small fw-semibold">Confirm new password</label>
+            <input id="forceConfirmPw" type="password" autocomplete="new-password" class="form-control" v-model="pwForm.confirm_password" required minlength="8" maxlength="128" placeholder="Re-enter new password" />
+          </div>
+          <button type="submit" id="forcePwSubmitBtn" class="btn btn-ef-primary">Update Password</button>
         </form>
       </div>
     </div>

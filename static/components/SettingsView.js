@@ -271,6 +271,14 @@ const SettingsView = {
             </form>
           </div>
 
+          <!-- Privacy Card -->
+          <div id="settingsPrivacyCard" class="ef-card mb-4" v-if="store.user">
+            <h2 class="h5 mb-2"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Privacy</h2>
+            <p class="small text-muted mb-0">
+              The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords are never visible to anyone.
+            </p>
+          </div>
+
           <div class="ef-card">
             <h2 class="h5 mb-2">Backup &amp; Restore</h2>
             <p class="text-muted small mb-3">Export all your exams, questions, attempts, images, and error notebook to a ZIP archive, or restore from a backup.</p>

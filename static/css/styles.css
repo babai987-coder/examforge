@@ -458,6 +458,24 @@ h1, h2, h3, h4, h5, h6, .ef-heading {
   background-color: var(--ef-surface-alt) !important;
   color: var(--ef-text) !important;
 }
+.btn-outline-primary {
+  --bs-btn-color: #1d4ed8;
+  --bs-btn-border-color: #1d4ed8;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #1d4ed8;
+  --bs-btn-hover-border-color: #1d4ed8;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #1e40af;
+}
+.btn-outline-danger {
+  --bs-btn-color: #b91c1c;
+  --bs-btn-border-color: #b91c1c;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #b91c1c;
+  --bs-btn-hover-border-color: #b91c1c;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #991b1b;
+}
 .btn-outline-warning {
   --bs-btn-color: #92400e;
   --bs-btn-border-color: #d97706;
@@ -755,6 +773,53 @@ code {
   max-width: 560px;
   max-height: 90vh;
   overflow-y: auto;
+}
+
+/* Admin Users Summary, Online Dot & Slide-over Detail Drawer */
+.ef-online-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #16a34a;
+  display: inline-block;
+  flex-shrink: 0;
+}
+[data-bs-theme="dark"] .ef-online-dot {
+  background: #4ade80;
+}
+.ef-summary-card {
+  background: var(--ef-surface-alt);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-radius-sm);
+  padding: 12px 14px;
+}
+.ef-user-row {
+  cursor: pointer;
+}
+.ef-user-row:hover td {
+  background: var(--ef-accent-soft);
+}
+.ef-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(3px);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 1085;
+}
+.ef-drawer-panel {
+  background: var(--ef-surface);
+  color: var(--ef-text);
+  border-left: 1px solid var(--ef-border);
+  width: 100%;
+  max-width: 720px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+}
+.ef-drawer-panel [role="tab"] {
+  transition: none;
 }
 
 /* Skeleton Loader */

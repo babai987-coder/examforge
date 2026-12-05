@@ -28,7 +28,8 @@ from routes.helpers import (
     _get_csrf_token,
     _get_or_init_invite_code,
 )
-from services.admin_pin import clear_unlock_cookie, revoke_unlock
+from services.admin_pin import clear_unlock_cookie, compute_ip_hash, revoke_unlock
+from services.sessions import create_user_session, end_current_session, record_login_event
 
 bp = Blueprint('auth', __name__)
 
@@ -60,22 +61,27 @@ def register():
 
     seed_demo_for_user(user.id)
     login_user(user, remember=True)
+    create_user_session(user, update_login_ts=True)
     return jsonify({"user": user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]), "csrf_token": _get_csrf_token()}), 201
 
 @bp.post("/api/auth/login")
 def login():
     body = LoginSchema.model_validate(request.get_json(silent=True) or {})
     uname = body.username.strip().lower()
+    ip_hash = compute_ip_hash()
     bucket = f"login|{request.remote_addr or 'local'}|{uname}"
     ok, err_msg = _db_rate_limit_check(bucket)
     if not ok:
+        record_login_event(None, uname, False, ip_hash)
         return jsonify({"error": err_msg}), 429
 
     user = User.query.filter_by(username=uname).first()
     if not user or not user.check_password(body.password):
         _db_rate_limit_record_failure(bucket)
+        record_login_event(user.id if user else None, uname, False, ip_hash)
         return jsonify({"error": "Incorrect username or password. Please try again."}), 401
     if not user.active:
+        record_login_event(user.id, uname, False, ip_hash)
         return jsonify({"error": "This account has been disabled. Contact the administrator."}), 403
 
     _db_rate_limit_reset(bucket)
@@ -84,6 +90,8 @@ def login():
         db.session.commit()
     revoke_unlock(user_id=user.id)
     login_user(user, remember=True)
+    create_user_session(user, update_login_ts=True)
+    record_login_event(user.id, uname, True, ip_hash)
     resp = jsonify({"user": user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]), "csrf_token": _get_csrf_token()})
     clear_unlock_cookie(resp)
     return resp
@@ -91,6 +99,7 @@ def login():
 @bp.post("/api/auth/logout")
 @login_required
 def logout():
+    end_current_session(reason="logout")
     revoke_unlock(user_id=current_user.id)
     logout_user()
     resp = jsonify({"logged_out": True})
@@ -103,6 +112,8 @@ def change_password():
     body = ChangePasswordSchema.model_validate(request.get_json(silent=True) or {})
     if not current_user.check_password(body.current_password):
         return jsonify({"error": "Current password is incorrect."}), 400
+    if current_user.must_change_password and body.new_password == body.current_password:
+        return jsonify({"error": "New password must be different from your temporary password."}), 400
     current_user.set_password(body.new_password)
     current_user.must_change_password = False
     db.session.commit()

@@ -8,21 +8,24 @@ import shutil
 import uuid
 from pathlib import Path
 
-from flask import Blueprint, Response, current_app, jsonify, request, send_file, stream_with_context
+from flask import Blueprint, Response, current_app, jsonify, request, send_file, session, stream_with_context
 from flask_login import current_user
 
 from models import (
     AdminAudit,
+    AdminPinAttempt,
     Asset,
     Attempt,
     ErrorEntry,
     Exam,
+    LoginEvent,
     Note,
     ParseJob,
     Question,
     Response as ExamResponse,
     Setting,
     User,
+    UserSession,
     db,
 )
 from schemas import (
@@ -31,6 +34,8 @@ from schemas import (
     AdminPinUnlockSchema,
     HostingExtendedSchema,
     HostingUpdateSchema,
+    RevokeSessionsSchema,
+    UserRoleSchema,
 )
 from services.admin_pin import (
     ADMIN_UNLOCK_COOKIE,
@@ -51,6 +56,16 @@ from services.admin_pin import (
     set_unlock_cookie,
     validate_pin_rules,
     verify_pin_constant_time,
+)
+from services.admin_users import (
+    build_user_detail,
+    build_users_overview,
+    generate_users_csv,
+)
+from services.sessions import (
+    SESSION_COOKIE_SID_KEY,
+    hash_sid,
+    revoke_user_sessions,
 )
 from services.backup import create_safe_snapshot
 from services.hosting import (
@@ -80,6 +95,72 @@ def admin_list_users():
         "invite_code": _get_or_init_invite_code(current_app),
     })
 
+
+@bp.get("/api/admin/users/overview")
+@admin_pin_required
+def admin_users_overview():
+    data = build_users_overview(
+        storage_quota_bytes=current_app.config["STORAGE_QUOTA_BYTES"],
+        search=request.args.get("search", ""),
+        status=request.args.get("status", ""),
+        sort=request.args.get("sort", ""),
+    )
+    data["invite_code"] = _get_or_init_invite_code(current_app)
+    return jsonify(data)
+
+
+@bp.get("/api/admin/users/<int:uid>/detail")
+@admin_pin_required
+def admin_user_detail(uid: int):
+    u = db.session.get(User, uid)
+    if not u:
+        return jsonify({"error": "User not found."}), 404
+    raw_sid = session.get(SESSION_COOKIE_SID_KEY)
+    cur_sid_hash = hash_sid(raw_sid) if raw_sid else None
+    detail = build_user_detail(
+        u,
+        current_sid_hash=cur_sid_hash,
+        storage_quota_bytes=current_app.config["STORAGE_QUOTA_BYTES"],
+    )
+    if u.id != current_user.id:
+        record_admin_audit(
+            current_user.id,
+            "view_user_detail",
+            compute_ip_hash(),
+            True,
+            target_user_id=u.id,
+            target_username=u.username,
+        )
+    return jsonify(detail)
+
+
+@bp.post("/api/admin/users/<int:uid>/sessions/revoke")
+@admin_pin_required
+def admin_revoke_user_sessions(uid: int):
+    u = db.session.get(User, uid)
+    if not u:
+        return jsonify({"error": "User not found."}), 404
+    body = RevokeSessionsSchema.model_validate(request.get_json(silent=True) or {})
+    if body.all:
+        count, hit_current = revoke_user_sessions(u.id, reason="revoked")
+    elif body.session_id is not None:
+        target = UserSession.query.filter_by(id=body.session_id, user_id=u.id).first()
+        if not target:
+            return jsonify({"error": "Session not found."}), 404
+        count, hit_current = revoke_user_sessions(u.id, session_id=body.session_id, reason="revoked")
+    else:
+        return jsonify({"error": "Specify session_id or all=true."}), 400
+    record_admin_audit(
+        current_user.id,
+        "revoke_sessions",
+        compute_ip_hash(),
+        True,
+        target_user_id=u.id,
+        target_username=u.username,
+    )
+    return jsonify({"revoked_count": count, "revoked_current": hit_current})
+
+
 @bp.post("/api/admin/users/<int:uid>/toggle")
 @admin_pin_required
 def admin_toggle_user(uid: int):
@@ -88,9 +169,50 @@ def admin_toggle_user(uid: int):
         return jsonify({"error": "User not found."}), 404
     if u.id == current_user.id:
         return jsonify({"error": "You cannot disable your own admin account."}), 400
+    if u.is_admin and u.active and User.query.filter_by(is_admin=True, active=True).count() <= 1:
+        return jsonify({"error": "Cannot disable the last active admin account."}), 400
     u.active = not u.active
     db.session.commit()
+    if not u.active:
+        revoke_user_sessions(u.id, reason="user_disabled")
+        revoke_unlock(user_id=u.id)
+    record_admin_audit(
+        current_user.id,
+        "toggle_user",
+        compute_ip_hash(),
+        True,
+        target_user_id=u.id,
+        target_username=u.username,
+    )
     return jsonify({"user": u.to_dict(current_app.config["STORAGE_QUOTA_BYTES"])})
+
+
+@bp.post("/api/admin/users/<int:uid>/role")
+@admin_pin_required
+def admin_change_user_role(uid: int):
+    u = db.session.get(User, uid)
+    if not u:
+        return jsonify({"error": "User not found."}), 404
+    if u.id == current_user.id:
+        return jsonify({"error": "You cannot change your own role."}), 400
+    body = UserRoleSchema.model_validate(request.get_json(silent=True) or {})
+    if u.is_admin and not body.is_admin:
+        if User.query.filter_by(is_admin=True).count() <= 1:
+            return jsonify({"error": "Cannot remove the last remaining admin user."}), 400
+    u.is_admin = bool(body.is_admin)
+    db.session.commit()
+    if not u.is_admin:
+        revoke_unlock(user_id=u.id)
+    record_admin_audit(
+        current_user.id,
+        "role_change",
+        compute_ip_hash(),
+        True,
+        target_user_id=u.id,
+        target_username=u.username,
+    )
+    return jsonify({"user": u.to_dict(current_app.config["STORAGE_QUOTA_BYTES"])})
+
 
 @bp.delete("/api/admin/users/<int:uid>")
 @admin_pin_required
@@ -100,8 +222,11 @@ def admin_delete_user(uid: int):
         return jsonify({"error": "User not found."}), 404
     if u.id == current_user.id:
         return jsonify({"error": "You cannot delete your own admin account."}), 400
+    if u.is_admin and User.query.filter_by(is_admin=True).count() <= 1:
+        return jsonify({"error": "Cannot delete the last remaining admin user."}), 400
 
-    # FK-safe deletion order: Asset -> ErrorEntry -> Response -> Attempt -> Note -> Question -> Exam -> Setting -> ParseJob -> User
+    target_name = u.username
+    # FK-safe deletion order
     exam_ids_subq = db.session.query(Exam.id).filter_by(user_id=u.id)
     Asset.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ErrorEntry.query.filter_by(user_id=u.id).delete(synchronize_session=False)
@@ -112,11 +237,23 @@ def admin_delete_user(uid: int):
     Exam.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     Setting.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ParseJob.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    UserSession.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    LoginEvent.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    AdminPinAttempt.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     revoke_unlock(user_id=u.id)
     db.session.delete(u)
     db.session.commit()
     shutil.rmtree(Path(current_app.config["UPLOAD_FOLDER"]) / str(uid), ignore_errors=True)
+    record_admin_audit(
+        current_user.id,
+        "delete_user",
+        compute_ip_hash(),
+        True,
+        target_user_id=uid,
+        target_username=target_name,
+    )
     return jsonify({"deleted": True})
+
 
 @bp.post("/api/admin/users/<int:uid>/reset-password")
 @admin_pin_required
@@ -128,8 +265,32 @@ def admin_reset_password(uid: int):
     u.set_password(temp_pw)
     u.must_change_password = True
     revoke_unlock(user_id=u.id)
+    revoke_user_sessions(u.id, reason="password_reset")
     db.session.commit()
+    record_admin_audit(
+        current_user.id,
+        "reset_password",
+        compute_ip_hash(),
+        True,
+        target_user_id=u.id,
+        target_username=u.username,
+    )
     return jsonify({"username": u.username, "temporary_password": temp_pw})
+
+
+@bp.get("/api/admin/users/export.csv")
+@admin_pin_required
+def admin_export_users_csv():
+    csv_body = generate_users_csv(current_app.config["STORAGE_QUOTA_BYTES"])
+    record_admin_audit(current_user.id, "export_users_csv", compute_ip_hash(), True)
+    return Response(
+        csv_body,
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="examforge-users.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 @bp.post("/api/admin/invite-code/regenerate")
 @admin_pin_required

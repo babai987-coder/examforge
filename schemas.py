@@ -540,3 +540,12 @@ class AdminPinSetSchema(BaseModel):
 class AdminPinChangeSchema(BaseModel):
     current_pin: str = Field(default="", max_length=64)
     new_pin: str = Field(default="", max_length=64)
+
+
+class RevokeSessionsSchema(BaseModel):
+    session_id: int | None = Field(default=None, ge=1)
+    all: bool = False
+
+
+class UserRoleSchema(BaseModel):
+    is_admin: bool

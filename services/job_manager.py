@@ -470,9 +470,14 @@ def run_ttl_and_trash_cleanup(upload_root: str | Path, cache_dir: str | Path) ->
     for uid in affected_users:
         recompute_user_storage(uid, upload_root)
 
+    from services.sessions import cleanup_sessions_and_login_events
+
+    sess_stats = cleanup_sessions_and_login_events(now=now)
+
     return {
         "removed_jobs": removed_jobs,
         "purged_exams": purged_exams,
         "removed_drafts": removed_drafts,
         "removed_unacked": removed_unacked,
+        **sess_stats,
     }

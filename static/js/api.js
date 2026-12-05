@@ -36,6 +36,9 @@ const api = {
         if (res.status === 401 && !url.includes("/api/auth/") && !url.includes("/api/admin/pin/")) {
           if (typeof store !== "undefined") {
             store.user = null;
+            if (typeof store._resetAdminPinState === "function") {
+              store._resetAdminPinState();
+            }
             store.toast("Your session expired. Please sign in again.", "error");
           }
           throw new Error(data.error || "Please sign in to continue.");

@@ -59,6 +59,8 @@ class User(UserMixin, db.Model):
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
     timezone = db.Column(db.String(64), nullable=False, default="UTC")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    last_login_at = db.Column(db.DateTime, nullable=True, index=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True, index=True)
 
     @property
     def is_active(self) -> bool:  # Flask-Login required property
@@ -85,6 +87,8 @@ class User(UserMixin, db.Model):
             "must_change_password": bool(self.must_change_password),
             "timezone": self.timezone or "UTC",
             "created_at": self.created_at.isoformat() if self.created_at else None,
+            "last_login_at": self.last_login_at.isoformat() if self.last_login_at else None,
+            "last_seen_at": self.last_seen_at.isoformat() if self.last_seen_at else None,
         }
 
 
@@ -694,12 +698,14 @@ class AdminUnlock(db.Model):
 
 
 class AdminAudit(db.Model):
-    """Security audit trail for Admin PIN events."""
+    """Security audit trail for Admin PIN events and Admin user reads/mutations."""
 
     __tablename__ = "admin_audit"
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    target_user_id = db.Column(db.Integer, nullable=True, index=True)
+    target_username = db.Column(db.String(80), nullable=True)
     action = db.Column(db.String(64), nullable=False, index=True)
     ip_hash = db.Column(db.String(64), nullable=False, default="")
     ok = db.Column(db.Boolean, nullable=False, default=True)
@@ -712,8 +718,68 @@ class AdminAudit(db.Model):
             "id": self.id,
             "user_id": self.user_id,
             "username": self.user.username if self.user else "cli",
+            "target_user_id": self.target_user_id,
+            "target_username": self.target_username,
             "action": self.action,
             "ip_hash_prefix": (self.ip_hash or "")[:12],
             "ok": bool(self.ok),
             "at": self.at.isoformat() if self.at else None,
+        }
+
+
+class UserSession(db.Model):
+    """Server-side tracked user session linked to signed Flask cookie ef_sid."""
+
+    __tablename__ = "user_sessions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    sid_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    last_seen_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    ended_at = db.Column(db.DateTime, nullable=True, index=True)
+    ended_reason = db.Column(db.String(40), nullable=True)
+    device_label = db.Column(db.String(60), nullable=False, default="Unknown device")
+
+    def to_dict(self, current_sid_hash: str | None = None, now: datetime | None = None) -> dict:
+        ts = now or utcnow()
+        max_deadline = self.created_at + timedelta(days=30) if self.created_at else None
+        is_expired = bool(max_deadline and ts >= max_deadline)
+        is_active = self.ended_at is None and not is_expired
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "device_label": self.device_label or "Unknown device",
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "last_seen_at": self.last_seen_at.isoformat() if self.last_seen_at else None,
+            "ended_at": self.ended_at.isoformat() if self.ended_at else None,
+            "ended_reason": self.ended_reason,
+            "is_active": is_active,
+            "revoked": self.ended_reason in {"revoked", "password_reset", "user_disabled"},
+            "is_current": bool(current_sid_hash and is_active and self.sid_hash == current_sid_hash),
+        }
+
+
+class LoginEvent(db.Model):
+    """Attempted login audit ledger (success + failure, salted ip_hash, never raw IPs or passwords)."""
+
+    __tablename__ = "login_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    username_tried = db.Column(db.String(80), nullable=False, index=True)
+    ok = db.Column(db.Boolean, nullable=False, default=False)
+    at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    ip_hash = db.Column(db.String(64), nullable=False, default="")
+    device_label = db.Column(db.String(60), nullable=False, default="Unknown device")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "username_tried": self.username_tried,
+            "ok": bool(self.ok),
+            "at": self.at.isoformat() if self.at else None,
+            "ip_hash_prefix": (self.ip_hash or "")[:12],
+            "device_label": self.device_label or "Unknown device",
         }

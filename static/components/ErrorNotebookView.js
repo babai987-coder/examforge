@@ -67,7 +67,7 @@ const ErrorNotebookView = {
       <!-- Empty State -->
       <div v-if="!loading && errors.length === 0" class="ef-card text-center py-5">
         <i class="bi bi-journal-check fs-1 text-success d-block mb-2"></i>
-        <h5>No Errors Found</h5>
+        <h2 class="h5">No Errors Found</h2>
         <p class="text-muted mb-0">Great work! Either you haven't missed any questions in this filter, or you've cleared your queue.</p>
       </div>
 
