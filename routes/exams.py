@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import uuid
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from flask_login import current_user, login_required
 from sqlalchemy import case, func
 from werkzeug.utils import secure_filename
@@ -17,6 +18,7 @@ from models import (
     Exam,
     Note,
     Question,
+    QuestionGroup,
     Setting,
     compute_asset_key,
     db,
@@ -39,6 +41,7 @@ from services.grading import (
     parse_answer_key_expression,
     resolve_question_marks,
 )
+from services.importers.markdown_importer import export_exam_as_json, export_exam_as_markdown
 from services.importers.pdf_importer import PdfImporter, validate_user_upload_path
 from services.job_manager import (
     compute_sha256,
@@ -95,6 +98,17 @@ def publish_exam():
     db.session.add(exam)
     db.session.flush()
 
+    for gd in payload.groups:
+        grp = QuestionGroup(
+            exam_id=exam.id,
+            group_key=gd.group_id.strip()[:64],
+            title=gd.title.strip()[:200] or None,
+            content=gd.content,
+            content_format=gd.content_format,
+        )
+        grp.figures = [fg.model_dump() for fg in gd.figures]
+        db.session.add(grp)
+
     for qd in payload.questions:
         normalized_opts = dict(qd.options or {})
         q = Question(
@@ -115,9 +129,17 @@ def publish_exam():
             blank_count=max(1, int(qd.blank_count or 1)),
             marks_correct=qd.marks_correct,
             marks_negative=qd.marks_negative,
-            explanation=qd.explanation.strip(),
+            explanation=(qd.explanation or "").strip(),
             subject=qd.subject.strip() or "General",
             topic=qd.topic.strip() or "General",
+            topic_path=(qd.topic_path or "").strip()[:300] or None,
+            year=qd.year,
+            source=(qd.source or "").strip()[:200] or None,
+            content_format=qd.content_format or "plain",
+            model_answer=(qd.model_answer or "").strip() or None,
+            word_min=qd.word_min,
+            word_max=qd.word_max,
+            group_id=(qd.group_id or "").strip()[:64] or None,
             difficulty=(qd.difficulty or "").strip() or None,
             passage=(qd.passage or "").strip() or None,
             confidence=qd.confidence,
@@ -125,6 +147,9 @@ def publish_exam():
         )
         q.options = normalized_opts
         q.accepted_answers = qd.accepted_answers or []
+        q.tags = [str(t).strip()[:60] for t in (qd.tags or []) if str(t).strip()][:30]
+        q.rubric = [r.model_dump() for r in (qd.rubric or [])]
+        q.figures = [fg.model_dump() for fg in (qd.figures or [])]
         q.parse_warnings = [str(w).strip()[:300] for w in (qd.parse_warnings or []) if str(w).strip()][:30]
         db.session.add(q)
         db.session.flush()
@@ -724,6 +749,28 @@ def update_question(question_id: int):
         q.subject = body.subject.strip() or "General"
     if body.topic is not None:
         q.topic = body.topic.strip() or "General"
+    if body.topic_path is not None:
+        q.topic_path = body.topic_path.strip()[:300] or None
+    if body.tags is not None:
+        q.tags = [str(t).strip()[:60] for t in body.tags if str(t).strip()][:30]
+    if "year" in raw_json:
+        q.year = body.year
+    if "source" in raw_json:
+        q.source = body.source.strip()[:200] if body.source else None
+    if body.content_format is not None:
+        q.content_format = body.content_format
+    if "model_answer" in raw_json:
+        q.model_answer = body.model_answer
+    if body.rubric is not None:
+        q.rubric = [r.model_dump() for r in body.rubric]
+    if "word_min" in raw_json:
+        q.word_min = body.word_min
+    if "word_max" in raw_json:
+        q.word_max = body.word_max
+    if body.figures is not None:
+        q.figures = [fg.model_dump() for fg in body.figures]
+    if "group_id" in raw_json:
+        q.group_id = body.group_id.strip()[:64] if body.group_id else None
     if body.low_confidence is not None:
         q.low_confidence = bool(body.low_confidence)
     if body.answer_source is not None:
@@ -827,6 +874,38 @@ def restore_question(question_id: int):
     q.deleted_at = None
     db.session.commit()
     return jsonify({"restored": True, "question": q.to_dict()})
+
+
+@bp.get("/api/exams/<int:exam_id>/export.json")
+@login_required
+def export_exam_json(exam_id: int):
+    """Export one exam cleanly as lossless Format V1.2 JSON."""
+    exam = Exam.query.filter_by(id=exam_id, user_id=current_user.id).filter(Exam.deleted_at.is_(None)).first()
+    if not exam:
+        return jsonify({"error": "Test not found."}), 404
+    payload = export_exam_as_json(exam)
+    safe_title = secure_filename(exam.title) or f"exam_{exam.id}"
+    return Response(
+        response=json.dumps(payload, indent=2, ensure_ascii=False),
+        mimetype="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_title}.json"'},
+    )
+
+
+@bp.get("/api/exams/<int:exam_id>/export.md")
+@login_required
+def export_exam_markdown(exam_id: int):
+    """Export one exam cleanly as Format V1.2 Markdown."""
+    exam = Exam.query.filter_by(id=exam_id, user_id=current_user.id).filter(Exam.deleted_at.is_(None)).first()
+    if not exam:
+        return jsonify({"error": "Test not found."}), 404
+    md_str = export_exam_as_markdown(exam)
+    safe_title = secure_filename(exam.title) or f"exam_{exam.id}"
+    return Response(
+        response=md_str,
+        mimetype="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_title}.md"'},
+    )
 
 # ------------------------------------------------------------------
 # Analytics, Errors (SQL Filter + Paginate), Search (SQL ILIKE), Settings, ZIP Backup

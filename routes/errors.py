@@ -43,6 +43,10 @@ def list_errors():
     subject = request.args.get("subject", "").strip()
     status = request.args.get("status", "").strip()
     tag = request.args.get("tag", "").strip()
+    topic_path = request.args.get("topic_path", "").strip()
+    qtag = request.args.get("qtag", "").strip()
+    year_raw = request.args.get("year", "").strip()
+    source_q = request.args.get("source", "").strip()
     query_text = request.args.get("q", "").strip()
     due_today = request.args.get("due_today") == "1"
     page = max(1, request.args.get("page", 1, type=int))
@@ -66,12 +70,21 @@ def list_errors():
         q = q.filter(ErrorEntry.reason_tag == tag)
     if subject:
         q = q.filter(func.lower(Question.subject) == subject.lower())
+    if topic_path:
+        q = q.filter(Question.topic_path.ilike(f"{topic_path}%"))
+    if qtag:
+        q = q.filter(Question.tags_json.ilike(f'%"{qtag}"%'))
+    if year_raw and year_raw.isdigit():
+        q = q.filter(Question.year == int(year_raw))
+    if source_q:
+        q = q.filter(Question.source.ilike(f"%{source_q}%"))
     if query_text:
         like_pat = f"%{query_text}%"
         q = q.filter(
             or_(
                 Question.text.ilike(like_pat),
                 Question.topic.ilike(like_pat),
+                Question.topic_path.ilike(like_pat),
                 ErrorEntry.note.ilike(like_pat),
             )
         )

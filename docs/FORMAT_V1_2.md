@@ -1,0 +1,96 @@
+# ExamForge Format V1.2 Specification (STEM, ML & Deep Learning)
+
+Format **V1.2** extends Format V1 and V1.1 cleanly with full support for rich STEM Markdown, LaTeX math, runnable-looking (never executed) code blocks, tables, confusion matrices, interactive charts, Mermaid & GNN graph diagrams, shared context groups, hierarchical taxonomy (`topic_path`), tags, year/source metadata, and rubric-graded short/long written answers. Format V1 and V1.1 files continue to work unchanged.
+
+---
+
+## 1. Document Header
+
+Place metadata lines at the top before headings or `Q1.`:
+
+```markdown
+FORMAT: V1.2
+EXAM TITLE: Deep Learning & ML Comprehensive Mock (30 Q)
+EXAM TYPE: 1h
+MARKS PER CORRECT: 4
+NEGATIVE MARKING: 1
+SUBMIT UNLOCK: 0
+```
+
+Alternatively use a top-level `# Test Title` heading.
+
+---
+
+## 2. Section & Topic Hierarchy (`topic_path`)
+
+Headings outside fenced code blocks set the taxonomy path automatically:
+
+- `## Deep Learning` -> `subject = "Deep Learning"`
+- `### CNN` -> `topic_path = "Deep Learning / CNN"`, `topic = "CNN"`
+- `#### Pooling` -> `topic_path = "Deep Learning / CNN / Pooling"`, `topic = "Pooling"`
+
+You can also override per question with `[Topic: Deep Learning / CNN / Pooling]` or `{topic_path="Deep Learning / CNN / Pooling"}`.
+
+---
+
+## 3. Shared Context Groups (`:::group ... :::`)
+
+Share a passage, dataset table, architecture description, or figure across consecutive questions without duplicating text:
+
+```markdown
+:::group title="Residual Block Passage (Q10-Q12)"
+Consider $y = \mathcal{F}(x, \{W_i\}) + x$ where $x \in \mathbb{R}^{32 \times 64 \times 28 \times 28}$.
+:::
+```
+
+Classic `Passage (Q. 10-12):` syntax is also supported and stored cleanly as a shared group.
+
+---
+
+## 4. Question Syntax & Attribute Tags
+
+Questions start with `Q1.`, `Q2.`, or `1.`, `2.` and support BOTH bracket tags `[Key: Val]` and brace attributes `{key=val ...}`:
+
+- **Choice types:** `mcq` (`single_correct`), `msq` / `multi` (`multiple_correct`), `tf` (`true_false`), `assertion_reason`, `match_following`, `passage` (with 2 to 10 options `A)`–`J)`).
+- **Typed auto-graded (`tita`, `fill_blank`):**
+  - Numbers with tolerance, scientific notation, sig figs, units: `1.5e-4`, `25%`, `120 ms`, `3.14 ±0.05`, `0.693 [SigFigs: 3]`
+  - Tensor shapes / tuples: `answer_kind=tuple` -> `(32, 64, 28, 28)` (matches `32x64x28x28`, `32 × 64 × 28 × 28`)
+  - Unordered sets: `answer_kind=set` or `;unordered` -> `SGD | AdamW | RMSprop ;unordered`
+  - Matrices: `answer_kind=matrix` -> `[[1, 0], [0, 1]]` or `1 0; 0 1`
+- **Written types (`short_answer`, `long_answer`):**
+  - Specify `{type=short_answer marks=4 word_min=20 word_max=150}` or `{type=long_answer marks=6 word_min=60 word_max=350}`
+  - Provide `Model answer:` and bulleted `Rubric:` with point marks and hint `[keywords: ...]`:
+
+```markdown
+Q5. Explain vanishing gradients in sigmoid activations. {type=short_answer marks=4 word_min=20 word_max=150 tags="backprop,activations" year=2025 source="ExamForge Bank"}
+Model answer: Sigmoid derivative $\sigma'(z) = \sigma(z)(1-\sigma(z)) \le 0.25$, so chaining many layers shrinks gradients exponentially.
+Rubric:
+- State $\sigma'(z) \le 0.25$ bound (2m) [keywords: 0.25, derivative]
+- Explain exponential shrinkage across depth (2m) [keywords: chain rule, vanishing]
+```
+
+---
+
+## 5. Rich Media Blocks (`content_format = 'md'`)
+
+- **Math (Pandoc dollar rule):** `$x^2$` inline, `$$...$$` display (`₹5 and $10` renders literally as currency).
+- **Code blocks:** ```` ```python ```` (supported: `python`, `javascript`, `typescript`, `java`, `c`, `cpp`, `sql`, `bash`, `json`, `yaml`, `r`, `matlab`, `latex`). Lines inside code fences never split questions.
+- **GFM tables & Confusion Matrix:** standard `| col |` tables or ```` ```confusion ```` JSON (`{"labels":["Pos","Neg"],"matrix":[[45,5],[3,47]]}`).
+- **Charts (```` ```chart ````):** schema-validated Chart.js JSON (`line`, `bar`, `scatter`, `pie`, max 2,000 points, optional `yScale: "logarithmic"`).
+- **Diagrams:** ```` ```mermaid ```` (`flowchart`, `sequence`, `class`, `state`), ```` ```graph ```` (`{directed, layout: "circular"|"force"|"layers", nodes, edges}`), and sanitized ```` ```svg ````.
+- **Local/ZIP Figures:** `![Clear alt text](images/plot.png "Optional caption")` or `fig:KEY`. Always provide descriptive alt text.
+
+---
+
+## 6. Answer Key & Solutions
+
+```markdown
+=== ANSWER KEY ===
+1. B
+2. (32, 64, 14, 14)
+3. AdamW | RMSprop | SGD ;unordered
+
+=== SOLUTIONS ===
+S1. Answer: B. Multi-paragraph explanations are preserved across blank lines.
+```
+

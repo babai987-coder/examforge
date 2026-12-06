@@ -19,6 +19,7 @@ from models import (
     Exam,
     Note,
     Question,
+    QuestionGroup,
     Response,
     Setting,
     compute_asset_key,
@@ -40,7 +41,7 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "c4d8f20e9b11"
+BACKUP_SCHEMA_REVISION = "d7e1a92c4f01"
 
 
 @bp.get("/api/backup/export")
@@ -219,6 +220,19 @@ def import_backup():
             exam.key_meta = ed.get("key_meta")
         db.session.add(exam)
         db.session.flush()
+        for gd in ed.get("groups") or []:
+            gkey = str(gd.get("group_id") or gd.get("group_key") or "").strip()[:64]
+            if not gkey:
+                continue
+            grp = QuestionGroup(
+                exam_id=exam.id,
+                group_key=gkey,
+                title=str(gd.get("title") or "")[:200] or None,
+                content=str(gd.get("content") or ""),
+                content_format="md" if gd.get("content_format") == "md" else "plain",
+            )
+            grp.figures = gd.get("figures") if isinstance(gd.get("figures"), list) else []
+            db.session.add(grp)
         if ed.get("id"):
             exam_id_map[int(ed["id"])] = exam.id
 
@@ -247,6 +261,14 @@ def import_backup():
                 explanation=str(qd.get("explanation", "")),
                 subject=str(qd.get("subject", "General"))[:100],
                 topic=str(qd.get("topic", "General"))[:100],
+                topic_path=(str(qd.get("topic_path") or "").strip()[:300] or None),
+                year=int(qd["year"]) if qd.get("year") is not None else None,
+                source=(str(qd.get("source") or "").strip()[:200] or None),
+                content_format="md" if qd.get("content_format") == "md" else "plain",
+                model_answer=str(qd.get("model_answer") or "") or None,
+                word_min=int(qd["word_min"]) if qd.get("word_min") is not None else None,
+                word_max=int(qd["word_max"]) if qd.get("word_max") is not None else None,
+                group_id=(str(qd.get("group_id") or "").strip()[:64] or None),
                 confidence=float(qd.get("confidence", 1.0)),
                 low_confidence=(
                     bool(qd.get("low_confidence"))
@@ -256,6 +278,9 @@ def import_backup():
                 starred=bool(qd.get("starred", False)),
             )
             q.options = qd.get("options") or {}
+            q.tags = qd.get("tags") if isinstance(qd.get("tags"), list) else []
+            q.rubric = qd.get("rubric") if isinstance(qd.get("rubric"), list) else []
+            q.figures = qd.get("figures") if isinstance(qd.get("figures"), list) else []
             pw_list = qd.get("parse_warnings")
             if isinstance(pw_list, list):
                 q.parse_warnings = [str(w).strip()[:300] for w in pw_list if str(w).strip()][:30]
@@ -302,20 +327,24 @@ def import_backup():
             new_qid = q_id_map.get(int(rd["question_id"])) if rd.get("question_id") else None
             if not new_qid:
                 continue
-            db.session.add(
-                Response(
-                    user_id=current_user.id,
-                    attempt_id=att.id,
-                    question_id=new_qid,
-                    chosen_option=rd.get("chosen_option"),
-                    status=rd.get("status", "not_visited"),
-                    marked=bool(rd.get("marked", False)),
-                    time_spent_sec=int(rd.get("time_spent_sec", 0)),
-                    is_correct=rd.get("is_correct"),
-                    override_correct=rd.get("override_correct"),
-                    rev=int(rd.get("rev", 0)),
-                )
+            resp_obj = Response(
+                user_id=current_user.id,
+                attempt_id=att.id,
+                question_id=new_qid,
+                chosen_option=rd.get("chosen_option"),
+                answer_text=rd.get("answer_text"),
+                review_status=str(rd.get("review_status") or "na")[:20],
+                marks_awarded=float(rd["marks_awarded"]) if rd.get("marks_awarded") is not None else None,
+                status=rd.get("status", "not_visited"),
+                marked=bool(rd.get("marked", False)),
+                time_spent_sec=int(rd.get("time_spent_sec", 0)),
+                is_correct=rd.get("is_correct"),
+                override_correct=rd.get("override_correct"),
+                rev=int(rd.get("rev", 0)),
             )
+            resp_obj.self_scores = rd.get("self_scores") if isinstance(rd.get("self_scores"), list) else []
+            resp_obj.answer_attachments = rd.get("answer_attachments") if isinstance(rd.get("answer_attachments"), list) else []
+            db.session.add(resp_obj)
 
     for errd in body.errors:
         new_qid = q_id_map.get(int(errd["question_id"])) if errd.get("question_id") else None

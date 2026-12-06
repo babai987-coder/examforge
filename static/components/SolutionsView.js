@@ -49,6 +49,10 @@ const SolutionsView = {
               <div class="small text-warning fw-semibold" v-else>
                 <i class="bi bi-info-circle me-1"></i>Not scored yet, upload answer key ({{ detail.attempt.attempted_count }}/{{ detail.attempt.total_questions }} attempted)
               </div>
+              <div v-if="pendingSelfReviewCount > 0" class="alert alert-warning py-2 px-3 small mt-2 mb-0 d-flex align-items-center gap-2">
+                <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                <span><strong>{{ pendingSelfReviewCount }}</strong> written answer{{ pendingSelfReviewCount === 1 ? '' : 's' }} need self-review.</span>
+              </div>
             </div>
             <div class="d-flex flex-wrap gap-2">
               <label class="btn btn-outline-primary btn-sm mb-0">
@@ -72,7 +76,7 @@ const SolutionsView = {
         <!-- Filters -->
         <div class="d-flex flex-wrap gap-2 mb-3">
           <button
-            v-for="f in ['All', 'Wrong', 'Skipped', 'Correct', 'Marked']"
+            v-for="f in ['All', 'Wrong', 'Skipped', 'Correct', 'Marked', 'Needs Review']"
             :key="f"
             class="btn btn-sm"
             :class="filter === f ? 'btn-ef-primary' : 'btn-outline-secondary'"
@@ -106,7 +110,30 @@ const SolutionsView = {
               </button>
             </div>
 
-            <div class="mb-3 fw-medium" style="white-space: pre-line;">{{ q.text }}</div>
+            <div v-if="questionGroup(q)" class="p-2 mb-3 rounded border bg-body-tertiary small">
+              <strong class="d-block text-muted mb-1">{{ questionGroup(q).title || 'Shared Context' }}</strong>
+              <ef-rich
+                :content="questionGroup(q).content"
+                :content-format="questionGroup(q).content_format || 'md'"
+                :question-id="'sol-grp-' + questionGroup(q).id"
+                scope="group"
+                :figures="questionGroup(q).figures || []"
+                :exam-id="q.exam_id"
+                :exam-title="detail.exam.title"
+              />
+            </div>
+
+            <div class="mb-3 fw-medium">
+              <ef-rich
+                :content="q.text"
+                :content-format="q.content_format || 'plain'"
+                :question-id="q.id"
+                scope="stem"
+                :figures="q.figures || []"
+                :exam-id="q.exam_id"
+                :exam-title="detail.exam.title"
+              />
+            </div>
             <div v-if="q.image_path" class="mb-3">
               <ef-asset
                 :asset-key="q.image_asset_key || ''"
@@ -124,10 +151,103 @@ const SolutionsView = {
 
             <div class="row g-2 mb-3" v-if="questionOptionKeys(q).length > 0">
               <div class="col-md-6" v-for="opt in questionOptionKeys(q)" :key="opt">
-                <div class="p-2 rounded border small d-flex align-items-center gap-2" :class="optionHighlight(q, opt)">
+                <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="optionHighlight(q, opt)">
                   <strong>{{ opt }})</strong>
-                  <span>{{ q.options[opt] }}</span>
+                  <div class="flex-grow-1">
+                    <ef-rich
+                      :content="q.options[opt]"
+                      :content-format="q.content_format || 'plain'"
+                      :question-id="q.id + '-sol-opt-' + opt"
+                      scope="option"
+                      :figures="q.figures || []"
+                      :exam-id="q.exam_id"
+                      :exam-title="detail.exam.title"
+                    />
+                  </div>
                 </div>
+              </div>
+            </div>
+            <div v-else-if="isWrittenQ(q)" class="p-3 rounded border mb-3 small">
+              <div class="mb-3">
+                <div class="fw-semibold text-muted mb-1">Your Written Answer</div>
+                <div v-if="(q.response?.answer_text || '').trim()" class="p-2 rounded bg-body-tertiary border">
+                  <ef-rich :content="q.response.answer_text" content-format="md" :question-id="q.id + '-ans'" scope="written" />
+                </div>
+                <div v-else class="text-muted fst-italic">No written response submitted.</div>
+                <div v-if="q.response?.answer_attachments?.length" class="d-flex flex-wrap gap-2 mt-2">
+                  <ef-asset
+                    v-for="(att, aIdx) in q.response.answer_attachments"
+                    :key="att.asset_key || aIdx"
+                    :asset-key="att.asset_key"
+                    :src="att.url || ('/api/assets/' + encodeURIComponent(att.asset_key) + '/file')"
+                    :exam-id="q.exam_id"
+                    :exam-title="detail.exam.title"
+                    :question-id="q.id"
+                    :alt="'Attached written work ' + (aIdx + 1)"
+                    img-class="rounded border"
+                    img-style="max-height: 110px;"
+                  />
+                </div>
+              </div>
+
+              <div v-if="q.model_answer" class="mb-3">
+                <div class="fw-semibold text-success-emphasis mb-1">Model Answer</div>
+                <div class="p-2 rounded bg-body-tertiary border">
+                  <ef-rich :content="q.model_answer" content-format="md" :question-id="q.id + '-model'" scope="model_answer" :figures="q.figures || []" />
+                </div>
+              </div>
+
+              <div v-if="q.response?.id" class="p-2 rounded bg-body-tertiary border">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <span class="fw-semibold">
+                    Self-Review Rubric
+                    <span class="badge ms-1" :class="q.response.review_status === 'done' ? 'text-bg-success' : 'text-bg-warning'">
+                      {{ q.response.review_status === 'done' ? 'Reviewed' : 'Pending Review' }}
+                    </span>
+                  </span>
+                  <span class="ef-mono fw-semibold">Awarded: {{ rubricTotal(q) }} / {{ rubricMax(q) }}</span>
+                </div>
+                <div v-for="(item, rIdx) in (q.rubric || [])" :key="rIdx" class="border rounded p-2 mb-2 bg-body">
+                  <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+                    <div class="flex-grow-1">
+                      <div>{{ item.text }} <span class="text-muted">({{ item.marks }} marks)</span></div>
+                      <div v-if="q.response?.rubric_hints && q.response.rubric_hints[rIdx]" class="d-flex flex-wrap gap-1 mt-1">
+                        <span v-for="kw in q.response.rubric_hints[rIdx].matched_keywords" :key="'m-' + kw" class="badge text-bg-success">+ {{ kw }}</span>
+                        <span v-for="kw in q.response.rubric_hints[rIdx].missing_keywords" :key="'x-' + kw" class="badge bg-secondary-subtle text-body border">missing: {{ kw }}</span>
+                      </div>
+                    </div>
+                    <div class="input-group input-group-sm" style="width: 130px;">
+                      <span class="input-group-text">Marks</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        :max="item.marks"
+                        class="form-control"
+                        :aria-label="'Rubric criterion ' + (rIdx + 1) + ' score for Q' + q.number"
+                        :value="getSelfScore(q, rIdx)"
+                        @input="setSelfScore(q, rIdx, $event.target.value, item.marks)"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div v-if="!q.rubric || !q.rubric.length" class="mb-2">
+                  <label class="form-label small mb-1" :for="'selfSingle-' + q.id">Manual Marks (out of {{ q.marks_correct ?? detail.exam.marks_correct }})</label>
+                  <input
+                    :id="'selfSingle-' + q.id"
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    :max="q.marks_correct ?? detail.exam.marks_correct"
+                    class="form-control form-control-sm"
+                    style="max-width: 140px;"
+                    :value="getSelfScore(q, 0)"
+                    @input="setSelfScore(q, 0, $event.target.value, q.marks_correct ?? detail.exam.marks_correct)"
+                  />
+                </div>
+                <button type="button" class="btn btn-ef-primary btn-sm" @click="saveSelfReview(q)">
+                  <i class="bi bi-check2-square me-1" aria-hidden="true"></i>Save Self-Review
+                </button>
               </div>
             </div>
             <div v-else-if="isTypedQ(q)" class="p-3 rounded border mb-3 small">
@@ -177,7 +297,15 @@ const SolutionsView = {
 
             <div v-if="q.explanation" class="p-3 rounded bg-body-tertiary border small mb-2">
               <div class="fw-semibold mb-1"><i class="bi bi-lightbulb me-1 text-warning"></i>Explanation</div>
-              <div>{{ q.explanation }}</div>
+              <ef-rich
+                :content="q.explanation"
+                :content-format="q.content_format || 'plain'"
+                :question-id="q.id + '-exp'"
+                scope="explanation"
+                :figures="q.figures || []"
+                :exam-id="q.exam_id"
+                :exam-title="detail.exam.title"
+              />
             </div>
             <div v-else-if="q.page_image_path" class="mb-2">
               <small class="text-muted d-block mb-1">Solution page fallback:</small>
@@ -363,6 +491,24 @@ const SolutionsView = {
       return (detail.value.questions || []).some((q) => q.answer_source === "pdf_unverified");
     });
 
+    const groupsById = computed(() => {
+      const map = {};
+      for (const g of detail.value?.groups || []) {
+        if (g && g.id) map[g.id] = g;
+      }
+      return map;
+    });
+
+    function questionGroup(q) {
+      return q && q.group_id ? (groupsById.value[q.group_id] || null) : null;
+    }
+
+    const pendingSelfReviewCount = computed(() => {
+      return (detail.value?.questions || []).filter(
+        (q) => WRITTEN_QTYPES.has(q.question_type) && q.response?.review_status === "pending"
+      ).length;
+    });
+
     const filteredAlignRows = computed(() => {
       const rows = alignPreview.value?.rows || [];
       if (alignProblemsOnly.value) return rows.filter((r) => r.status !== "ok");
@@ -373,8 +519,9 @@ const SolutionsView = {
       if (!detail.value) return [];
       return detail.value.questions.filter((q) => {
         const r = q.response || {};
+        if (filter.value === "Needs Review") return WRITTEN_QTYPES.has(q.question_type) && r.review_status === "pending";
         if (filter.value === "Wrong") return r.chosen_option && r.is_correct === false;
-        if (filter.value === "Skipped") return !r.chosen_option;
+        if (filter.value === "Skipped") return !r.chosen_option && !r.answer_text;
         if (filter.value === "Correct") return r.is_correct === true;
         if (filter.value === "Marked") return !!r.marked;
         return true;
@@ -401,11 +548,15 @@ const SolutionsView = {
     }
 
     function hasQuestionKey(q) {
-      return Boolean(q && (q.correct_option || (Array.isArray(q.accepted_answers) && q.accepted_answers.length)));
+      return Boolean(q && (q.correct_option || (Array.isArray(q.accepted_answers) && q.accepted_answers.length) || WRITTEN_QTYPES.has(q.question_type)));
     }
 
     function statusLabel(q) {
       const r = q.response || {};
+      if (WRITTEN_QTYPES.has(q.question_type)) {
+        if (r.review_status === "done") return r.is_correct === true ? "Correct" : "Reviewed";
+        return "Needs Review";
+      }
       if (!hasQuestionKey(q) && r.override_correct == null) return "No Key";
       if (!r.chosen_option) return "Skipped";
       if (r.is_correct === true) return "Correct";
@@ -415,16 +566,85 @@ const SolutionsView = {
 
     function statusChipClass(q) {
       const lbl = statusLabel(q);
-      if (lbl === "Correct") return "bg-success";
+      if (lbl === "Correct" || lbl === "Reviewed") return "bg-success";
+      if (lbl === "Needs Review") return "bg-warning text-dark";
       if (lbl === "Wrong") return "bg-danger";
       return "bg-secondary";
     }
 
     const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+    const WRITTEN_QTYPES = new Set(["short_answer", "long_answer"]);
+    const selfDrafts = reactive({});
 
     function isTypedQ(q) {
       return Boolean(q && TYPED_QTYPES.has(q.question_type));
+    }
+
+    function isWrittenQ(q) {
+      return Boolean(q && WRITTEN_QTYPES.has(q.question_type));
+    }
+
+    function _ensureSelfDraft(q) {
+      if (!selfDrafts[q.id]) {
+        const existing = Array.isArray(q.response?.self_scores) ? q.response.self_scores : [];
+        const byIdx = {};
+        for (const item of existing) {
+          if (item && typeof item === "object" && typeof item.index === "number") {
+            byIdx[item.index] = item.checked ? Number(item.marks ?? 0) : 0;
+          }
+        }
+        const len = Math.max(1, (q.rubric || []).length);
+        const arr = [];
+        for (let i = 0; i < len; i++) {
+          const val = byIdx[i] !== undefined ? byIdx[i] : Number(existing[i] ?? 0);
+          arr.push(Number.isNaN(val) ? 0 : val);
+        }
+        selfDrafts[q.id] = arr;
+      }
+      return selfDrafts[q.id];
+    }
+
+    function getSelfScore(q, idx) {
+      return _ensureSelfDraft(q)[idx] ?? 0;
+    }
+
+    function setSelfScore(q, idx, val, maxVal) {
+      const arr = _ensureSelfDraft(q);
+      let num = parseFloat(val);
+      if (Number.isNaN(num) || num < 0) num = 0;
+      if (maxVal != null && num > Number(maxVal)) num = Number(maxVal);
+      arr[idx] = num;
+    }
+
+    function rubricTotal(q) {
+      return _ensureSelfDraft(q).reduce((s, x) => s + Number(x || 0), 0);
+    }
+
+    function rubricMax(q) {
+      const rb = q.rubric || [];
+      if (rb.length) return rb.reduce((s, item) => s + Number(item.marks || 0), 0);
+      return Number(q.marks_correct ?? detail.value?.exam?.marks_correct ?? 0);
+    }
+
+    async function saveSelfReview(q) {
+      if (!q?.response?.id || !detail.value?.attempt?.id) return;
+      try {
+        const rawArr = _ensureSelfDraft(q);
+        const selfScores = rawArr.map((val, idx) => {
+          const num = Math.max(0, Number(val || 0));
+          return { index: idx, checked: num > 0, marks: num };
+        });
+        await api.post(`/api/attempts/${detail.value.attempt.id}/responses/${q.response.id}/self-review`, {
+          self_scores: selfScores,
+          review_status: "done",
+        });
+        store.toast("Self-review saved & attempt score updated.", "success");
+        delete selfDrafts[q.id];
+        await loadAttempt();
+      } catch (err) {
+        store.toast(err.message || "Could not save self-review.", "error");
+      }
     }
 
     function formatBlankAnswer(raw) {
@@ -498,7 +718,7 @@ const SolutionsView = {
         .filter((k) => OPTION_LETTERS.includes(k))
         .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
       if (keys.length > 0) return keys;
-      if (q && !TYPED_QTYPES.has(q.question_type)) {
+      if (q && !TYPED_QTYPES.has(q.question_type) && !WRITTEN_QTYPES.has(q.question_type)) {
         return OPTION_LETTERS.slice(0, 4);
       }
       return [];
@@ -700,6 +920,14 @@ const SolutionsView = {
       statusLabel,
       statusChipClass,
       isTypedQ,
+      isWrittenQ,
+      questionGroup,
+      pendingSelfReviewCount,
+      getSelfScore,
+      setSelfScore,
+      rubricTotal,
+      rubricMax,
+      saveSelfReview,
       formatBlankAnswer,
       formatAcceptedKey,
       canAcceptAlternative,

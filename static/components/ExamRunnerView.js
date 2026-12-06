@@ -82,7 +82,32 @@ const ExamRunnerView = {
                 </div>
               </div>
 
-              <div class="fs-5 mb-4 lh-base" style="white-space: pre-line;" dir="auto">{{ currentQ.text }}</div>
+              <div v-if="currentGroup" class="p-3 mb-3 rounded border bg-body-tertiary">
+                <div class="small fw-semibold text-muted mb-1">
+                  <i class="bi bi-layers me-1" aria-hidden="true"></i>{{ currentGroup.title || 'Shared Context' }}
+                </div>
+                <ef-rich
+                  :content="currentGroup.content"
+                  :content-format="currentGroup.content_format || 'md'"
+                  :question-id="'grp-' + currentGroup.id"
+                  scope="group"
+                  :figures="currentGroup.figures || []"
+                  :exam-id="exam.id"
+                  :exam-title="exam.title"
+                />
+              </div>
+
+              <div class="fs-5 mb-4 lh-base">
+                <ef-rich
+                  :content="currentQ.text"
+                  :content-format="currentQ.content_format || 'plain'"
+                  :question-id="currentQ.id"
+                  scope="stem"
+                  :figures="currentQ.figures || []"
+                  :exam-id="exam.id"
+                  :exam-title="exam.title"
+                />
+              </div>
 
               <div v-if="currentQ.image_path" class="mb-4 text-center">
                 <div class="d-block" @click="cropZoomOpen = true" style="cursor: zoom-in;">
@@ -132,6 +157,78 @@ const ExamRunnerView = {
                   </div>
                 </div>
               </div>
+              <!-- Written Answer Input (Short / Long Answer with Markdown & Photo Upload) -->
+              <div v-else-if="isCurrentWritten" :key="'written-' + currentQ.id" class="mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <div class="btn-group btn-group-sm" role="group" aria-label="Written response mode">
+                    <button type="button" class="btn" :class="!writtenPreview ? 'btn-primary' : 'btn-outline-secondary'" @click="writtenPreview = false">Write</button>
+                    <button type="button" class="btn" :class="writtenPreview ? 'btn-primary' : 'btn-outline-secondary'" @click="writtenPreview = true">Preview</button>
+                  </div>
+                  <div class="small text-muted d-flex align-items-center gap-2">
+                    <span :class="writtenWordClass">{{ writtenWordCount }} words</span>
+                    <span v-if="currentQ.word_min || currentQ.word_max">
+                      (target {{ currentQ.word_min || 0 }}–{{ currentQ.word_max || '∞' }})
+                    </span>
+                  </div>
+                </div>
+                <textarea
+                  v-if="!writtenPreview"
+                  :id="'writtenBox-' + currentQ.id"
+                  class="form-control font-monospace"
+                  :rows="currentQ.question_type === 'long_answer' ? 8 : 4"
+                  maxlength="20000"
+                  :aria-label="'Written answer for question ' + currentQ.number"
+                  :value="currentResp?.answer_text || ''"
+                  @input="onWrittenInput(currentQ, $event.target.value)"
+                  @keydown="onWrittenKeydown($event, currentQ)"
+                  placeholder="Write your explanation here (Markdown & LaTeX $...$ supported, Tab inserts spaces)..."
+                ></textarea>
+                <div v-else class="p-3 rounded border bg-body-tertiary mb-2" style="min-height: 120px;">
+                  <ef-rich
+                    v-if="(currentResp?.answer_text || '').trim()"
+                    :content="currentResp.answer_text"
+                    content-format="md"
+                    :question-id="currentQ.id + '-written-preview'"
+                    scope="written"
+                    :exam-id="exam.id"
+                    :exam-title="exam.title"
+                  />
+                  <span v-else class="small text-muted">Nothing written yet.</span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                  <input ref="attInputRef" type="file" accept="image/*" class="d-none" @change="onAttachmentSelected" />
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    :disabled="uploadingAttachment || (currentResp?.answer_attachments?.length || 0) >= 5"
+                    @click="$refs.attInputRef.click()"
+                  >
+                    <i class="bi bi-camera me-1" aria-hidden="true"></i>{{ uploadingAttachment ? 'Uploading...' : 'Attach work photo' }}
+                  </button>
+                  <span class="small text-muted">{{ (currentResp?.answer_attachments?.length || 0) }}/5 photos</span>
+                </div>
+                <div v-if="currentResp?.answer_attachments?.length" class="d-flex flex-wrap gap-2 mt-2">
+                  <div v-for="(att, aIdx) in currentResp.answer_attachments" :key="att.asset_key || aIdx" class="position-relative border rounded p-1 bg-body-tertiary">
+                    <ef-asset
+                      :asset-key="att.asset_key"
+                      :src="att.url || ('/api/assets/' + encodeURIComponent(att.asset_key) + '/file')"
+                      :exam-id="exam.id"
+                      :exam-title="exam.title"
+                      :question-id="currentQ.id"
+                      :alt="'Written work photo ' + (aIdx + 1)"
+                      img-class="rounded"
+                      img-style="max-height: 84px; max-width: 120px; object-fit: cover;"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm py-0 px-1 position-absolute top-0 end-0"
+                      :aria-label="'Remove photo ' + (aIdx + 1)"
+                      @click="removeAttachment(currentQ, aIdx)"
+                    >&times;</button>
+                  </div>
+                </div>
+              </div>
+
               <div v-else :key="'opts-' + currentQ.id" :class="displayedOptions.length >= 6 ? 'row g-3 mb-4 ef-options-grid-2col' : 'd-flex flex-column gap-3 mb-4'">
                 <div v-if="displayedOptions.length === 0" class="p-3 rounded border small ef-lowconf-note">
                   No choice options were extracted for this low-confidence question.
@@ -147,7 +244,17 @@ const ExamRunnerView = {
                     @click="selectOption(item.canonicalKey)"
                   >
                     <span class="ef-option-badge">{{ item.displayLabel }}</span>
-                    <span class="pt-1" dir="auto">{{ item.text }}</span>
+                    <div class="pt-1 flex-grow-1 text-start">
+                      <ef-rich
+                        :content="item.text"
+                        :content-format="currentQ.content_format || 'plain'"
+                        :question-id="currentQ.id + '-opt-' + item.canonicalKey"
+                        scope="option"
+                        :figures="currentQ.figures || []"
+                        :exam-id="exam.id"
+                        :exam-title="exam.title"
+                      />
+                    </div>
                   </button>
                 </div>
               </div>
@@ -299,14 +406,36 @@ const ExamRunnerView = {
 
     const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+    const WRITTEN_QTYPES = new Set(["short_answer", "long_answer"]);
     const typedDrafts = reactive({});
+    const groupsMap = reactive({});
+    const writtenPreview = ref(false);
+    const uploadingAttachment = ref(false);
     let typedDebounceTimer = null;
     let pendingTypedQid = null;
 
     const currentQ = computed(() => questions.value[currentIdx.value] || null);
+    const currentGroup = computed(() => {
+      const q = currentQ.value;
+      if (!q || !q.group_id) return null;
+      return groupsMap[q.group_id] || null;
+    });
     const lowConfQuestionCount = computed(() => questions.value.filter((q) => q.low_confidence).length);
     const currentResp = computed(() => (currentQ.value ? responses[currentQ.value.id] : {}));
     const isCurrentTyped = computed(() => Boolean(currentQ.value && TYPED_QTYPES.has(currentQ.value.question_type)));
+    const isCurrentWritten = computed(() => Boolean(currentQ.value && WRITTEN_QTYPES.has(currentQ.value.question_type)));
+    const writtenWordCount = computed(() => {
+      const txt = String(currentResp.value?.answer_text || "").trim();
+      return txt ? txt.split(/\s+/).length : 0;
+    });
+    const writtenWordClass = computed(() => {
+      const q = currentQ.value;
+      const cnt = writtenWordCount.value;
+      if (!q) return "";
+      if (q.word_max && cnt > q.word_max) return "text-warning-emphasis fw-semibold";
+      if (q.word_min && cnt > 0 && cnt < q.word_min) return "text-info-emphasis fw-semibold";
+      return "";
+    });
     const blankIndices = computed(() => {
       const n = Math.max(1, Number(currentQ.value?.blank_count || 1));
       return Array.from({ length: n }, (_, i) => i);
@@ -314,6 +443,8 @@ const ExamRunnerView = {
     const canClearCurrent = computed(() => {
       if (!currentQ.value) return false;
       if (currentResp.value?.chosen_option) return true;
+      if (String(currentResp.value?.answer_text || "").trim()) return true;
+      if (Array.isArray(currentResp.value?.answer_attachments) && currentResp.value.answer_attachments.length > 0) return true;
       const arr = typedDrafts[currentQ.value.id];
       return Array.isArray(arr) && arr.some((v) => String(v || "").length > 0);
     });
@@ -327,7 +458,7 @@ const ExamRunnerView = {
     }
     const displayedOptions = computed(() => {
       const q = currentQ.value;
-      if (!q || TYPED_QTYPES.has(q.question_type)) return [];
+      if (!q || TYPED_QTYPES.has(q.question_type) || WRITTEN_QTYPES.has(q.question_type)) return [];
       const opts = q.options || {};
       const presentKeys = OPTION_LETTERS.filter((k) => String(opts[k] || "").trim().length > 0);
       const isContiguous =
@@ -409,8 +540,13 @@ const ExamRunnerView = {
       const r = responses[qid];
       if (!r) return;
       r.rev = (r.rev || 0) + 1;
-      if (r.chosen_option && r.marked) r.status = "answered_marked";
-      else if (r.chosen_option) r.status = "answered";
+      const hasWritten = Boolean(
+        String(r.answer_text || "").trim() ||
+        (Array.isArray(r.answer_attachments) && r.answer_attachments.length > 0)
+      );
+      const answered = Boolean(r.chosen_option || hasWritten);
+      if (answered && r.marked) r.status = "answered_marked";
+      else if (answered) r.status = "answered";
       else if (r.marked) r.status = "marked";
       else r.status = "not_answered";
       mirrorLocal();
@@ -515,6 +651,83 @@ const ExamRunnerView = {
       onTypedBlankInput(currentQ.value, 0, val);
     }
 
+    function onWrittenInput(q, val) {
+      if (!q || !responses[q.id]) return;
+      responses[q.id].answer_text = String(val ?? "").slice(0, 20000);
+      updateStatus(q.id);
+    }
+
+    function onWrittenKeydown(e, q) {
+      if (e.key !== "Tab") return;
+      e.preventDefault();
+      const el = e.target;
+      if (!el) return;
+      const start = el.selectionStart || 0;
+      const end = el.selectionEnd || 0;
+      const cur = el.value || "";
+      const next = cur.slice(0, start) + "  " + cur.slice(end);
+      onWrittenInput(q, next);
+      nextTick(() => {
+        el.value = next;
+        el.setSelectionRange(start + 2, start + 2);
+      });
+    }
+
+    async function onAttachmentSelected(e) {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      const q = currentQ.value;
+      if (!f || !q || !responses[q.id]) return;
+      const cur = Array.isArray(responses[q.id].answer_attachments) ? responses[q.id].answer_attachments : [];
+      if (cur.length >= 5) {
+        store.toast("Maximum 5 attachments per question.", "warning");
+        return;
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        store.toast("Image exceeds 5 MB limit.", "error");
+        return;
+      }
+      uploadingAttachment.value = true;
+      try {
+        const fd = new FormData();
+        fd.append("kind", "handwritten");
+        fd.append("file", f);
+        const res = await api.upload("/api/assets/upload", fd);
+        const meta = res.asset || res;
+        const att = {
+          asset_key: meta.asset_key,
+          url: meta.url || `/api/assets/${encodeURIComponent(meta.asset_key)}/file`,
+          mime_type: meta.mime_type,
+          byte_size: meta.byte_size,
+          sha256: meta.sha256 || "",
+        };
+        responses[q.id].answer_attachments = [...cur, att];
+        if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
+          try {
+            await localDb.putAsset(store.user.id, {
+              asset_key: att.asset_key,
+              blob: f,
+              mime_type: att.mime_type || f.type,
+              sha256: att.sha256 || "",
+              exam_id: exam.value?.id || null,
+              question_id: q.id,
+            });
+          } catch (_) {}
+        }
+        updateStatus(q.id);
+      } catch (err) {
+        store.toast(err.message || "Could not upload photo.", "error");
+      } finally {
+        uploadingAttachment.value = false;
+      }
+    }
+
+    function removeAttachment(q, idx) {
+      if (!q || !responses[q.id] || !Array.isArray(responses[q.id].answer_attachments)) return;
+      responses[q.id].answer_attachments.splice(idx, 1);
+      updateStatus(q.id);
+    }
+
     function clearOption() {
       const q = currentQ.value;
       if (!q) return;
@@ -528,6 +741,8 @@ const ExamRunnerView = {
         typedDrafts[q.id] = Array(n).fill("");
       }
       responses[q.id].chosen_option = null;
+      responses[q.id].answer_text = null;
+      responses[q.id].answer_attachments = [];
       updateStatus(q.id);
     }
 
@@ -787,6 +1002,9 @@ const ExamRunnerView = {
           return;
         }
         questions.value = res.questions || [];
+        (res.groups || []).forEach((g) => {
+          if (g && g.id) groupsMap[g.id] = g;
+        });
         totalDurationSec.value = (exam.value.duration_min || 60) * 60;
         elapsedSec.value = attempt.value.time_spent_sec || 0;
         tabSwitches.value = attempt.value.tab_switches || 0;
@@ -796,6 +1014,8 @@ const ExamRunnerView = {
           responses[q.id] = q.response || {
             question_id: q.id,
             chosen_option: null,
+            answer_text: null,
+            answer_attachments: [],
             status: "not_visited",
             marked: false,
             time_spent_sec: 0,
@@ -927,9 +1147,19 @@ const ExamRunnerView = {
       responses,
       currentIdx,
       currentQ,
+      currentGroup,
       lowConfQuestionCount,
       currentResp,
       isCurrentTyped,
+      isCurrentWritten,
+      writtenPreview,
+      writtenWordCount,
+      writtenWordClass,
+      uploadingAttachment,
+      onWrittenInput,
+      onWrittenKeydown,
+      onAttachmentSelected,
+      removeAttachment,
       blankIndices,
       canClearCurrent,
       questionMarksText,

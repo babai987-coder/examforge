@@ -1,0 +1,20 @@
+Convert the provided study notes, problems, or notebook into clean **ExamForge Format V1.2 Markdown**.
+Rules:
+1. Start with header metadata:
+   FORMAT: V1.2
+   EXAM TITLE: <concise title>
+   EXAM TYPE: 1h   (or 2h / 3h)
+   MARKS PER CORRECT: 4
+   NEGATIVE MARKING: 1
+2. Organize sections using `## Subject`, `### Topic`, `#### Subtopic` headings so `topic_path` builds cleanly.
+3. Wrap shared passages, datasets, or multi-question figures in `:::group title="..."` ... `:::`.
+4. Number questions sequentially (`Q1.`, `Q2.`, ...). Put tags on the question line:
+   - Choice: `{type=mcq}` (`A)`–`J)` options), `{type=msq}`, `{type=tf}`
+   - Numeric/Typed: `{type=tita answer_kind=number|tuple|set|matrix marks=4}`, `{type=fill_blank}` (use `____`)
+   - Written: `{type=short_answer marks=4 word_min=25 word_max=150}` or `{type=long_answer marks=6 word_min=60 word_max=350}`
+   - Optional taxonomy: `tags="cnn,pooling" year=2025 source="Original Notes"`
+5. Use Pandoc-safe LaTeX math (`$...$` with no space inside opening/closing `$`, or `$$...$$`), fenced code blocks (```` ```python ````), GFM tables, ```` ```confusion ```` JSON, ```` ```chart ```` JSON (`line`/`bar`/`scatter`/`pie`, max 2000 pts), ```` ```graph ```` JSON (`nodes`, `edges`, `layout`), or ```` ```mermaid ```` (`flowchart`, `sequence`). Always include alt text in `![alt text](images/file.png)`.
+6. For `short_answer` / `long_answer`, add `Model answer: ...` and bulleted `Rubric:` items with marks and `[keywords: ...]` right below the question.
+7. End with `=== ANSWER KEY ===` (`1. B`, `2. (32, 64, 14, 14)`, `3. A | B ;unordered`, `4. [[1,0],[0,1]]`) and `=== SOLUTIONS ===` (`S1. Answer: ... . Step-by-step explanation`).
+8. Do NOT wrap the entire response inside outer markdown code fences unless asked; emit raw clean Format V1.2 Markdown ready to paste.
+

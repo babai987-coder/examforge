@@ -10,6 +10,14 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
+from services.grading_stem import (
+    extract_stem_key_flags,
+    grade_matrix,
+    grade_set,
+    grade_tuple,
+    stem_numbers_match,
+)
+
 CHOICE_QUESTION_TYPES = frozenset(
     {
         "single_correct",
@@ -21,6 +29,8 @@ CHOICE_QUESTION_TYPES = frozenset(
     }
 )
 TYPED_QUESTION_TYPES = frozenset({"tita", "fill_blank", "numerical"})
+OPEN_QUESTION_TYPES = frozenset({"short_answer", "long_answer"})
+VALID_ANSWER_KINDS = frozenset({"text", "number", "tuple", "set", "matrix"})
 
 _WESTERN_GROUP_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:[eE][+-]?\d+)?%?$")
 _INDIAN_GROUP_RE = re.compile(r"^[+-]?\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d+)?(?:[eE][+-]?\d+)?%?$")
@@ -175,15 +185,30 @@ def grade_number(
     abs_tol: float = 0.0,
     rel_tol: float = 0.0,
     integer_only: bool | None = None,
+    sig_figs: int | None = None,
 ) -> bool:
-    """Grade one numeric answer using exact Fraction/Decimal arithmetic and tolerances."""
+    """Grade one numeric answer using exact Fraction/Decimal arithmetic, sig figs, scientific notation, and units."""
+    eff_abs = max(0.0, float(abs_tol or 0.0))
+    eff_rel = max(0.0, float(rel_tol or 0.0))
+    if sig_figs is not None:
+        return stem_numbers_match(
+            actual_raw, expected_raw, abs_tol=eff_abs, rel_tol=eff_rel, sig_figs=sig_figs
+        )
+
     exp_val, exp_has_dec = parse_numeric_value(expected_raw)
     act_val, act_has_dec = parse_numeric_value(actual_raw)
     if exp_val is None or act_val is None:
-        return False
+        # Handle scientific notation (1.5 x 10^-4), %, trailing units (ms, KB, Hz, etc.)
+        if integer_only is True:
+            # Even with units, integer-only rejects decimals if plain float has fractional part
+            pass
+        matched = stem_numbers_match(actual_raw, expected_raw, abs_tol=eff_abs, rel_tol=eff_rel)
+        if matched and integer_only is None and eff_abs == 0.0 and eff_rel == 0.0:
+            # Respect explicit integer-only key if expected is a pure integer without % or sci notation
+            if exp_val is not None and not exp_has_dec and "." in str(actual_raw or ""):
+                return False
+        return matched
 
-    eff_abs = max(0.0, float(abs_tol or 0.0))
-    eff_rel = max(0.0, float(rel_tol or 0.0))
     int_only = (not exp_has_dec and eff_abs == 0.0 and eff_rel == 0.0) if integer_only is None else bool(integer_only)
 
     if int_only and act_has_dec:
@@ -239,8 +264,14 @@ def parse_answer_key_expression(
             "accepted_answers": [],
             "abs_tol": 0.0,
             "blank_count": 1,
+            "sig_figs": None,
             "answer_kind": hint_answer_kind or ("number" if question_type == "tita" else "text"),
         }
+
+    flags = extract_stem_key_flags(text)
+    text = flags["cleaned"]
+    sig_figs = flags["sig_figs"]
+    unordered = flags["unordered"]
 
     # Extract optional trailing tolerance (±0.1 or +/-0.1) on single-blank or whole expression
     abs_tol = 0.0
@@ -275,21 +306,35 @@ def parse_answer_key_expression(
             "accepted_answers": [],
             "abs_tol": 0.0,
             "blank_count": 1,
+            "sig_figs": sig_figs,
             "answer_kind": hint_answer_kind or "text",
         }
 
-    # Infer answer_kind as "number" when every primary answer parses cleanly as a number
+    # Infer answer_kind cleanly
     all_numeric = all(parse_numeric_value(alts[0])[0] is not None for alts in blanks)
-    inferred_kind = hint_answer_kind if hint_answer_kind in {"number", "text"} else ("number" if all_numeric else "text")
+    if hint_answer_kind in VALID_ANSWER_KINDS:
+        inferred_kind = hint_answer_kind
+    elif unordered:
+        inferred_kind = "set"
+    elif all_numeric:
+        inferred_kind = "number"
+    else:
+        inferred_kind = "text"
+
     canonical = " ;; ".join(" | ".join(alts) for alts in blanks)
     if abs_tol > 0:
         canonical = f"{canonical} ±{abs_tol:g}"
+    if unordered and inferred_kind == "set":
+        canonical = f"{canonical} ;unordered"
+    if sig_figs is not None:
+        canonical = f"{canonical} [SigFigs: {sig_figs}]"
 
     return {
         "correct_option": canonical,
         "accepted_answers": blanks,
         "abs_tol": abs_tol,
         "blank_count": len(blanks),
+        "sig_figs": sig_figs,
         "answer_kind": inferred_kind,
     }
 
@@ -302,6 +347,7 @@ def grade_typed_answer(
     rel_tol: float = 0.0,
     blank_count: int = 1,
     partial_blanks: bool = False,
+    sig_figs: int | None = None,
 ) -> GradeResult:
     """Grade single or multi-blank typed answer against accepted alternatives per blank."""
     total_blanks = max(len(accepted_answers), int(blank_count or 1), 1)
@@ -319,15 +365,22 @@ def grade_typed_answer(
         if not alts or not actual:
             continue
         is_match = False
-        for alt in alts:
-            if answer_kind == "number":
-                if grade_number(alt, actual, abs_tol=abs_tol, rel_tol=rel_tol):
-                    is_match = True
-                    break
-            else:
-                if grade_text(alt, actual):
-                    is_match = True
-                    break
+        if answer_kind == "set":
+            is_match = grade_set(actual, alts, abs_tol=abs_tol, rel_tol=rel_tol)
+        elif answer_kind == "tuple":
+            is_match = grade_tuple(actual, alts, abs_tol=abs_tol, rel_tol=rel_tol)
+        elif answer_kind == "matrix":
+            is_match = grade_matrix(actual, alts, abs_tol=abs_tol, rel_tol=rel_tol)
+        else:
+            for alt in alts:
+                if answer_kind == "number":
+                    if grade_number(alt, actual, abs_tol=abs_tol, rel_tol=rel_tol, sig_figs=sig_figs):
+                        is_match = True
+                        break
+                else:
+                    if grade_text(alt, actual):
+                        is_match = True
+                        break
         if is_match:
             matched += 1
 
@@ -397,6 +450,9 @@ def evaluate_question_response(
             total_blanks=total_blanks,
         )
 
+    if qtype in OPEN_QUESTION_TYPES:
+        return GradeResult(is_correct=None, fraction_awarded=0.0, matched_blanks=0, total_blanks=1)
+
     if qtype in TYPED_QUESTION_TYPES:
         acc = get_question_accepted_answers(question)
         if not acc:
@@ -407,10 +463,12 @@ def evaluate_question_response(
             # Backward safety if any unmigrated 'numerical' dict is passed directly
             abs_tol = 1e-3
         akind = getattr(question, "answer_kind", None) or ("number" if qtype == "numerical" else "text")
+        sig_figs: int | None = None
         if getattr(question, "correct_option", None):
             parsed = parse_answer_key_expression(getattr(question, "correct_option", None), qtype, akind)
             if abs_tol == 0.0 and parsed["abs_tol"] > 0.0:
                 abs_tol = parsed["abs_tol"]
+            sig_figs = parsed.get("sig_figs")
         return grade_typed_answer(
             acc,
             chosen_raw,
@@ -419,6 +477,7 @@ def evaluate_question_response(
             rel_tol=rel_tol,
             blank_count=max(total_blanks, len(acc)),
             partial_blanks=partial_blanks,
+            sig_figs=sig_figs,
         )
 
     return grade_choice_answer(qtype, getattr(question, "correct_option", None), chosen_raw)

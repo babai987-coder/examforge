@@ -18,7 +18,7 @@ def main() -> int:
                 (
                     'const fs=require("fs"),vm=require("vm");'
                     'const files=["static/js/api.js","static/js/localdb.js","static/js/store.js","static/components/EfModal.js",'
-                    '"static/components/EfPinModal.js","static/components/EfAsset.js","static/components/DashboardView.js","static/components/TakeTestView.js",'
+                    '"static/components/EfPinModal.js","static/components/EfAsset.js","static/components/EfRich.js","static/components/FormatPanel.js","static/components/DashboardView.js","static/components/TakeTestView.js",'
                     '"static/components/ExamRunnerView.js","static/components/SolutionsView.js",'
                     '"static/components/ErrorNotebookView.js","static/components/HelpView.js","static/components/SettingsView.js",'
                     '"static/components/NotFoundView.js","static/components/AdminView.js",'

@@ -15,6 +15,17 @@ class QuestionDict(TypedDict, total=False):
     explanation: str
     subject: str
     topic: str
+    topic_path: str | None
+    tags: list[str]
+    year: int | None
+    source: str | None
+    content_format: str
+    model_answer: str | None
+    rubric: list[dict]
+    word_min: int | None
+    word_max: int | None
+    figures: list[dict]
+    group_id: str | None
     difficulty: str | None
     passage: str | None
     passage_id: str | None

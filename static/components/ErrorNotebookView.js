@@ -62,6 +62,20 @@ const ErrorNotebookView = {
             </select>
           </div>
         </div>
+        <div class="row g-2 mt-1">
+          <div class="col-6 col-md-4">
+            <input type="text" aria-label="Filter by topic path" class="form-control form-control-sm" placeholder="Topic path prefix (e.g. Deep Learning / CNN)" v-model="filterTopicPath" @input="loadErrors" />
+          </div>
+          <div class="col-6 col-md-3">
+            <input type="text" aria-label="Filter by question tag" class="form-control form-control-sm" placeholder="Tag (e.g. optimizer)" v-model="filterQTag" @input="loadErrors" />
+          </div>
+          <div class="col-6 col-md-2">
+            <input type="number" aria-label="Filter by year" class="form-control form-control-sm" placeholder="Year" v-model="filterYear" @input="loadErrors" />
+          </div>
+          <div class="col-6 col-md-3">
+            <input type="text" aria-label="Filter by source" class="form-control form-control-sm" placeholder="Source filter" v-model="filterSource" @input="loadErrors" />
+          </div>
+        </div>
       </div>
 
       <!-- Empty State -->
@@ -103,20 +117,37 @@ const ErrorNotebookView = {
             </div>
           </div>
 
-          <div class="fw-medium mb-2" style="white-space: pre-line;">
-            <strong>Q{{ err.question?.number }}.</strong>
-            <span
-              v-if="err.question?.source_number && err.question.source_number !== err.question.number"
-              class="badge bg-body-secondary text-body border ms-1 me-1"
-            >printed as Q{{ err.question.source_number }}</span>
-            {{ err.question?.text }}
+          <div class="fw-medium mb-2">
+            <div class="mb-1">
+              <strong>Q{{ err.question?.number }}.</strong>
+              <span
+                v-if="err.question?.source_number && err.question.source_number !== err.question.number"
+                class="badge bg-body-secondary text-body border ms-1 me-1"
+              >printed as Q{{ err.question.source_number }}</span>
+              <span v-if="err.question?.topic_path" class="badge bg-secondary-subtle text-body border ms-1">{{ err.question.topic_path }}</span>
+            </div>
+            <ef-rich
+              :content="err.question?.text || ''"
+              :content-format="err.question?.content_format || 'plain'"
+              :question-id="'err-' + err.id"
+              scope="stem"
+              :figures="err.question?.figures || []"
+            />
           </div>
 
           <div class="row g-2 mb-2" v-if="questionOptionKeys(err.question).length > 0">
             <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
-              <div class="p-2 rounded border small d-flex align-items-center gap-2" :class="errorOptionClass(err, opt)">
+              <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
                 <strong>{{ opt }})</strong>
-                <span>{{ err.question.options[opt] }}</span>
+                <div class="flex-grow-1">
+                  <ef-rich
+                    :content="err.question.options[opt]"
+                    :content-format="err.question?.content_format || 'plain'"
+                    :question-id="'err-' + err.id + '-opt-' + opt"
+                    scope="option"
+                    :figures="err.question?.figures || []"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -147,8 +178,26 @@ const ErrorNotebookView = {
             >Add my answer as an accepted alternative</button>
           </div>
 
+          <div v-if="err.question?.model_answer" class="p-2 rounded bg-body-tertiary border small mb-2">
+            <strong>Model Answer:</strong>
+            <ef-rich
+              :content="err.question.model_answer"
+              content-format="md"
+              :question-id="'err-' + err.id + '-model'"
+              scope="model_answer"
+              :figures="err.question?.figures || []"
+            />
+          </div>
+
           <div v-if="err.question?.explanation" class="p-2 rounded bg-body-tertiary border small mb-2">
-            <strong>Explanation:</strong> {{ err.question.explanation }}
+            <strong>Explanation:</strong>
+            <ef-rich
+              :content="err.question.explanation"
+              :content-format="err.question?.content_format || 'plain'"
+              :question-id="'err-' + err.id + '-exp'"
+              scope="explanation"
+              :figures="err.question?.figures || []"
+            />
           </div>
 
           <div class="input-group input-group-sm no-print">
@@ -184,6 +233,10 @@ const ErrorNotebookView = {
     const filterSubject = ref("");
     const filterTag = ref("");
     const filterStatus = ref("");
+    const filterTopicPath = ref("");
+    const filterQTag = ref("");
+    const filterYear = ref("");
+    const filterSource = ref("");
     const loading = ref(true);
     const errors = ref([]);
     const visibleCount = ref(25);
@@ -278,6 +331,10 @@ const ErrorNotebookView = {
         if (filterSubject.value) params.set("subject", filterSubject.value);
         if (filterTag.value) params.set("tag", filterTag.value);
         if (filterStatus.value) params.set("status", filterStatus.value);
+        if (filterTopicPath.value.trim()) params.set("topic_path", filterTopicPath.value.trim());
+        if (filterQTag.value.trim()) params.set("qtag", filterQTag.value.trim());
+        if (String(filterYear.value || "").trim()) params.set("year", String(filterYear.value).trim());
+        if (filterSource.value.trim()) params.set("source", filterSource.value.trim());
         if (searchText.value.trim()) params.set("q", searchText.value.trim());
         if (dueTodayOnly.value) params.set("due_today", "1");
 
@@ -329,6 +386,10 @@ const ErrorNotebookView = {
       filterSubject,
       filterTag,
       filterStatus,
+      filterTopicPath,
+      filterQTag,
+      filterYear,
+      filterSource,
       loading,
       errors,
       visibleCount,

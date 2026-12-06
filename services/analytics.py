@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import case, func
@@ -299,6 +300,8 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
             "is_retry": False,
         })
 
+    taxonomy = _build_taxonomy_analytics(att_ids)
+
     return {
         "hero": {
             "tests_taken": tests_taken,
@@ -321,10 +324,147 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
             },
             "breakdown": {"correct": correct_total, "wrong": wrong_total, "skipped": skipped_total},
         },
+        "taxonomy": taxonomy,
         "heatmap": heatmap,
         "insights": insights,
         "resume_attempt": in_progress.to_dict() if in_progress else None,
         "recent_attempts": recent_out,
+    }
+
+
+def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
+    """Aggregate hierarchical topic_path tree plus tag, year, and source accuracy."""
+    if not att_ids:
+        return {
+            "topic_tree": [],
+            "weakest_topics": [],
+            "tag_accuracy": [],
+            "year_accuracy": [],
+            "source_accuracy": [],
+        }
+
+    rows = (
+        db.session.query(
+            Question.subject,
+            Question.topic,
+            Question.topic_path,
+            Question.tags_json,
+            Question.year,
+            Question.source,
+            Response.chosen_option,
+            Response.answer_text,
+            Response.review_status,
+            Response.is_correct,
+            Response.time_spent_sec,
+        )
+        .join(Question, Response.question_id == Question.id)
+        .filter(Response.attempt_id.in_(att_ids))
+        .all()
+    )
+
+    node_stats: dict[str, dict] = {}
+    tag_stats: dict[str, dict] = {}
+    year_stats: dict[int, dict] = {}
+    source_stats: dict[str, dict] = {}
+
+    def _bump(bucket: dict, is_attempted: bool, is_correct: bool | None, time_sec: int) -> None:
+        bucket["total"] += 1
+        bucket["time_sum"] += max(0, int(time_sec or 0))
+        if is_correct is True:
+            bucket["correct"] += 1
+        elif is_attempted:
+            if is_correct is False:
+                bucket["wrong"] += 1
+        else:
+            bucket["skipped"] += 1
+
+    def _new_stat(extra: dict) -> dict:
+        return {"total": 0, "correct": 0, "wrong": 0, "skipped": 0, "time_sum": 0, **extra}
+
+    for subj, top, tpath, tags_raw, yr, src, chosen, ans_txt, rev_st, is_corr, tsec in rows:
+        is_att = bool((chosen and str(chosen).strip()) or (ans_txt and str(ans_txt).strip()) or rev_st == "done")
+        raw_path = str(tpath or "").strip()
+        if not raw_path:
+            s_clean = str(subj or "General").strip() or "General"
+            t_clean = str(top or "").strip()
+            raw_path = f"{s_clean} / {t_clean}" if t_clean and t_clean.lower() != s_clean.lower() else s_clean
+        parts = [p.strip() for p in raw_path.split("/") if p.strip()]
+        if not parts:
+            parts = ["General"]
+
+        for depth in range(len(parts)):
+            cur_path = " / ".join(parts[: depth + 1])
+            parent_path = " / ".join(parts[:depth]) if depth > 0 else None
+            if cur_path not in node_stats:
+                node_stats[cur_path] = _new_stat({
+                    "path": cur_path,
+                    "name": parts[depth],
+                    "level": depth,
+                    "parent": parent_path,
+                    "is_leaf": depth == len(parts) - 1,
+                })
+            if depth == len(parts) - 1:
+                node_stats[cur_path]["is_leaf"] = True
+            _bump(node_stats[cur_path], is_att, is_corr, int(tsec or 0))
+
+        tags_list = []
+        if tags_raw:
+            try:
+                parsed = json.loads(tags_raw)
+                if isinstance(parsed, list):
+                    tags_list = [str(t).strip() for t in parsed if str(t).strip()]
+            except Exception:
+                pass
+        for tg in tags_list:
+            k = tg.lower()
+            if k not in tag_stats:
+                tag_stats[k] = _new_stat({"tag": tg})
+            _bump(tag_stats[k], is_att, is_corr, int(tsec or 0))
+
+        if yr is not None:
+            if yr not in year_stats:
+                year_stats[yr] = _new_stat({"year": int(yr)})
+            _bump(year_stats[yr], is_att, is_corr, int(tsec or 0))
+
+        if src and str(src).strip():
+            s_lbl = str(src).strip()
+            if s_lbl not in source_stats:
+                source_stats[s_lbl] = _new_stat({"source": s_lbl})
+            _bump(source_stats[s_lbl], is_att, is_corr, int(tsec or 0))
+
+    def _finalize(st: dict) -> dict:
+        att = st["correct"] + st["wrong"]
+        out = dict(st)
+        out["attempted"] = att
+        out["accuracy_pct"] = round((st["correct"] / att) * 100, 1) if att else 0.0
+        out["avg_time_sec"] = round(st["time_sum"] / max(1, st["total"]), 1)
+        out.pop("time_sum", None)
+        return out
+
+    final_nodes = {p: _finalize(st) for p, st in node_stats.items()}
+    children_map: dict[str | None, list[dict]] = defaultdict(list)
+    for node in final_nodes.values():
+        node["children"] = []
+        children_map[node["parent"]].append(node)
+    for node in final_nodes.values():
+        node["children"] = sorted(children_map.get(node["path"], []), key=lambda n: n["name"].lower())
+    topic_tree = sorted(children_map.get(None, []), key=lambda n: n["name"].lower())
+
+    weakest_topics = sorted(
+        [n for n in final_nodes.values() if n["attempted"] > 0 and n["level"] >= 0],
+        key=lambda n: (n["accuracy_pct"], -n["wrong"], -n["avg_time_sec"]),
+    )[:12]
+
+    tag_accuracy = sorted((_finalize(v) for v in tag_stats.values()), key=lambda x: (-x["total"], x["tag"].lower()))[:20]
+    year_accuracy = sorted((_finalize(v) for v in year_stats.values()), key=lambda x: -x["year"])
+    source_accuracy = sorted((_finalize(v) for v in source_stats.values()), key=lambda x: (-x["total"], x["source"].lower()))[:15]
+
+    return {
+        "topic_tree": topic_tree,
+        "weakest_topics": weakest_topics,
+        "tag_accuracy": tag_accuracy,
+        "year_accuracy": year_accuracy,
+        "source_accuracy": source_accuracy,
     }
 
 

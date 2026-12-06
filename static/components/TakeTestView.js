@@ -487,6 +487,8 @@ const TakeTestView = {
                     <option value="match_following">Match Following</option>
                     <option value="passage">Passage</option>
                     <option value="fill_blank">Fill Blank</option>
+                    <option value="short_answer">Short Answer (Written)</option>
+                    <option value="long_answer">Long Answer (Written)</option>
                   </select>
                 </div>
                 <div class="col-3">
@@ -505,11 +507,35 @@ const TakeTestView = {
                 </div>
               </div>
 
+              <div class="row g-2 mb-2 align-items-center">
+                <div class="col-4 col-sm-3">
+                  <select class="form-select form-select-sm" :aria-label="'Question ' + q.number + ' content format'" v-model="q.content_format">
+                    <option value="plain">Plain text</option>
+                    <option value="md">STEM Markdown</option>
+                  </select>
+                </div>
+                <div class="col-8 col-sm-4">
+                  <input type="text" class="form-control form-control-sm" :aria-label="'Question ' + q.number + ' topic path'" v-model="q.topic_path" placeholder="Topic path (e.g. DL / CNN / Pooling)" />
+                </div>
+                <div class="col-6 col-sm-3">
+                  <input type="text" class="form-control form-control-sm" :aria-label="'Question ' + q.number + ' tags'" v-model="q._tagsText" placeholder="Tags (comma-sep)" />
+                </div>
+                <div class="col-6 col-sm-2 d-flex gap-1 justify-content-end">
+                  <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 w-100" @click="q._preview = !q._preview">
+                    {{ q._preview ? 'Hide' : 'Preview' }}
+                  </button>
+                </div>
+              </div>
+
               <div v-if="q.passage" class="alert alert-light border small py-1 px-2 mb-2">
                 <strong>Passage:</strong> {{ q.passage }}
               </div>
 
               <textarea class="form-control form-control-sm mb-2" rows="2" :aria-label="'Question ' + q.number + ' text'" v-model="q.text" placeholder="Question text"></textarea>
+              <div v-if="q._preview" class="p-2 mb-2 rounded border bg-body-tertiary">
+                <div class="small fw-semibold text-muted mb-1">Rich Preview ({{ q.content_format || 'plain' }})</div>
+                <ef-rich :content="q.text" :content-format="q.content_format || 'plain'" :question-id="q._uid || q.number" :figures="q.figures || []" :show-missing-alt-warning="true" />
+              </div>
 
               <div v-if="q.image_path" class="mb-2">
                 <ef-asset
@@ -588,12 +614,16 @@ const TakeTestView = {
                   </div>
                 </div>
               </div>
+              <div v-else-if="isWrittenQ(q)" class="mb-2"></div>
               <div v-else class="mb-2 p-2 rounded bg-body-tertiary border">
                 <div class="row g-2 align-items-center">
                   <div class="col-6 col-sm-3">
                     <select class="form-select form-select-sm" :aria-label="'Question ' + q.number + ' answer kind'" v-model="q.answer_kind">
                       <option value="text">Text Answer</option>
                       <option value="number">Number Answer</option>
+                      <option value="tuple">Tuple / Shape</option>
+                      <option value="set">Unordered Set</option>
+                      <option value="matrix">Matrix</option>
                     </select>
                   </div>
                   <div class="col-6 col-sm-3">
@@ -644,8 +674,26 @@ const TakeTestView = {
                 </div>
               </div>
 
+              <div v-if="isWrittenQ(q)" class="mb-2 p-2 rounded bg-body-tertiary border">
+                <div class="row g-2 mb-2">
+                  <div class="col-6">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text">Min words</span>
+                      <input type="number" min="0" max="5000" class="form-control" :aria-label="'Question ' + q.number + ' minimum words'" v-model.number="q.word_min" />
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <div class="input-group input-group-sm">
+                      <span class="input-group-text">Max words</span>
+                      <input type="number" min="0" max="10000" class="form-control" :aria-label="'Question ' + q.number + ' maximum words'" v-model.number="q.word_max" />
+                    </div>
+                  </div>
+                </div>
+                <label class="form-label small text-muted mb-1">Model Answer (Markdown/LaTeX)</label>
+                <textarea class="form-control form-control-sm" rows="2" :aria-label="'Question ' + q.number + ' model answer'" v-model="q.model_answer" placeholder="Model answer & key points for self-review"></textarea>
+              </div>
               <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-                <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2" v-if="!isWrittenQ(q)">
                   <span class="small text-muted">Answer:</span>
                   <input
                     v-if="isTypedQ(q)"
@@ -716,14 +764,37 @@ const TakeTestView = {
           </div>
         </div>
         <div v-if="markdownImportEnabled && showMarkdown" class="mb-3">
-          <label for="markdownQuestions" class="form-label small fw-semibold">Markdown question paper</label>
-          <textarea id="markdownQuestions" class="form-control font-monospace" rows="14" maxlength="1000000"
-            v-model="markdownText" placeholder="# Test title&#10;&#10;## Physics&#10;Q1. Question text with math like $x^2 + y^2 = z^2$&#10;A) Option A&#10;B) Option B&#10;C) Option C&#10;D) Option D&#10;&#10;## Answer Key&#10;1. A&#10;&#10;## Solutions&#10;S1. Explanation"></textarea>
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
-            <small class="text-muted">LaTeX and Unicode are preserved. You can review and edit parsed questions before publishing.</small>
-            <button class="btn btn-ef-primary btn-sm" @click="parseMarkdown" :disabled="uploading || !markdownText.trim()">
-              {{ uploading ? 'Parsing...' : 'Parse Markdown' }}
-            </button>
+          <div class="row g-3 align-items-start">
+            <div class="col-12 col-xl-6">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                <label for="markdownQuestions" class="form-label small fw-semibold mb-0">Markdown / JSON / Zip / Notebook</label>
+                <div class="d-flex gap-1 align-items-center">
+                  <input ref="mdFileInput" type="file" accept=".md,.markdown,.txt,.zip,.json,.ipynb" class="d-none" @change="onMarkdownFileSelected" />
+                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="$refs.mdFileInput.click()">
+                    <i class="bi bi-upload me-1" aria-hidden="true"></i>Upload file
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 d-xl-none" @click="formatPanelOpen = !formatPanelOpen" :aria-expanded="formatPanelOpen ? 'true' : 'false'">
+                    <i class="bi bi-stars me-1" aria-hidden="true"></i>{{ formatPanelOpen ? 'Hide guide' : 'Format studio' }}
+                  </button>
+                </div>
+              </div>
+              <textarea ref="mdTextareaRef" id="markdownQuestions" class="form-control font-monospace" rows="16" maxlength="2097152"
+                v-model="markdownText" placeholder="FORMAT: V1.2&#10;EXAM TITLE: ML Practice&#10;&#10;## Deep Learning&#10;Q1. Question with math $L(\theta)$? {type=mcq difficulty=Medium}&#10;A) Option A&#10;B) Option B&#10;C) Option C&#10;D) Option D&#10;&#10;S1. Answer: A. Explanation"></textarea>
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+                <small class="text-muted">Supports .md, .txt, .zip (md + images/), .json (V1.2), and .ipynb up to 2 MB.</small>
+                <button class="btn btn-ef-primary btn-sm" @click="parseMarkdown" :disabled="uploading || !markdownText.trim()">
+                  {{ uploading ? 'Parsing...' : 'Parse Markdown' }}
+                </button>
+              </div>
+            </div>
+            <div class="col-12 col-xl-6" :class="{ 'd-none d-xl-block': !formatPanelOpen }">
+              <format-panel
+                :markdown-text="markdownText"
+                @insert-snippet="insertMdSnippet"
+                @load-sample="loadMdSample"
+                @jump-line="jumpToMdLine"
+              />
+            </div>
           </div>
         </div>
         <template v-else>
@@ -807,11 +878,13 @@ const TakeTestView = {
                 <strong>{{ exam.best_score !== null ? exam.best_score + ' / ' + exam.max_score : '—' }}</strong>
               </div>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 align-items-center">
               <button class="btn btn-ef-primary btn-sm flex-grow-1" @click="startExam(exam)">
                 <i class="bi bi-play-fill me-1"></i>{{ exam.in_progress_attempt_id ? 'Resume Test' : 'Start Test' }}
               </button>
-              <button class="btn btn-outline-danger btn-sm" @click="deleteExam(exam.id)" title="Delete test">
+              <a class="btn btn-outline-secondary btn-sm" :href="'/api/exams/' + exam.id + '/export.md'" title="Export as Markdown" :aria-label="'Export ' + exam.title + ' .md'">.md</a>
+              <a class="btn btn-outline-secondary btn-sm" :href="'/api/exams/' + exam.id + '/export.json'" title="Export as JSON" :aria-label="'Export ' + exam.title + ' .json'">.json</a>
+              <button class="btn btn-outline-danger btn-sm" @click="deleteExam(exam.id)" title="Delete test" :aria-label="'Delete ' + exam.title">
                 <i class="bi bi-trash"></i>
               </button>
             </div>
@@ -860,6 +933,8 @@ const TakeTestView = {
     const markdownImportEnabled = ref(false);
     const showMarkdown = ref(false);
     const markdownText = ref("");
+    const mdTextareaRef = ref(null);
+    const formatPanelOpen = ref(false);
     const clearingCache = ref(false);
     const activePageIdx = ref(0);
     const reparseMode = ref("1col");
@@ -1082,6 +1157,7 @@ const TakeTestView = {
         validation_report: res.validation_report || null,
         validation_banner: res.validation_banner || null,
         has_answer_key: Boolean(res.has_answer_key),
+        groups: Array.isArray(res.groups) ? res.groups : [],
         cache_hit: Boolean(res.cache_hit),
         coverage: res.coverage || null,
         key_meta: res.key_alignment ? {
@@ -1117,6 +1193,15 @@ const TakeTestView = {
               accepted_answers: Array.isArray(q.accepted_answers) ? q.accepted_answers : [],
               marks_correct: q.marks_correct ?? "",
               marks_negative: q.marks_negative ?? "",
+              content_format: q.content_format || (res.source === "markdown" ? "md" : "plain"),
+              topic_path: q.topic_path || "",
+              _tagsText: Array.isArray(q.tags) ? q.tags.join(", ") : "",
+              model_answer: q.model_answer || "",
+              rubric: Array.isArray(q.rubric) ? q.rubric : [],
+              word_min: q.word_min ?? null,
+              word_max: q.word_max ?? null,
+              figures: Array.isArray(q.figures) ? q.figures : [],
+              _preview: false,
             },
             q,
             {
@@ -1296,6 +1381,78 @@ const TakeTestView = {
         uploading.value = false;
         store.toast(err.message || "Could not parse Markdown.", "error");
       }
+    }
+
+    async function onMarkdownFileSelected(e) {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) {
+        store.toast("File exceeds the 2 MB limit.", "error");
+        return;
+      }
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) {
+        markdownText.value = await f.text();
+        store.toast(`Loaded ${f.name} into the Markdown box.`, "info");
+        return;
+      }
+      if (lower.endsWith(".zip") || lower.endsWith(".json") || lower.endsWith(".ipynb")) {
+        uploading.value = true;
+        uploadStatusText.value = `Importing ${f.name}...`;
+        try {
+          const fd = new FormData();
+          fd.append("source", "markdown");
+          fd.append("exam_type", activeType.value);
+          fd.append("file", f);
+          const res = await api.upload("/api/import", fd);
+          openReviewFromResult(res, res.exam_meta?.title || f.name);
+          showMarkdown.value = false;
+        } catch (err) {
+          store.toast(err.message || "Could not import file.", "error");
+        } finally {
+          uploading.value = false;
+        }
+        return;
+      }
+      store.toast("Unsupported file type. Use .md, .txt, .zip, .json, or .ipynb.", "error");
+    }
+
+    function insertMdSnippet(code) {
+      const ta = mdTextareaRef.value;
+      const cur = markdownText.value || "";
+      if (!ta || typeof ta.selectionStart !== "number") {
+        markdownText.value = cur + (cur && !cur.endsWith("\n") ? "\n\n" : "") + code;
+        return;
+      }
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      markdownText.value = cur.slice(0, start) + code + cur.slice(end);
+      Vue.nextTick(() => {
+        ta.focus();
+        const pos = start + code.length;
+        ta.setSelectionRange(pos, pos);
+      });
+    }
+
+    function loadMdSample(sampleMd) {
+      markdownText.value = sampleMd || "";
+      store.toast("Sample loaded into the Markdown box.", "info");
+    }
+
+    function jumpToMdLine(lineNum) {
+      const ta = mdTextareaRef.value;
+      const text = markdownText.value || "";
+      if (!ta || !lineNum) return;
+      const lines = text.split("\n");
+      const targetIdx = Math.max(0, Math.min(lines.length - 1, Number(lineNum) - 1));
+      let start = 0;
+      for (let i = 0; i < targetIdx; i++) start += lines[i].length + 1;
+      const end = start + lines[targetIdx].length;
+      ta.focus();
+      ta.setSelectionRange(start, end);
+      const ratio = lines.length > 0 ? targetIdx / lines.length : 0;
+      ta.scrollTop = Math.max(0, ta.scrollHeight * ratio - 60);
     }
 
     async function clearPdfCache() {
@@ -1602,9 +1759,14 @@ const TakeTestView = {
 
     const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+    const WRITTEN_QTYPES = new Set(["short_answer", "long_answer"]);
 
     function isTypedQ(q) {
       return Boolean(q && TYPED_QTYPES.has(q.question_type));
+    }
+
+    function isWrittenQ(q) {
+      return Boolean(q && WRITTEN_QTYPES.has(q.question_type));
     }
 
     function typedAlternatives(q) {
@@ -1793,6 +1955,7 @@ const TakeTestView = {
           questions: draft.questions.map((q) => {
             const qt = q.question_type === "numerical" ? "tita" : (q.question_type || "single_correct");
             const typed = TYPED_QTYPES.has(qt);
+            const written = WRITTEN_QTYPES.has(qt);
             const cleanWarnings = Array.isArray(q.parse_warnings)
               ? q.parse_warnings.map((w) => String(w || "").trim()).filter(Boolean)
               : [];
@@ -1805,12 +1968,16 @@ const TakeTestView = {
               cleanWarnings.push(`Kept duplicate source Q${orig} as Q${qNum}`);
             }
             usedNums.add(qNum);
+            const parsedTags = String(q._tagsText || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
             const cleaned = {
               ...q,
               number: qNum,
               source_number: q.source_number ?? q.number ?? qNum,
               question_type: qt,
-              options: typed ? {} : (q.options || {}),
+              options: (typed || written) ? {} : (q.options || {}),
               answer_kind: typed ? (q.answer_kind || "text") : "text",
               answer_source: q.answer_source || "manual",
               blank_count: typed ? Math.max(1, Number(q.blank_count || 1)) : 1,
@@ -1819,12 +1986,19 @@ const TakeTestView = {
               accepted_answers: typed && Array.isArray(q.accepted_answers) && !q.correct_option ? q.accepted_answers : [],
               marks_correct: q.marks_correct !== "" && q.marks_correct != null ? Number(q.marks_correct) : null,
               marks_negative: q.marks_negative !== "" && q.marks_negative != null ? Number(q.marks_negative) : null,
+              content_format: q.content_format === "md" ? "md" : "plain",
+              topic_path: String(q.topic_path || "").trim() || null,
+              tags: parsedTags.length ? parsedTags : (Array.isArray(q.tags) ? q.tags : []),
+              word_min: q.word_min !== "" && q.word_min != null ? Number(q.word_min) : null,
+              word_max: q.word_max !== "" && q.word_max != null ? Number(q.word_max) : null,
               low_confidence: Boolean(q.low_confidence),
               parse_warnings: cleanWarnings.slice(0, 30),
             };
             delete cleaned._uid;
             delete cleaned._altDraft;
             delete cleaned._triage_status;
+            delete cleaned._tagsText;
+            delete cleaned._preview;
             return cleaned;
           }),
         };
@@ -1971,6 +2145,13 @@ const TakeTestView = {
       skipAlignment,
       showMarkdown,
       markdownText,
+      mdTextareaRef,
+      formatPanelOpen,
+      onMarkdownFileSelected,
+      insertMdSnippet,
+      loadMdSample,
+      jumpToMdLine,
+      isWrittenQ,
       clearingCache,
       activePageIdx,
       reparseMode,

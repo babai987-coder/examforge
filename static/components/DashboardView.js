@@ -323,11 +323,11 @@ const DashboardView = {
                 <table class="table table-sm align-middle mb-0">
                   <thead>
                     <tr>
-                      <th>Test</th>
-                      <th>Type</th>
-                      <th>Score</th>
-                      <th>Correct / Wrong</th>
-                      <th></th>
+                      <th scope="col">Test</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Score</th>
+                      <th scope="col">Correct / Wrong</th>
+                      <th scope="col"><span class="visually-hidden">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -349,6 +349,85 @@ const DashboardView = {
                 </table>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Hierarchical Topic Mastery Tree & STEM Breakdown -->
+        <div class="ef-card mt-4" v-if="summary.taxonomy && (summary.taxonomy.topic_tree.length || summary.taxonomy.tag_accuracy.length)">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <h2 class="h6 mb-0">Topic Mastery &amp; Taxonomy</h2>
+              <small class="text-muted">Hierarchical accuracy and pacing across topic paths, tags, and years.</small>
+            </div>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="weakestFirst = !weakestFirst">
+              {{ weakestFirst ? 'Tree View' : 'Weakest First' }}
+            </button>
+          </div>
+          <div v-if="!weakestFirst && summary.taxonomy.topic_tree.length" class="table-responsive mb-3" tabindex="0">
+            <table class="table table-sm align-middle mb-0 small">
+              <thead>
+                <tr>
+                  <th scope="col">Topic Path</th>
+                  <th scope="col">Attempted</th>
+                  <th scope="col">Accuracy</th>
+                  <th scope="col">Avg Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="node in visibleTopicNodes" :key="node.path">
+                  <th scope="row" class="fw-normal">
+                    <span :style="{ paddingLeft: (node.level * 18) + 'px' }" class="d-inline-flex align-items-center gap-1">
+                      <button
+                        v-if="node.hasChildren"
+                        type="button"
+                        class="btn btn-link btn-sm p-0 text-decoration-none text-body"
+                        :aria-label="(expandedTopics[node.path] ? 'Collapse ' : 'Expand ') + node.name"
+                        @click="toggleTopicBranch(node.path)"
+                      >
+                        <i class="bi" :class="expandedTopics[node.path] ? 'bi-chevron-down' : 'bi-chevron-right'" aria-hidden="true"></i>
+                      </button>
+                      <span v-else class="text-muted">·</span>
+                      <span :class="node.level === 0 ? 'fw-semibold' : ''">{{ node.name }}</span>
+                    </span>
+                  </th>
+                  <td class="ef-mono">{{ node.correct }}/{{ node.attempted }}</td>
+                  <td>
+                    <span class="badge" :class="node.accuracy_pct >= 70 ? 'text-bg-success' : (node.accuracy_pct >= 40 ? 'text-bg-warning' : 'text-bg-danger')">
+                      {{ node.accuracy_pct }}%
+                    </span>
+                  </td>
+                  <td class="ef-mono">{{ node.avg_time_sec }}s</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else-if="summary.taxonomy.weakest_topics.length" class="table-responsive mb-3" tabindex="0">
+            <table class="table table-sm align-middle mb-0 small">
+              <thead>
+                <tr>
+                  <th scope="col">Weakest Topics</th>
+                  <th scope="col">Attempted</th>
+                  <th scope="col">Accuracy</th>
+                  <th scope="col">Avg Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="wt in summary.taxonomy.weakest_topics" :key="wt.path">
+                  <th scope="row" class="fw-medium">{{ wt.path }}</th>
+                  <td class="ef-mono">{{ wt.correct }}/{{ wt.attempted }}</td>
+                  <td><span class="badge text-bg-danger">{{ wt.accuracy_pct }}%</span></td>
+                  <td class="ef-mono">{{ wt.avg_time_sec }}s</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="d-flex flex-wrap gap-2" v-if="summary.taxonomy.tag_accuracy.length || summary.taxonomy.year_accuracy.length">
+            <span v-for="tg in summary.taxonomy.tag_accuracy.slice(0, 8)" :key="'tg-' + tg.tag" class="badge bg-body-secondary text-body border">
+              #{{ tg.tag }} · {{ tg.accuracy_pct }}%
+            </span>
+            <span v-for="yr in summary.taxonomy.year_accuracy" :key="'yr-' + yr.year" class="badge bg-body-secondary text-body border">
+              {{ yr.year }} · {{ yr.accuracy_pct }}%
+            </span>
           </div>
         </div>
       </template>
@@ -425,7 +504,7 @@ const DashboardView = {
   `,
 
   setup() {
-    const { ref, computed, onMounted, onUnmounted, nextTick } = Vue;
+    const { ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
     const filterType = ref("all");
     const loading = ref(true);
     const summary = ref(null);
@@ -434,6 +513,28 @@ const DashboardView = {
     const quickExpiryDate = ref("");
     const extendModalOpen = ref(false);
     const extendedModalDate = ref("");
+    const weakestFirst = ref(false);
+    const expandedTopics = reactive({});
+
+    function toggleTopicBranch(path) {
+      expandedTopics[path] = !expandedTopics[path];
+    }
+
+    const visibleTopicNodes = computed(() => {
+      const tree = summary.value?.taxonomy?.topic_tree || [];
+      const out = [];
+      function walk(nodes) {
+        for (const n of nodes) {
+          const hasChildren = Array.isArray(n.children) && n.children.length > 0;
+          out.push({ ...n, hasChildren });
+          if (hasChildren && expandedTopics[n.path]) {
+            walk(n.children);
+          }
+        }
+      }
+      walk(tree);
+      return out;
+    });
 
     function addDaysIso(days) {
       const d = new Date();
@@ -752,6 +853,10 @@ const DashboardView = {
       openDeepAnalysis,
       formatDuration,
       formatTime,
+      weakestFirst,
+      expandedTopics,
+      visibleTopicNodes,
+      toggleTopicBranch,
     };
   },
 };

@@ -116,6 +116,9 @@ class Exam(db.Model):
     questions = db.relationship(
         "Question", backref="exam", cascade="all, delete-orphan", order_by="Question.number", lazy=True
     )
+    question_groups = db.relationship(
+        "QuestionGroup", backref="exam", cascade="all, delete-orphan", order_by="QuestionGroup.id", lazy="selectin"
+    )
     attempts = db.relationship(
         "Attempt", backref="exam", cascade="all, delete-orphan", order_by="Attempt.started_at.desc()", lazy=True
     )
@@ -174,12 +177,59 @@ class Exam(db.Model):
             "best_score": best_score,
             "max_score": max_sc,
             "in_progress_attempt_id": in_progress.id if in_progress else None,
-            "has_answer_key": any(bool(q.correct_option or q.accepted_answers) for q in active_qs),
+            "has_answer_key": any(
+                bool(
+                    q.correct_option
+                    or q.accepted_answers
+                    or (q.question_type in ("short_answer", "long_answer") and (q.model_answer or q.rubric))
+                )
+                for q in active_qs
+            ),
             "key_meta": self.key_meta,
         }
         if include_questions:
             data["questions"] = [q.to_dict() for q in active_qs]
+            data["groups"] = [g.to_dict() for g in (self.question_groups or [])]
         return data
+
+
+class QuestionGroup(db.Model):
+    __tablename__ = "question_groups"
+    __table_args__ = (
+        db.UniqueConstraint("exam_id", "group_key", name="uq_question_groups_exam_key"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    exam_id = db.Column(db.Integer, db.ForeignKey("exams.id"), nullable=False, index=True)
+    group_key = db.Column(db.String(64), nullable=False)
+    title = db.Column(db.String(200), nullable=True)
+    content = db.Column(db.Text, nullable=False, default="")
+    content_format = db.Column(db.String(10), nullable=False, default="md")
+    figures_json = db.Column(db.Text, nullable=False, default="[]")
+
+    @property
+    def figures(self) -> list[dict]:
+        try:
+            parsed = json.loads(self.figures_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @figures.setter
+    def figures(self, value: list[dict] | None) -> None:
+        self.figures_json = json.dumps(value or [], ensure_ascii=False)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "exam_id": self.exam_id,
+            "group_id": self.group_key,
+            "group_key": self.group_key,
+            "title": self.title or "",
+            "content": self.content or "",
+            "content_format": self.content_format or "md",
+            "figures": self.figures,
+        }
 
 
 class Question(db.Model):
@@ -209,6 +259,17 @@ class Question(db.Model):
     explanation = db.Column(db.Text, nullable=True)
     subject = db.Column(db.String(100), nullable=False, default="General", index=True)
     topic = db.Column(db.String(100), nullable=False, default="General")
+    topic_path = db.Column(db.String(300), nullable=True, index=True)
+    tags_json = db.Column(db.Text, nullable=False, default="[]")
+    year = db.Column(db.Integer, nullable=True, index=True)
+    source = db.Column(db.String(200), nullable=True)
+    content_format = db.Column(db.String(10), nullable=False, default="plain")
+    model_answer = db.Column(db.Text, nullable=True)
+    rubric_json = db.Column(db.Text, nullable=False, default="[]")
+    word_min = db.Column(db.Integer, nullable=True)
+    word_max = db.Column(db.Integer, nullable=True)
+    figures_json = db.Column(db.Text, nullable=False, default="[]")
+    group_id = db.Column(db.String(64), nullable=True, index=True)
     difficulty = db.Column(db.String(20), nullable=True, index=True)
     passage = db.Column(db.Text, nullable=True)
     confidence = db.Column(db.Float, nullable=False, default=1.0)
@@ -280,6 +341,45 @@ class Question(db.Model):
         self.parse_warnings_json = json.dumps(cleaned, ensure_ascii=False)
 
     @property
+    def tags(self) -> list[str]:
+        try:
+            parsed = json.loads(self.tags_json or "[]")
+            if isinstance(parsed, list):
+                return [str(t).strip() for t in parsed if str(t).strip()]
+            return []
+        except (ValueError, TypeError):
+            return []
+
+    @tags.setter
+    def tags(self, value: list[str] | None) -> None:
+        cleaned = [str(t).strip() for t in (value or []) if str(t).strip()]
+        self.tags_json = json.dumps(cleaned, ensure_ascii=False)
+
+    @property
+    def rubric(self) -> list[dict]:
+        try:
+            parsed = json.loads(self.rubric_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @rubric.setter
+    def rubric(self, value: list[dict] | None) -> None:
+        self.rubric_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
+    def figures(self) -> list[dict]:
+        try:
+            parsed = json.loads(self.figures_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @figures.setter
+    def figures(self, value: list[dict] | None) -> None:
+        self.figures_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
     def option_count(self) -> int:
         return len(self.options)
 
@@ -347,6 +447,15 @@ class Question(db.Model):
             "marks_negative": self.marks_negative,
             "subject": self.subject,
             "topic": self.topic,
+            "topic_path": self.topic_path,
+            "tags": self.tags,
+            "year": self.year,
+            "source": self.source,
+            "content_format": self.content_format or "plain",
+            "word_min": self.word_min,
+            "word_max": self.word_max,
+            "figures": self.figures,
+            "group_id": self.group_id,
             "difficulty": self.difficulty,
             "passage": self.passage,
             "confidence": round(float(self.confidence or 0.0), 2),
@@ -356,12 +465,19 @@ class Question(db.Model):
             "note": note_txt,
         }
         if include_answer:
-            has_q_key = bool(self.correct_option or self.accepted_answers)
+            is_open = qtype in ("short_answer", "long_answer")
+            has_q_key = bool(
+                self.correct_option
+                or self.accepted_answers
+                or (is_open and (self.model_answer or self.rubric))
+            )
             data["correct_option"] = self.correct_option
             data["accepted_answers"] = self.accepted_answers
             data["abs_tol"] = float(self.abs_tol or 0.0)
             data["rel_tol"] = float(self.rel_tol or 0.0)
             data["explanation"] = self.explanation or ""
+            data["model_answer"] = self.model_answer or ""
+            data["rubric"] = self.rubric
             data["audit_log"] = self.audit_log
             data["key_warning"] = (
                 "no key"
@@ -442,17 +558,55 @@ class Attempt(db.Model):
 
     def to_dict(self) -> dict:
         now_dt = utcnow()
-        attempted_count = sum(1 for r in self.responses if r.chosen_option)
+        attempted_count = sum(
+            1
+            for r in self.responses
+            if r.chosen_option or (r.answer_text and r.answer_text.strip()) or r.answer_attachments
+        )
         skipped_count = max(0, len(self.responses) - attempted_count)
         correct_count = sum(1 for r in self.responses if r.is_correct is True)
-        wrong_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is False)
-        unscored_count = sum(1 for r in self.responses if r.chosen_option and r.is_correct is None)
+        wrong_count = sum(
+            1
+            for r in self.responses
+            if (r.chosen_option or (r.answer_text and r.answer_text.strip())) and r.is_correct is False
+        )
+        unscored_count = sum(
+            1
+            for r in self.responses
+            if (r.chosen_option or (r.answer_text and r.answer_text.strip()) or r.answer_attachments)
+            and r.is_correct is None
+            and r.review_status != "done"
+        )
+        pending_review_count = sum(1 for r in self.responses if r.review_status == "pending")
         no_key_count = sum(
             1
             for r in self.responses
-            if r.question and r.question.deleted_at is None and not (r.question.correct_option or r.question.accepted_answers) and r.override_correct is None
+            if r.question
+            and r.question.deleted_at is None
+            and not (
+                r.question.correct_option
+                or r.question.accepted_answers
+                or (
+                    r.question.question_type in ("short_answer", "long_answer")
+                    and (r.question.model_answer or r.question.rubric)
+                )
+            )
+            and r.override_correct is None
         )
-        has_answer_key = any(bool(r.question and (r.question.correct_option or r.question.accepted_answers)) for r in self.responses)
+        has_answer_key = any(
+            bool(
+                r.question
+                and (
+                    r.question.correct_option
+                    or r.question.accepted_answers
+                    or (
+                        r.question.question_type in ("short_answer", "long_answer")
+                        and (r.question.model_answer or r.question.rubric)
+                    )
+                )
+            )
+            for r in self.responses
+        )
         submit_locked, unlocks_in_sec, unlock_at = self.submit_lock_status(now=now_dt)
         return {
             "id": self.id,
@@ -480,6 +634,7 @@ class Attempt(db.Model):
             "wrong_count": wrong_count,
             "skipped_count": skipped_count,
             "unscored_count": unscored_count,
+            "pending_review_count": pending_review_count,
             "no_key_count": no_key_count,
             "has_answer_key": has_answer_key,
             "total_questions": len(self.responses),
@@ -494,6 +649,11 @@ class Response(db.Model):
     attempt_id = db.Column(db.Integer, db.ForeignKey("attempts.id"), nullable=False, index=True)
     question_id = db.Column(db.Integer, db.ForeignKey("questions.id"), nullable=False, index=True)
     chosen_option = db.Column(db.Text, nullable=True)
+    answer_text = db.Column(db.Text, nullable=True)
+    self_scores_json = db.Column(db.Text, nullable=False, default="[]")
+    review_status = db.Column(db.String(20), nullable=False, default="na")
+    marks_awarded = db.Column(db.Float, nullable=True)
+    answer_attachments_json = db.Column(db.Text, nullable=False, default="[]")
     status = db.Column(db.String(30), nullable=False, default="not_visited")
     marked = db.Column(db.Boolean, nullable=False, default=False)
     time_spent_sec = db.Column(db.Integer, nullable=False, default=0)
@@ -502,12 +662,41 @@ class Response(db.Model):
     rev = db.Column(db.Integer, nullable=False, default=0)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
+    @property
+    def self_scores(self) -> list:
+        try:
+            parsed = json.loads(self.self_scores_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @self_scores.setter
+    def self_scores(self, value: list | None) -> None:
+        self.self_scores_json = json.dumps(value or [], ensure_ascii=False)
+
+    @property
+    def answer_attachments(self) -> list[dict]:
+        try:
+            parsed = json.loads(self.answer_attachments_json or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    @answer_attachments.setter
+    def answer_attachments(self, value: list[dict] | None) -> None:
+        self.answer_attachments_json = json.dumps(value or [], ensure_ascii=False)
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
             "attempt_id": self.attempt_id,
             "question_id": self.question_id,
             "chosen_option": self.chosen_option,
+            "answer_text": self.answer_text,
+            "self_scores": self.self_scores,
+            "review_status": self.review_status or "na",
+            "marks_awarded": self.marks_awarded,
+            "answer_attachments": self.answer_attachments,
             "status": self.status,
             "marked": bool(self.marked),
             "time_spent_sec": self.time_spent_sec,

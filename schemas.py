@@ -6,7 +6,7 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from services.grading import TYPED_QUESTION_TYPES, parse_answer_key_expression
+from services.grading import OPEN_QUESTION_TYPES, TYPED_QUESTION_TYPES, parse_answer_key_expression
 
 OPTION_LETTERS = tuple("ABCDEFGHIJ")
 CHOICE_QUESTION_TYPES = frozenset(
@@ -141,7 +141,7 @@ def validate_marks_by_type(raw: dict[str, Any] | None) -> dict[str, dict[str, fl
         return {}
     if not isinstance(raw, dict):
         raise ValueError("marks_by_type must be an object mapping question type to marks.")
-    allowed_types = CHOICE_QUESTION_TYPES | {"tita", "fill_blank", "numerical"}
+    allowed_types = CHOICE_QUESTION_TYPES | {"tita", "fill_blank", "numerical"} | OPEN_QUESTION_TYPES
     out: dict[str, dict[str, float]] = {}
     for qtype, cfg in raw.items():
         qt = "tita" if str(qtype).strip() == "numerical" else str(qtype).strip()
@@ -164,6 +164,28 @@ def validate_marks_by_type(raw: dict[str, Any] | None) -> dict[str, dict[str, fl
     return out
 
 
+class RubricItemSchema(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    marks: float = Field(default=1.0, ge=0.0, le=100.0)
+    keywords: list[str] = Field(default_factory=list, max_length=30)
+
+
+class FigureItemSchema(BaseModel):
+    asset_key: str = Field(min_length=1, max_length=128)
+    alt: str = Field(default="", max_length=500)
+    caption: str = Field(default="", max_length=1000)
+    scope: Literal["stem", "option", "explanation", "group", "model_answer"] = "stem"
+    option_key: str | None = Field(default=None, max_length=10)
+
+
+class QuestionGroupInput(BaseModel):
+    group_id: str = Field(min_length=1, max_length=64)
+    title: str = Field(default="", max_length=200)
+    content: str = Field(default="", max_length=30000)
+    content_format: Literal["plain", "md"] = "md"
+    figures: list[FigureItemSchema] = Field(default_factory=list, max_length=30)
+
+
 class QuestionInput(BaseModel):
     number: int = Field(ge=1, le=999, default=1)
     source_number: int | None = Field(default=None, ge=1, le=999)
@@ -177,22 +199,35 @@ class QuestionInput(BaseModel):
         "match_following",
         "passage",
         "fill_blank",
+        "short_answer",
+        "long_answer",
     ] = "single_correct"
     text: str = Field(default="", max_length=20000)
     options: dict[str, str] = Field(default_factory=dict)
     option_label_style: Literal["alpha", "numeric"] = "alpha"
     correct_option: str | None = Field(default=None, max_length=2000)
     answer_source: Literal["manual", "pdf_unverified", "verified"] = "manual"
-    answer_kind: Literal["number", "text"] | None = None
+    answer_kind: Literal["number", "text", "tuple", "set", "matrix"] | None = None
     accepted_answers: list[list[str]] = Field(default_factory=list)
     abs_tol: float = Field(default=0.0, ge=0.0, le=1e6)
     rel_tol: float = Field(default=0.0, ge=0.0, le=1.0)
     blank_count: int = Field(default=1, ge=1, le=20)
     marks_correct: float | None = Field(default=None, ge=0.0, le=100.0)
     marks_negative: float | None = Field(default=None, ge=0.0, le=100.0)
-    explanation: str = Field(default="", max_length=20000)
+    explanation: str | None = Field(default="", max_length=20000)
     subject: str = Field(default="General", max_length=100)
     topic: str = Field(default="General", max_length=100)
+    topic_path: str | None = Field(default=None, max_length=300)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    year: int | None = Field(default=None, ge=1900, le=2100)
+    source: str | None = Field(default=None, max_length=200)
+    content_format: Literal["plain", "md"] = "plain"
+    model_answer: str | None = Field(default="", max_length=30000)
+    rubric: list[RubricItemSchema] = Field(default_factory=list, max_length=50)
+    word_min: int | None = Field(default=None, ge=0, le=20000)
+    word_max: int | None = Field(default=None, ge=1, le=50000)
+    figures: list[FigureItemSchema] = Field(default_factory=list, max_length=30)
+    group_id: str | None = Field(default=None, max_length=64)
     difficulty: str | None = Field(default=None, max_length=20)
     passage: str | None = Field(default=None, max_length=20000)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -262,6 +297,18 @@ class QuestionInput(BaseModel):
         else:
             self.correct_option = None
 
+        if self.question_type in OPEN_QUESTION_TYPES:
+            self.options = {}
+            self.accepted_answers = []
+            self.correct_option = None
+            if self.answer_kind is None:
+                self.answer_kind = "text"
+            if self.marks_correct is None and self.rubric:
+                rubric_sum = round(sum(float(item.marks or 0.0) for item in self.rubric), 4)
+                if rubric_sum > 0:
+                    self.marks_correct = min(100.0, rubric_sum)
+            return self
+
         if self.question_type in TYPED_QUESTION_TYPES:
             if self.accepted_answers:
                 self.blank_count = max(self.blank_count, len(self.accepted_answers))
@@ -285,9 +332,10 @@ class PublishExamSchema(BaseModel):
     submit_unlock_minutes: int | None = Field(default=None, ge=0, le=600)
     shuffle_questions: bool = False
     shuffle_options: bool = False
-    source: Literal["pdf", "markdown"] = "pdf"
+    source: Literal["pdf", "markdown", "json"] = "pdf"
     pdf_filename: str | None = Field(default=None, max_length=255)
     key_meta: dict[str, Any] = Field(default_factory=dict)
+    groups: list[QuestionGroupInput] = Field(default_factory=list, max_length=200)
     questions: list[QuestionInput] = Field(min_length=1, max_length=500)
 
     @field_validator("marks_by_type")
@@ -331,10 +379,17 @@ class UpdateExamSchema(BaseModel):
 class ResponseItemSchema(BaseModel):
     question_id: int = Field(ge=1)
     chosen_option: str | None = Field(default=None, max_length=10000)
+    answer_text: str | None = Field(default=None, max_length=20000)
+    answer_attachments: list[dict[str, Any]] | None = Field(default=None, max_length=5)
     marked: bool = False
     status: Literal["not_visited", "not_answered", "answered", "marked", "answered_marked"] = "not_visited"
     time_spent_sec: int = Field(default=0, ge=0, le=86400)
     rev: int = Field(default=0, ge=0)
+
+
+class SelfReviewSchema(BaseModel):
+    self_scores: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    review_status: Literal["pending", "done"] = "done"
 
 
 class AutosaveSchema(BaseModel):
@@ -364,11 +419,13 @@ class UpdateQuestionSchema(BaseModel):
         "match_following",
         "passage",
         "fill_blank",
+        "short_answer",
+        "long_answer",
     ] | None = None
     options: dict[str, str] | None = None
     option_label_style: Literal["alpha", "numeric"] | None = None
     correct_option: str | None = Field(default=None, max_length=2000)
-    answer_kind: Literal["number", "text"] | None = None
+    answer_kind: Literal["number", "text", "tuple", "set", "matrix"] | None = None
     accepted_answers: list[list[str]] | None = None
     abs_tol: float | None = Field(default=None, ge=0.0, le=1e6)
     rel_tol: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -379,6 +436,17 @@ class UpdateQuestionSchema(BaseModel):
     explanation: str | None = Field(default=None, max_length=20000)
     subject: str | None = Field(default=None, max_length=100)
     topic: str | None = Field(default=None, max_length=100)
+    topic_path: str | None = Field(default=None, max_length=300)
+    tags: list[str] | None = Field(default=None, max_length=30)
+    year: int | None = Field(default=None, ge=1900, le=2100)
+    source: str | None = Field(default=None, max_length=200)
+    content_format: Literal["plain", "md"] | None = None
+    model_answer: str | None = Field(default=None, max_length=30000)
+    rubric: list[RubricItemSchema] | None = Field(default=None, max_length=50)
+    word_min: int | None = Field(default=None, ge=0, le=20000)
+    word_max: int | None = Field(default=None, ge=1, le=50000)
+    figures: list[FigureItemSchema] | None = Field(default=None, max_length=30)
+    group_id: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=10000)
     low_confidence: bool | None = None
     parse_warnings: list[str] | None = Field(default=None, max_length=30)

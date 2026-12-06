@@ -14,13 +14,14 @@ from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, ut
 from services.admin_pin import ADMIN_UNLOCK_COOKIE, get_stored_pin_hash, get_unlock_state
 from services.analytics import compute_next_review_at
 from services.grading import (
+    OPEN_QUESTION_TYPES,
     TYPED_QUESTION_TYPES,
     evaluate_question_response,
     get_question_accepted_answers,
     resolve_question_marks,
 )
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -91,9 +92,12 @@ def _is_answer_correct(
 def _question_has_key(question: Question | None) -> bool:
     if not question:
         return False
+    qtype = question.question_type or ""
+    if qtype in OPEN_QUESTION_TYPES:
+        return bool(question.model_answer or question.rubric)
     if question.correct_option:
         return True
-    if (question.question_type or "") in TYPED_QUESTION_TYPES:
+    if qtype in TYPED_QUESTION_TYPES:
         return bool(get_question_accepted_answers(question))
     return False
 
@@ -116,6 +120,26 @@ def score_attempt_responses(attempt: Attempt) -> tuple[float, bool]:
         q_exam = q.exam or attempt.exam
         mc, mn = resolve_question_marks(q, q_exam)
         max_score += mc
+        qtype = q.question_type or "single_correct"
+
+        if qtype in OPEN_QUESTION_TYPES:
+            has_key = has_key or bool(q.model_answer or q.rubric)
+            if resp.override_correct is not None:
+                resp.review_status = "done"
+                resp.is_correct = bool(resp.override_correct)
+                awarded = mc if resp.is_correct else 0.0
+                resp.marks_awarded = awarded
+                total_score += awarded
+            elif resp.review_status == "done" and resp.marks_awarded is not None:
+                awarded = round(min(mc, max(0.0, float(resp.marks_awarded))), 4)
+                resp.marks_awarded = awarded
+                resp.is_correct = (awarded >= (0.6 * mc)) if mc > 0 else True
+                total_score += awarded
+            else:
+                if (resp.review_status or "na") == "na":
+                    resp.review_status = "pending"
+                resp.is_correct = None
+            continue
 
         if not _question_has_key(q) and resp.override_correct is None:
             resp.is_correct = None
@@ -148,7 +172,13 @@ def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -
 
     for resp in attempt.responses:
         q = resp.question
-        if not q or (not _question_has_key(q) and resp.override_correct is None):
+        if not q:
+            continue
+        qtype = q.question_type or "single_correct"
+        if qtype in OPEN_QUESTION_TYPES:
+            if (resp.review_status or "pending") != "done" and resp.override_correct is None:
+                continue
+        elif not _question_has_key(q) and resp.override_correct is None:
             continue
 
         if attempt.is_retry:
