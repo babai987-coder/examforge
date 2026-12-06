@@ -1,0 +1,12 @@
+# ExamForge Development Progress
+
+## Completed Releases
+- **v2.8.0**: Admin PIN lock (`flask set-admin-pin`), user session & login tracking, Admin Users drawer, CSV export.
+- **v2.9.0**: STEM Format V1.2 importer parity (`services/importers/core.py`), `<ef-rich>` sanitized renderer (marked + DOMPurify + KaTeX + Chart.js + highlight.js + Mermaid), written `short_answer`/`long_answer` with rubrics & self-review, hierarchical `topic_path` taxonomy & analytics, 30-question ML/DL sample bank.
+
+## Prompt 19 — Notes -> PDF Studio (`v2.10.0`)
+- [x] **Part 1**: Route `#/notes-pdf` (`NotesPdfView.js` lazy-loaded), sidebar item `Notes -> PDF` (`bi-file-earmark-pdf`), mobile `More` bottom sheet (`Notes -> PDF`, `How to Use`, `Settings`, `Admin` when admin), top bar layout, upload/drag-drop/paste (`.md/.markdown/.txt` <= 2 MB), user-scoped IndexedDB drafts (`localdb.js` v2 + `localStorage` fallback, max 50 drafts, JSON export/import), per-user settings, Playwright desktop & mobile nav/draft/axe tests.
+- [x] **Part 2**: Pure pipeline `static/js/notes_pipeline.js` (`cleanMarkdownText`, `autoFormatMathAndSymbols` with Cleanup options toggles, `protectMathAndCode` / `restoreMathAndCode` with Pandoc `$` rules, `processCallouts`, KaTeX/highlight.js/Mermaid neutral lazy rendering, block-chunked idle rendering with `Rendering...` indicator, 2 MB cap), `node --test` unit suite (`tests/notes_pipeline.test.mjs`) added to `run_checks.py`, 20-case reference parity test.
+- [x] **Part 3**: Isolated hidden-iframe print engine + "Open print view in a new tab" fallback, `@page` layout CSS (`A4`/`Letter`, orientation, `8/12/18mm` margins, optional header text default empty, `Page X of Y` footer, optional TOC `h1..h3`, title block, code theme light/dark, print backgrounds toggle, base font `Inter`/`Outfit`/serif), font/KaTeX/Mermaid/image awaiting, phone Save as PDF instruction, Playwright `page.pdf()` + PyMuPDF verification (Light & Dark identical PDF).
+- [x] **Part 4**: Editor formatting toolbar & shortcuts (`Ctrl/Cmd+B/I/K/S/P`, `Tab` -> spaces, scroll sync), device IndexedDB image paste/drop/upload (`![alt](img:KEY)`), remote `http(s)` image notice, original sample notes, HelpView card, `README.md` & `FRIEND_GUIDE.md` updates, Service Worker precache (`NotesPdfView.js` & `notes_pipeline.js` only), `APP_VERSION` `2.10.0` bump, `python run_checks.py` clean (`200 passed`, `11/11` Node tests).
+

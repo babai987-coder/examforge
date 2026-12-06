@@ -303,6 +303,46 @@ h1, h2, h3, h4, h5, h6, .ef-heading {
 .ef-bottom-link i { font-size: 1.2rem; }
 .ef-bottom-link.active { color: var(--ef-accent); font-weight: 600; }
 [data-bs-theme="dark"] .ef-bottom-link.active { color: #a5b4fc; }
+.ef-bottom-more-btn { padding: 4px 10px; min-height: 44px; min-width: 48px; justify-content: center; cursor: pointer; }
+.ef-more-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 1055;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 64px;
+}
+.ef-more-sheet {
+  width: 100%;
+  max-width: 480px;
+  background: var(--ef-surface);
+  color: var(--ef-text);
+  border-top: 1px solid var(--ef-border);
+  border-radius: 16px 16px 0 0;
+  padding: 16px 18px 20px;
+}
+.ef-more-sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--ef-text);
+  text-decoration: none;
+  font-weight: 500;
+}
+.ef-more-sheet-item:hover, .ef-more-sheet-item:focus-visible {
+  background: var(--ef-surface-alt, rgba(99, 102, 241, 0.08));
+}
+.ef-more-sheet-item.active {
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--ef-accent);
+  font-weight: 600;
+}
+[data-bs-theme="dark"] .ef-more-sheet-item.active { color: #c7d2fe; }
 
 /* Cards & Buttons */
 .ef-card {
@@ -918,3 +958,407 @@ code {
   }
 }
 
+
+/* ================= NOTES -> PDF STUDIO ================= */
+.ef-notes-studio {
+  min-height: calc(100vh - 130px);
+}
+.ef-notes-studio [role="tab"] {
+  transition: none !important;
+}
+.ef-notes-select-draft {
+  min-width: 170px;
+  max-width: 240px;
+}
+.ef-notes-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 220px;
+  z-index: 1050;
+}
+.ef-notes-popover-wide {
+  min-width: 290px;
+}
+.ef-notes-workspace {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: stretch;
+}
+.ef-notes-workspace.ef-notes-layout-editor,
+.ef-notes-workspace.ef-notes-layout-preview {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 991.98px) {
+  .ef-notes-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ef-pane-hidden-mobile {
+    display: none !important;
+  }
+}
+@media (min-width: 992px) {
+  .ef-pane-hidden-desktop {
+    display: none !important;
+  }
+}
+.ef-notes-editor-pane,
+.ef-notes-preview-wrapper {
+  height: 70vh;
+  min-height: 440px;
+}
+@media (max-width: 991.98px) {
+  .ef-notes-editor-pane,
+  .ef-notes-preview-wrapper {
+    height: auto;
+    min-height: 380px;
+  }
+}
+.ef-notes-drop-active {
+  outline: 2px dashed var(--ef-accent);
+  outline-offset: -3px;
+}
+.ef-notes-toolbar button {
+  min-height: 30px;
+  font-size: 0.78rem;
+}
+.ef-notes-textarea {
+  width: 100%;
+  min-height: 320px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  padding: 14px;
+  background: transparent;
+  color: var(--ef-text);
+  font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  border-radius: 0 0 var(--ef-radius) var(--ef-radius);
+}
+.ef-notes-preview-wrapper {
+  overflow: auto;
+  background: var(--ef-surface-alt, #f1f5f9);
+}
+[data-bs-theme="dark"] .ef-notes-preview-wrapper {
+  background: #0f172a;
+}
+
+/* Always-light A4 Paper Surface */
+.ef-notes-paper {
+  --primary: #1e3a8a;
+  --primary-dark: #1e293b;
+  --primary-light: #eff6ff;
+  --primary-border: #3b82f6;
+  --accent: #2563eb;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --bg-page: #ffffff;
+  --border: #cbd5e1;
+  --table-header-bg: #1e293b;
+  --table-header-color: #ffffff;
+  --table-row-alt: #f8fafc;
+  --code-bg: #0f172a;
+  --code-color: #f8fafc;
+  --font-body: 10.5px;
+  --line-height: 1.38;
+  --h1-size: 15px;
+  --h2-size: 12px;
+  --h3-size: 10.8px;
+
+  color-scheme: light;
+  background: #ffffff !important;
+  color: var(--text-main) !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: var(--font-body);
+  line-height: var(--line-height);
+  width: 100%;
+  max-width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 12mm;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.12);
+}
+.ef-notes-paper[data-theme="emerald"] {
+  --primary: #065f46; --primary-dark: #064e3b; --primary-light: #ecfdf5; --primary-border: #10b981;
+  --accent: #059669; --text-main: #064e3b; --text-muted: #374151; --border: #a7f3d0;
+  --table-header-bg: #064e3b; --table-row-alt: #f0fdf4; --code-bg: #022c22; --code-color: #ecfdf5;
+}
+.ef-notes-paper[data-theme="purple"] {
+  --primary: #4c1d95; --primary-dark: #3b0764; --primary-light: #f5f3ff; --primary-border: #8b5cf6;
+  --accent: #7c3aed; --text-main: #1e1b4b; --text-muted: #4c1d95; --border: #ddd6fe;
+  --table-header-bg: #3b0764; --table-row-alt: #faf5ff; --code-bg: #1e1b4b; --code-color: #f5f3ff;
+}
+.ef-notes-paper[data-theme="amber"] {
+  --primary: #78350f; --primary-dark: #451a03; --primary-light: #fffbeb; --primary-border: #f59e0b;
+  --accent: #d97706; --text-main: #292524; --text-muted: #57534e; --border: #fde68a;
+  --table-header-bg: #451a03; --table-row-alt: #fff8f0; --code-bg: #292524; --code-color: #fffbeb;
+}
+.ef-notes-paper[data-size="small"] {
+  --font-body: 9.5px; --line-height: 1.32; --h1-size: 13.5px; --h2-size: 11px; --h3-size: 10px;
+}
+.ef-notes-paper[data-size="medium"] {
+  --font-body: 10.5px; --line-height: 1.38; --h1-size: 15px; --h2-size: 12px; --h3-size: 10.8px;
+}
+.ef-notes-paper[data-size="large"] {
+  --font-body: 11.5px; --line-height: 1.42; --h1-size: 16.5px; --h2-size: 13px; --h3-size: 11.8px;
+}
+.ef-notes-paper-content.two-column {
+  column-count: 2;
+  column-gap: 18px;
+  column-rule: 1px solid #e2e8f0;
+}
+@media (max-width: 640px) {
+  .ef-notes-paper {
+    padding: 14px;
+    min-height: 260px;
+  }
+  .ef-notes-paper-content.two-column {
+    column-count: 1;
+  }
+}
+.ef-notes-empty-placeholder {
+  column-span: all;
+  text-align: center;
+  color: #475569;
+  padding: 40px 12px;
+  font-size: 12px;
+}
+.ef-notes-paper h1 {
+  column-span: all;
+  font-family: 'Outfit', sans-serif;
+  font-size: var(--h1-size);
+  font-weight: 800;
+  color: var(--primary);
+  background: var(--primary-light);
+  border-left: 4px solid var(--primary-border);
+  padding: 5px 10px;
+  margin: 10px 0 8px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  border-radius: 0 6px 6px 0;
+}
+.ef-notes-paper h2 {
+  font-family: 'Outfit', sans-serif;
+  font-size: var(--h2-size);
+  font-weight: 700;
+  color: var(--primary-dark);
+  border-bottom: 1.5px solid var(--primary-border);
+  padding-bottom: 2px;
+  margin: 8px 0 4px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.ef-notes-paper h3 {
+  font-family: 'Outfit', sans-serif;
+  font-size: var(--h3-size);
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 6px 0 3px 0;
+}
+.ef-notes-paper p, .ef-notes-paper ul, .ef-notes-paper ol {
+  margin: 3px 0 5px 0;
+  color: var(--text-main);
+}
+.ef-notes-paper ul, .ef-notes-paper ol {
+  padding-left: 15px;
+}
+.ef-notes-paper li {
+  margin-bottom: 2px;
+}
+.ef-notes-paper ul:has(input[type="checkbox"]) {
+  list-style-type: none;
+  padding-left: 4px;
+}
+.ef-notes-paper input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.ef-notes-paper strong {
+  color: var(--primary-dark);
+  font-weight: 700;
+}
+.ef-notes-paper a {
+  color: var(--accent);
+}
+.ef-notes-paper mark {
+  background: #fef08a;
+  color: #713f12;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.ef-notes-paper code:not(pre code) {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.9em;
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid var(--border);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.ef-notes-paper pre {
+  background: var(--code-bg);
+  color: var(--code-color);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-family: 'Fira Code', monospace;
+  font-size: 9.5px;
+  line-height: 1.4;
+  overflow-x: auto;
+  margin: 6px 0;
+  border: 1px solid #1e293b;
+}
+.ef-notes-paper pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+  border: none;
+}
+.ef-notes-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 6px 0 8px 0;
+}
+.ef-notes-paper table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.ef-notes-paper th, .ef-notes-paper td {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  text-align: left;
+  color: var(--text-main);
+}
+.ef-notes-paper th {
+  background-color: var(--table-header-bg);
+  color: var(--table-header-color);
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 9.5px;
+  text-transform: uppercase;
+}
+.ef-notes-paper tr:nth-child(even) td {
+  background-color: var(--table-row-alt);
+}
+.ef-notes-figure {
+  margin: 8px 0;
+  text-align: center;
+}
+.ef-notes-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.ef-notes-figure figcaption {
+  font-size: 9px;
+  color: #475569;
+  margin-top: 3px;
+}
+.ef-notes-paper .diagram-card {
+  background: #f8fafc;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 8px 0 10px 0;
+  text-align: center;
+}
+.ef-notes-paper .diagram-card-title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+.ef-notes-paper .ascii-diagram {
+  font-family: 'Fira Code', monospace !important;
+  font-size: 9.5px !important;
+  line-height: 1.25 !important;
+  background: #0f172a !important;
+  color: #38bdf8 !important;
+  padding: 8px 12px !important;
+  border-radius: 6px !important;
+  display: inline-block;
+  text-align: left;
+  white-space: pre !important;
+}
+.ef-notes-paper .callout {
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 6px 0;
+  font-size: 9.8px;
+  border: 1px solid transparent;
+}
+.ef-notes-paper .callout-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+.ef-notes-paper .callout-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.ef-notes-paper .callout-note { background: #eff6ff; border-color: #bfdbfe; border-left: 4px solid #2563eb; color: #1e3a8a; }
+.ef-notes-paper .callout-note .callout-header { color: #1d4ed8; }
+.ef-notes-paper .callout-tip, .ef-notes-paper .callout-trick { background: #f0fdf4; border-color: #bbf7d0; border-left: 4px solid #16a34a; color: #065f46; }
+.ef-notes-paper .callout-tip .callout-header, .ef-notes-paper .callout-trick .callout-header { color: #15803d; }
+.ef-notes-paper .callout-warning, .ef-notes-paper .callout-trap { background: #fef2f2; border-color: #fecaca; border-left: 4px solid #dc2626; color: #991b1b; }
+.ef-notes-paper .callout-warning .callout-header, .ef-notes-paper .callout-trap .callout-header { color: #b91c1c; }
+.ef-notes-paper .callout-formula, .ef-notes-paper .callout-important { background: #f5f3ff; border-color: #ddd6fe; border-left: 4px solid #7c3aed; color: #4c1d95; }
+.ef-notes-paper .callout-formula .callout-header, .ef-notes-paper .callout-important .callout-header { color: #6d28d9; }
+.ef-notes-paper .callout-quote { background: #f8fafc; border-color: #e2e8f0; border-left: 4px solid #64748b; color: #334155; font-style: italic; }
+.ef-notes-paper .page-break {
+  column-span: all;
+  border-top: 2px dashed #3b82f6;
+  margin: 14px 0;
+  position: relative;
+  text-align: center;
+}
+.ef-notes-paper .page-break::after {
+  content: "A4 PAGE BREAK";
+  font-size: 9px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #ffffff;
+  padding: 0 8px;
+  position: relative;
+  top: -8px;
+}
+.ef-notes-paper .katex-display {
+  margin: 4px 0 !important;
+  padding: 3px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ef-notes-paper .ef-remote-img-blocked {
+  display: inline-block;
+  font-size: 9px;
+  padding: 1px 5px;
+  border: 1px dashed #64748b;
+  border-radius: 4px;
+  color: #475569;
+  background: #f8fafc;
+}
+.ef-notes-paper .ef-math-fallback {
+  color: #b91c1c;
+  background: #fef2f2;
+  padding: 1px 4px;
+  border-radius: 3px;
+}

@@ -490,10 +490,14 @@ def test_admin_pin_ui_playwright_and_axe(tmp_path, monkeypatch):
             new_code = page.locator(".alert-info code").inner_text().strip()
             assert new_code != old_code
 
-            # Lock now clears Admin view state & shows closed lock icon
+            # Lock now clears Admin view state & shows closed lock icon (sidebar + mobile More sheet)
             page.locator("#adminLockNowBtn").click()
             page.wait_for_selector("#adminLockedGate", timeout=5000)
-            assert page.locator("aside .ef-nav-item .bi-lock-fill").count() >= 1 or page.locator(".ef-bottom-nav .bi-lock-fill").is_visible()
+            assert page.locator("aside .ef-nav-item .bi-lock-fill").count() >= 1
+            page.locator(".ef-bottom-nav button:has-text('More')").click()
+            page.wait_for_selector("#mobileMoreSheet", timeout=5000)
+            assert page.locator("#mobileMoreSheet .bi-lock-fill").is_visible()
+            page.locator("#mobileMoreSheet button[aria-label='Close navigation menu']").click()
 
             # Mobile dashboard locked + PIN modal screenshots at 390x844
             page.goto(f"{base_url}/#/", wait_until="networkidle")

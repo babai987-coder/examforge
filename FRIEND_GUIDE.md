@@ -31,9 +31,11 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - Every question you got wrong or skipped is saved automatically in **Error Analysis**.
 - Tag why you missed a question (*Silly mistake*, *Concept gap*, etc.) and tap **Retry Mode** to practice only your mistakes!
 
-## 6. Device Storage & Backups
-- ExamForge keeps your exam diagrams/page snapshots on your device in **Settings -> Device storage** so the site stays fast and light.
-- Export a backup ZIP from **Settings** every few weeks—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local images.
+## 6. Notes -> PDF Studio & Device Storage Backups
+- Open **Notes -> PDF** from the sidebar (or **More -> Notes -> PDF** on phone) to turn Markdown notes into clean printable A4/Letter PDFs with formulas, tables, callout cards, and diagrams.
+- On phone or tablet, tap **Export PDF** and choose **Save as PDF** in the print dialog (on iPhone: **Share -> Save to Files**).
+- ExamForge keeps your exam images and Notes -> PDF drafts (up to 50 drafts per user) on your device in IndexedDB so the site stays fast and light.
+- Export a backup ZIP from **Settings** and back up notes via **Drafts JSON -> Export all drafts** regularly—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local browser storage.
 
 ## 7. Privacy
 - The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords are never visible to anyone.

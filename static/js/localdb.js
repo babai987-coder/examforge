@@ -2,7 +2,7 @@
 
 const localDb = (function () {
   const DB_NAME = "examforge_local_v1";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   let _dbPromise = null;
   const _blobUrlCache = new Map();
 
@@ -34,6 +34,10 @@ const localDb = (function () {
         }
         if (!db.objectStoreNames.contains("prefs")) {
           const st = db.createObjectStore("prefs", { keyPath: ["userId", "key"] });
+          st.createIndex("byUser", "userId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("notes_drafts")) {
+          const st = db.createObjectStore("notes_drafts", { keyPath: ["userId", "draftId"] });
           st.createIndex("byUser", "userId", { unique: false });
         }
       };
@@ -238,7 +242,7 @@ const localDb = (function () {
   async function clearUserData(userId) {
     if (!isAvailable() || userId == null) return;
     const uid = Number(userId);
-    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs"]) {
+    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs", "notes_drafts"]) {
       const rows = await _getAllByUser(storeName, uid);
       if (!rows.length) continue;
       await _tx(storeName, "readwrite", (st) => {
@@ -253,6 +257,8 @@ const localDb = (function () {
             }
           } else if (storeName === "prefs") {
             st.delete([uid, r.key]);
+          } else if (storeName === "notes_drafts") {
+            st.delete([uid, r.draftId]);
           } else {
             st.delete([uid, r.attemptId]);
           }
@@ -557,6 +563,263 @@ const localDb = (function () {
     return files;
   }
 
+  const NOTES_MAX_DRAFTS = 50;
+
+  function _lsDraftsKey(userId) {
+    return `ef_notes_drafts_u_${Number(userId)}`;
+  }
+
+  function _lsPrefKey(userId, key) {
+    return `ef_notes_pref_u_${Number(userId)}_${String(key)}`;
+  }
+
+  function _readLsDrafts(userId) {
+    try {
+      if (typeof localStorage === "undefined") return [];
+      const raw = localStorage.getItem(_lsDraftsKey(userId));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function _writeLsDrafts(userId, drafts) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(_lsDraftsKey(userId), JSON.stringify(drafts || []));
+    } catch (_) {}
+  }
+
+  async function listNotesDrafts(userId) {
+    if (userId == null) return [];
+    const uid = Number(userId);
+    let rows = [];
+    if (isAvailable()) {
+      try {
+        rows = await _getAllByUser("notes_drafts", uid);
+      } catch (_) {
+        rows = _readLsDrafts(uid);
+      }
+    } else {
+      rows = _readLsDrafts(uid);
+    }
+    return rows.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  }
+
+  async function saveNotesDraft(userId, draft) {
+    if (userId == null || !draft || !draft.draftId) {
+      throw new Error("Invalid notes draft.");
+    }
+    const uid = Number(userId);
+    const existing = await listNotesDrafts(uid);
+    const hasId = existing.some((d) => String(d.draftId) === String(draft.draftId));
+    if (!hasId && existing.length >= NOTES_MAX_DRAFTS) {
+      throw new Error(`Maximum of ${NOTES_MAX_DRAFTS} drafts reached. Delete an existing draft first.`);
+    }
+    const now = Date.now();
+    const record = {
+      userId: uid,
+      draftId: String(draft.draftId),
+      name: String(draft.name || "Untitled Notes").slice(0, 140),
+      content: String(draft.content || ""),
+      createdAt: Number(draft.createdAt || now),
+      updatedAt: Number(draft.updatedAt || now),
+    };
+    if (isAvailable()) {
+      try {
+        await _tx("notes_drafts", "readwrite", (st) => st.put(record));
+        return record;
+      } catch (err) {
+        _notifyQuotaIfNeeded(err);
+      }
+    }
+    const updated = existing.filter((d) => String(d.draftId) !== record.draftId);
+    updated.unshift(record);
+    _writeLsDrafts(uid, updated);
+    return record;
+  }
+
+  async function deleteNotesDraft(userId, draftId) {
+    if (userId == null || !draftId) return;
+    const uid = Number(userId);
+    const idStr = String(draftId);
+    if (isAvailable()) {
+      try {
+        await _tx("notes_drafts", "readwrite", (st) => st.delete([uid, idStr]));
+      } catch (_) {}
+    }
+    const ls = _readLsDrafts(uid).filter((d) => String(d.draftId) !== idStr);
+    _writeLsDrafts(uid, ls);
+  }
+
+  async function getNotesPref(userId, key) {
+    if (userId == null) return null;
+    const uid = Number(userId);
+    if (isAvailable()) {
+      try {
+        const val = await getPref(uid, `notes_${String(key)}`);
+        if (val !== null && val !== undefined) return val;
+      } catch (_) {}
+    }
+    try {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem(_lsPrefKey(uid, key));
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function setNotesPref(userId, key, value) {
+    if (userId == null) return;
+    const uid = Number(userId);
+    if (isAvailable()) {
+      await setPref(uid, `notes_${String(key)}`, value);
+    }
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(_lsPrefKey(uid, key), JSON.stringify(value));
+      }
+    } catch (_) {}
+  }
+
+  async function exportAllNotesDrafts(userId) {
+    const drafts = await listNotesDrafts(userId);
+    return {
+      format: "examforge_notes_drafts_v1",
+      exportedAt: new Date().toISOString(),
+      drafts: drafts.map((d) => ({
+        draftId: d.draftId,
+        name: d.name,
+        content: d.content,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      })),
+    };
+  }
+
+  async function importNotesDrafts(userId, payload) {
+    if (userId == null) return { imported: 0, skipped: 0 };
+    const uid = Number(userId);
+    const incoming = Array.isArray(payload) ? payload : (Array.isArray(payload?.drafts) ? payload.drafts : []);
+    let imported = 0;
+    let skipped = 0;
+    const existing = await listNotesDrafts(uid);
+    let currentCount = existing.length;
+    const existingIds = new Set(existing.map((d) => String(d.draftId)));
+
+    for (const item of incoming) {
+      if (!item || typeof item !== "object") {
+        skipped += 1;
+        continue;
+      }
+      const draftId = String(item.draftId || `imp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+      const isNew = !existingIds.has(draftId);
+      if (isNew && currentCount >= NOTES_MAX_DRAFTS) {
+        skipped += 1;
+        continue;
+      }
+      await saveNotesDraft(uid, {
+        draftId,
+        name: String(item.name || "Imported Note"),
+        content: String(item.content || ""),
+        createdAt: Number(item.createdAt || Date.now()),
+        updatedAt: Number(item.updatedAt || Date.now()),
+      });
+      if (isNew) {
+        existingIds.add(draftId);
+        currentCount += 1;
+      }
+      imported += 1;
+    }
+    return { imported, skipped };
+  }
+
+  async function saveNotesImage(userId, imageKey, blob) {
+    if (userId == null || !imageKey || !blob) return null;
+    const assetKey = `notesimg:${String(imageKey)}`;
+    const mime = blob.type || "image/png";
+    if (!isAvailable()) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            if (typeof localStorage !== "undefined") {
+              localStorage.setItem(_lsPrefKey(userId, assetKey), String(reader.result || ""));
+            }
+            resolve(String(reader.result || ""));
+          } catch (err) {
+            reject(err);
+          }
+        };
+        reader.onerror = () => reject(new Error("Failed to read image."));
+        reader.readAsDataURL(blob);
+      });
+    }
+    await putLocalBlob({
+      userId: Number(userId),
+      assetKey,
+      blob,
+      mimeType: mime,
+      kind: "notes_image",
+    });
+    return getAssetBlobUrl(Number(userId), assetKey);
+  }
+
+  async function getNotesImageDataUrl(userId, imageKey) {
+    if (userId == null || !imageKey) return "";
+    const assetKey = `notesimg:${String(imageKey)}`;
+    if (isAvailable()) {
+      const rec = await getAssetRecord(Number(userId), assetKey);
+      if (rec && rec.blob) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(rec.blob);
+        });
+      }
+    }
+    try {
+      if (typeof localStorage !== "undefined") {
+        return localStorage.getItem(_lsPrefKey(userId, assetKey)) || "";
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  async function getNotesImageUrl(userId, imageKey) {
+    if (userId == null || !imageKey) return "";
+    const assetKey = `notesimg:${String(imageKey)}`;
+    if (isAvailable()) {
+      const url = await getAssetBlobUrl(Number(userId), assetKey);
+      if (url) return url;
+    }
+    return getNotesImageDataUrl(userId, imageKey);
+  }
+
+  async function getNotesStorageBytes(userId) {
+    if (userId == null) return 0;
+    const uid = Number(userId);
+    const enc = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+    const drafts = await listNotesDrafts(uid);
+    let total = 0;
+    for (const d of drafts) {
+      const str = `${d.name || ""}${d.content || ""}`;
+      total += enc ? enc.encode(str).length : str.length;
+    }
+    if (isAvailable()) {
+      const assets = await listUserAssets(uid);
+      for (const a of assets) {
+        if (String(a.assetKey || "").startsWith("notesimg:")) {
+          total += Number(a.byteSize || a.blob?.size || 0);
+        }
+      }
+    }
+    return total;
+  }
+
   return {
     isAvailable,
     openDb,
@@ -571,6 +834,17 @@ const localDb = (function () {
     clearUserData,
     getPref,
     setPref,
+    listNotesDrafts,
+    saveNotesDraft,
+    deleteNotesDraft,
+    getNotesPref,
+    setNotesPref,
+    exportAllNotesDrafts,
+    importNotesDrafts,
+    saveNotesImage,
+    getNotesImageUrl,
+    getNotesImageDataUrl,
+    getNotesStorageBytes,
     saveAttemptMirror,
     loadAttemptMirror,
     deleteAttemptMirror,

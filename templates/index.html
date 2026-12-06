@@ -253,6 +253,10 @@
             <i class="bi bi-journal-x"></i>
             <span>Error Analysis</span>
           </router-link>
+          <router-link to="/notes-pdf" class="ef-nav-item" active-class="active">
+            <i class="bi bi-file-earmark-pdf"></i>
+            <span>Notes -&gt; PDF</span>
+          </router-link>
           <router-link to="/help" class="ef-nav-item" active-class="active">
             <i class="bi bi-question-circle"></i>
             <span>How to Use</span>
@@ -316,26 +320,79 @@
         <i class="bi bi-journal-x"></i>
         <span>Errors</span>
       </router-link>
-      <router-link to="/settings" class="ef-bottom-link" active-class="active">
-        <i class="bi bi-sliders"></i>
-        <span>Settings</span>
-      </router-link>
-      <router-link
-        v-if="store.user && store.user.is_admin"
-        to="/admin"
-        class="ef-bottom-link position-relative"
-        active-class="active"
+      <button
+        type="button"
+        class="ef-bottom-link ef-bottom-more-btn position-relative border-0 bg-transparent"
+        :class="{ active: isMoreRouteActive || mobileMoreOpen }"
+        :aria-expanded="mobileMoreOpen ? 'true' : 'false'"
+        aria-controls="mobileMoreSheet"
+        @click="mobileMoreOpen = !mobileMoreOpen"
       >
-        <i class="bi" :class="store.adminPin.unlocked ? 'bi-unlock-fill text-success' : 'bi-lock-fill'" aria-hidden="true"></i>
-        <span>Admin</span>
+        <i class="bi bi-three-dots" aria-hidden="true"></i>
+        <span>More</span>
         <span
-          v-if="store.adminReminderActive"
+          v-if="store.adminReminderActive && store.user && store.user.is_admin"
           class="ef-nav-dot ef-nav-dot-mobile"
           aria-label="Action needed"
           title="Hosting or backup reminder active"
         ></span>
-      </router-link>
+      </button>
     </nav>
+
+    <!-- Mobile "More" Bottom Sheet -->
+    <div
+      v-if="mobileMoreOpen && !isExamFocusMode"
+      class="ef-more-sheet-backdrop d-lg-none"
+      @click.self="mobileMoreOpen = false"
+    >
+      <div
+        id="mobileMoreSheet"
+        class="ef-more-sheet shadow-lg"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mobileMoreSheetTitle"
+      >
+        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+          <h2 id="mobileMoreSheetTitle" class="h6 mb-0 fw-semibold">More</h2>
+          <button
+            type="button"
+            class="btn-close"
+            aria-label="Close navigation menu"
+            @click="mobileMoreOpen = false"
+          ></button>
+        </div>
+        <div class="d-flex flex-column gap-1">
+          <router-link to="/notes-pdf" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
+            <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
+            <span>Notes -&gt; PDF</span>
+          </router-link>
+          <router-link to="/help" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
+            <i class="bi bi-question-circle" aria-hidden="true"></i>
+            <span>How to Use</span>
+          </router-link>
+          <router-link to="/settings" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
+            <i class="bi bi-sliders" aria-hidden="true"></i>
+            <span>Settings</span>
+          </router-link>
+          <router-link
+            v-if="store.user && store.user.is_admin"
+            to="/admin"
+            class="ef-more-sheet-item position-relative"
+            active-class="active"
+            @click="mobileMoreOpen = false"
+          >
+            <i class="bi" :class="store.adminPin.unlocked ? 'bi-unlock-fill text-success' : 'bi-lock-fill'" aria-hidden="true"></i>
+            <span>Admin</span>
+            <span
+              v-if="store.adminReminderActive"
+              class="ef-nav-dot ms-auto"
+              aria-label="Action needed"
+              title="Hosting or backup reminder active"
+            ></span>
+          </router-link>
+        </div>
+      </div>
+    </div>
 
     <!-- Toast Stack -->
     <div class="ef-toast-container" aria-live="polite">

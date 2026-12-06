@@ -24,8 +24,9 @@ logs/
 *.db-wal
 *.db-shm
 
-# Private local test fixtures (never commit real exam PDFs)
+# Private local test fixtures and reference files (never commit)
 tests/private_fixtures/
+reference/
 *.private.pdf
 
 # Frontend / Audit / Deploy artifacts

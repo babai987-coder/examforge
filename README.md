@@ -90,5 +90,6 @@ Free PythonAnywhere accounts disable web apps roughly every 3 months (or monthly
    - During the test, use keyboard shortcuts (`A`–`D` select, `N` next, `P` previous, `M` mark for review, `C` clear). Progress autosaves every 5 seconds.
 3. **Answers & Solutions**: Select any submitted attempt, upload an Answer Key PDF (or use the Manual Key Grid) and Solutions PDF, star important questions, and add study notes.
 4. **Error Analysis**: Wrong and skipped questions are added automatically. Tag error reasons, track `Unresolved` / `Revised` / `Mastered`, launch **Retry Mode** quizzes, or export a printable A4 PDF.
-5. **Settings**: Customize theme (Light / Low-Glare Dark), accent palette (`Indigo`, `Emerald`, `Purple`, `Amber`), default marking scheme, daily goal, and JSON backup/restore.
+5. **Notes -> PDF Studio (`#/notes-pdf`)**: Paste, drag-drop, or upload `.md` / `.markdown` / `.txt` notes (up to 2 MB), customize palettes (`Sapphire Navy`, `Emerald Quant`, `Royal Purple`, `Warm Amber`), 1-column or 2-column A4/Letter densities, cleanup rules, KaTeX math, Mermaid diagrams, and Page Setup options, then export via an isolated print document. Drafts (up to 50 per account) are stored per user in IndexedDB (`localStorage` fallback); export drafts regularly via **Drafts JSON -> Export all drafts**.
+6. **Settings**: Customize theme (Light / Low-Glare Dark), accent palette (`Indigo`, `Emerald`, `Purple`, `Amber`), default marking scheme, daily goal, and JSON backup/restore.
 

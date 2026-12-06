@@ -220,11 +220,14 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
             page.wait_for_function("!document.documentElement.classList.contains('theme-transition')")
             _assert_zero_axe(axe, page, "admin_storage_light")
 
-            # Mobile viewport 390x844 check (Dashboard Hosting card + Mobile Admin tab)
+            # Mobile viewport 390x844 check (Dashboard Hosting card + Mobile More sheet Admin link)
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(f"{base_url}/#/", wait_until="networkidle")
             region.wait_for(state="visible", timeout=10000)
-            assert page.locator(".ef-bottom-nav .ef-bottom-link:has-text('Admin')").is_visible()
+            page.locator(".ef-bottom-nav button:has-text('More')").click()
+            page.wait_for_selector("#mobileMoreSheet", timeout=5000)
+            assert page.locator("#mobileMoreSheet .ef-more-sheet-item:has-text('Admin')").is_visible()
+            page.locator("#mobileMoreSheet button[aria-label='Close navigation menu']").click()
             _assert_zero_axe(axe, page, "dashboard_hosting_mobile_390", "[aria-label='Hosting and Backups']")
 
             # ------------------------------------------------------------
@@ -234,9 +237,14 @@ def test_admin_hosting_card_downloads_mobile_axe_and_non_admin_isolation(tmp_pat
             page_u = ctx_user.new_page()
             _signup_user(page_u, base_url, "normal_student", "StudentStrong123!")
 
-            # No Admin link in sidebar or mobile nav, no Hosting card on dashboard
+            # No Admin link in sidebar or mobile More sheet, no Hosting card on dashboard
             assert page_u.locator("aside .ef-nav-item:has-text('Admin')").count() == 0
-            assert page_u.locator(".ef-bottom-nav .ef-bottom-link:has-text('Admin')").count() == 0
+            page_u.set_viewport_size({"width": 390, "height": 844})
+            page_u.locator(".ef-bottom-nav button:has-text('More')").click()
+            page_u.wait_for_selector("#mobileMoreSheet", timeout=5000)
+            assert page_u.locator("#mobileMoreSheet .ef-more-sheet-item:has-text('Admin')").count() == 0
+            page_u.locator("#mobileMoreSheet button[aria-label='Close navigation menu']").click()
+            page_u.set_viewport_size({"width": 1280, "height": 900})
             assert page_u.locator("[role='region'][aria-label='Hosting and Backups']").count() == 0
 
             # No "Go to Admin" in Settings

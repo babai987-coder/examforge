@@ -37,6 +37,8 @@ const SHELL_URLS = [
   "/static/components/SettingsView.js?v=" + APP_VERSION,
   "/static/components/NotFoundView.js?v=" + APP_VERSION,
   "/static/components/AdminView.js?v=" + APP_VERSION,
+  "/static/js/notes_pipeline.js?v=" + APP_VERSION,
+  "/static/components/NotesPdfView.js?v=" + APP_VERSION,
   "/static/js/router.js?v=" + APP_VERSION,
   "/static/js/app.js?v=" + APP_VERSION
 ];

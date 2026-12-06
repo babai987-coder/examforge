@@ -2,7 +2,7 @@
 
 const app = Vue.createApp({
   setup() {
-    const { ref, reactive, computed, onMounted } = Vue;
+    const { ref, reactive, computed, watch, onMounted } = Vue;
     const route = VueRouter.useRoute();
     const routerInst = VueRouter.useRouter();
 
@@ -12,6 +12,7 @@ const app = Vue.createApp({
     const searchLoading = ref(false);
     const searchInputRef = ref(null);
     const shortcutsModalOpen = ref(false);
+    const mobileMoreOpen = ref(false);
 
     // Auth form state
     const authMode = ref("login");
@@ -33,6 +34,15 @@ const app = Vue.createApp({
 
     let searchTimer = null;
     const isExamFocusMode = computed(() => Boolean(route.meta && route.meta.focusMode));
+    const isMoreRouteActive = computed(() =>
+      ["/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
+    );
+    watch(
+      () => route.fullPath,
+      () => {
+        mobileMoreOpen.value = false;
+      }
+    );
 
     async function submitAuth() {
       authError.value = "";
@@ -147,6 +157,7 @@ const app = Vue.createApp({
         } else if (e.key === "Escape") {
           shortcutsModalOpen.value = false;
           searchOpen.value = false;
+          mobileMoreOpen.value = false;
         }
       });
     });
@@ -173,6 +184,8 @@ const app = Vue.createApp({
       searchLoading,
       searchInputRef,
       shortcutsModalOpen,
+      mobileMoreOpen,
+      isMoreRouteActive,
       onSearchInput,
       openSearchResult,
     };

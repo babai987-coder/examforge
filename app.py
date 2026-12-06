@@ -52,7 +52,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.10.0"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10

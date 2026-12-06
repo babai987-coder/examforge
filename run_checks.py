@@ -22,17 +22,19 @@ def main() -> int:
                     '"static/components/ExamRunnerView.js","static/components/SolutionsView.js",'
                     '"static/components/ErrorNotebookView.js","static/components/HelpView.js","static/components/SettingsView.js",'
                     '"static/components/NotFoundView.js","static/components/AdminView.js",'
+                    '"static/js/notes_pipeline.js","static/components/NotesPdfView.js",'
                     '"static/js/router.js","static/js/app.js"];'
                     'const ctx=vm.createContext({window:{matchMedia:()=>({matches:false,addEventListener:()=>{}}),addEventListener:()=>{},dispatchEvent:()=>{}},'
                     'document:{documentElement:{setAttribute:()=>{},classList:{add:()=>{},remove:()=>{}}}},localStorage:{getItem:()=>null,setItem:()=>{}},'
-                    'Vue:{reactive:(o)=>o,computed:(f)=>f,ref:(v)=>({value:v}),watch:()=>{},createApp:()=>({component:()=>{},use:()=>{},mount:()=>{}}),onMounted:()=>{},onUnmounted:()=>{},nextTick:()=>Promise.resolve()},'
+                    'Vue:{reactive:(o)=>o,computed:(f)=>f,ref:(v)=>({value:v}),watch:()=>{},createApp:()=>({component:()=>{},use:()=>{},mount:()=>{}}),onMounted:()=>{},onBeforeUnmount:()=>{},onUnmounted:()=>{},nextTick:()=>Promise.resolve()},'
                     'VueRouter:{createRouter:()=>({beforeEach:()=>{}}),createWebHashHistory:()=>({}),useRoute:()=>({meta:{}}),useRouter:()=>({push:()=>{}})},'
                     'fetch:()=>Promise.resolve({ok:true,headers:{get:()=>"application/json"},json:()=>({})}),setTimeout:()=>{},clearTimeout:()=>{},setInterval:()=>{},clearInterval:()=>{}});'
                     'for(const f of files) vm.runInContext(fs.readFileSync(f,"utf8"),ctx,{filename:f});'
-                    'console.log("All 15 JS files verified.");'
+                    'console.log("All " + files.length + " JS files verified.");'
                 ),
             ],
         ),
+        ("NotesPipeline Node Unit Tests", ["node", "--test", "tests/notes_pipeline.test.mjs"]),
     ]
 
     all_ok = True

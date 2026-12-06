@@ -98,6 +98,25 @@ const HelpView = {
           </div>
         </div>
       </div>
+
+      <div class="ef-card mt-4" id="notesPdfHelpCard">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+          <div>
+            <h2 class="h5 mb-1"><i class="bi bi-file-earmark-pdf me-2 text-danger" aria-hidden="true"></i>Notes -&gt; PDF Studio</h2>
+            <p class="small text-muted mb-2">
+              Turn messy LLM, PDF-OCR, or Markdown study notes into crisp, print-ready A4 or Letter PDFs. Paste or upload <code>.md</code>, <code>.markdown</code>, or <code>.txt</code> notes (up to 2 MB), pick a color palette, 1-column or 2-column density, and export via an isolated print view.
+            </p>
+            <ul class="small text-muted mb-0 ps-3">
+              <li>Supports KaTeX math (<code>$...$</code> / <code>$$...$$</code> with Pandoc currency safety), syntax-highlighted code blocks, GFM tables, Mermaid diagrams, task checklists, highlights (<code>==term==</code>), and page breaks (<code>&lt;!-- pagebreak --&gt;</code>, <code>\\pagebreak</code>).</li>
+              <li>Callout cards work via <code>&gt; [!NOTE]</code>, <code>&gt; [!TIP]</code>, <code>&gt; [!WARNING]</code>, or <code>&gt; [FORMULA]</code>.</li>
+              <li>Drafts save automatically on your device (up to 50 drafts per user); use <strong>Drafts JSON -&gt; Export all drafts</strong> for off-device backups.</li>
+            </ul>
+          </div>
+          <router-link to="/notes-pdf" class="btn btn-outline-primary btn-sm" id="helpOpenNotesPdfBtn">
+            <i class="bi bi-arrow-right-circle me-1" aria-hidden="true"></i>Open Notes -&gt; PDF
+          </router-link>
+        </div>
+      </div>
     </div>
   `,
   setup() {
