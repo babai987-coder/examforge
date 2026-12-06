@@ -970,6 +970,50 @@ code {
   min-width: 170px;
   max-width: 240px;
 }
+.ef-notes-pdf-badge {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ef-notes-paper-content.two-column table {
+  table-layout: fixed;
+  word-break: break-word;
+}
+.ef-notes-paper .ef-mermaid-rendered svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 6px auto;
+}
+.ef-notes-paper .ef-mermaid-rendered svg .node rect,
+.ef-notes-paper .ef-mermaid-rendered svg .node polygon,
+.ef-notes-paper .ef-mermaid-rendered svg .node circle {
+  fill: #eff6ff !important;
+  stroke: #3b82f6 !important;
+  stroke-width: 1.5px !important;
+}
+.ef-notes-paper .ef-mermaid-rendered svg .edgePath path,
+.ef-notes-paper .ef-mermaid-rendered svg path.flowchart-link {
+  stroke: #475569 !important;
+  fill: none !important;
+  stroke-width: 1.5px !important;
+}
+.ef-notes-paper .ef-mermaid-rendered svg .arrowheadPath,
+.ef-notes-paper .ef-mermaid-rendered svg marker path {
+  fill: #475569 !important;
+  stroke: #475569 !important;
+}
+.ef-notes-paper .ef-mermaid-rendered svg .nodeLabel,
+.ef-notes-paper .ef-mermaid-rendered svg .edgeLabel,
+.ef-notes-paper .ef-mermaid-rendered svg text {
+  fill: #0f172a !important;
+  color: #0f172a !important;
+  font-size: 11px;
+}
+.ef-notes-paper .ef-mermaid-rendered svg .labelBkg {
+  background: #ffffff !important;
+}
 .ef-notes-popover {
   position: absolute;
   top: calc(100% + 6px);

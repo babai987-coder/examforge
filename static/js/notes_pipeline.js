@@ -1090,6 +1090,7 @@
       html, body { margin: 0; padding: 0; background: #ffffff; color: var(--text-main); font-family: ${baseFontCss}; font-size: var(--font-body); line-height: var(--line-height); orphans: 2; widows: 2; }
       ${noBgOverrides}
       .ef-notes-paper-content.two-column { column-count: 2; column-gap: 18px; column-rule: 1px solid #e2e8f0; }
+      .ef-notes-paper-content.two-column table { table-layout: fixed; word-break: break-word; }
       .ef-doc-title-block { column-span: all; border-bottom: 2px solid var(--primary); padding-bottom: 6px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: baseline; }
       .ef-doc-title-text { font-family: 'Outfit', ${baseFontCss}; font-size: 16px; font-weight: 800; color: var(--primary); margin: 0; }
       .ef-doc-date { font-size: 9px; color: var(--text-muted); }
@@ -1139,6 +1140,11 @@
       .callout-quote { background: #f8fafc; border-color: #e2e8f0; border-left: 4px solid #64748b; color: #334155; font-style: italic; }
       .katex-display { margin: 4px 0 !important; padding: 3px 0; overflow-x: auto; overflow-y: hidden; }
       .ef-mermaid-rendered svg, .mermaid svg { max-width: 100% !important; height: auto !important; display: block; margin: 4px auto; }
+      .ef-mermaid-rendered svg .node rect, .ef-mermaid-rendered svg .node polygon, .ef-mermaid-rendered svg .node circle { fill: #eff6ff !important; stroke: #3b82f6 !important; stroke-width: 1.5px !important; }
+      .ef-mermaid-rendered svg .edgePath path, .ef-mermaid-rendered svg path.flowchart-link { stroke: #475569 !important; fill: none !important; stroke-width: 1.5px !important; }
+      .ef-mermaid-rendered svg .arrowheadPath, .ef-mermaid-rendered svg marker path { fill: #475569 !important; stroke: #475569 !important; }
+      .ef-mermaid-rendered svg .nodeLabel, .ef-mermaid-rendered svg .edgeLabel, .ef-mermaid-rendered svg text { fill: #0f172a !important; color: #0f172a !important; font-family: ${baseFontCss}; font-size: 11px; }
+      .ef-mermaid-rendered svg .labelBkg { background: #ffffff !important; }
       .ef-page-segment { display: block; }
       .ef-page-segment.has-next-break { break-after: page !important; page-break-after: always !important; }
       .page-break { break-after: page !important; page-break-after: always !important; height: 1px !important; margin: 0 !important; padding: 0 !important; border: none !important; overflow: hidden !important; }
@@ -1232,8 +1238,8 @@
     "For non-negative random variables and sub-Gaussian tails, we frequently bound tail risk at significance levels without confusing prices like ₹5 and $10 with inline formulas.",
     "",
     "Markov's and Chebyshev's bounds give first- and second-moment control:",
-    "$$P(X \\ge a) \\le \\frac{\\mathbb{E}[X]}{a}, \\qquad P(|X - \\mu| \\ge k\\sigma) \\le \\frac{1}{k^2}$$",
     "> [FORMULA]",
+    "> $$P(X \\ge a) \\le \\frac{\\mathbb{E}[X]}{a}, \\qquad P(|X - \\mu| \\ge k\\sigma) \\le \\frac{1}{k^2}$$",
     "",
     "> [!TIP]",
     "> Always check finite variance ($\\sigma^2 < \\infty$) before invoking Chebyshev or the classical Central Limit Theorem.",
@@ -1243,11 +1249,11 @@
     "",
     "## Optimization Comparison Table",
     "",
-    "| Optimizer | Update Rule | Memory | Best For |",
+    "| Optimizer | Update Rule | Mem | Best For |",
     "| :--- | :--- | :--- | :--- |",
-    "| SGD + Momentum | $v_t = \\beta v_{t-1} + \\nabla L_t$ | $O(d)$ | Generalization on CNNs |",
-    "| AdamW | Decoupled weight decay | $O(2d)$ | Transformers & NLP |",
-    "| L-BFGS | Limited-memory curvature | $O(md)$ | Small convex problems |",
+    "| SGD+Mom | $v_t = \\beta v_{t-1} + \\nabla L_t$ | $O(d)$ | CNNs |",
+    "| AdamW | Decoupled weight decay | $O(2d)$ | Transformers |",
+    "| L-BFGS | Quasi-Newton | $O(md)$ | Small convex |",
     "",
     "==Key heuristic==: linear warmup followed by cosine annealing stabilizes early attention gradients.",
     "",

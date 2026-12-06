@@ -15,7 +15,7 @@ const NotesPdfView = (function () {
           </h1>
           <span
             id="notesPdfNameBadge"
-            class="badge bg-primary-subtle text-primary-emphasis border fw-semibold"
+            class="badge bg-primary-subtle text-primary-emphasis border fw-semibold text-truncate ef-notes-pdf-badge"
             title="Suggested filename when printing to PDF"
           >
             <i class="bi bi-file-pdf me-1" aria-hidden="true"></i>PDF: {{ docMeta.pdfFilename }}
@@ -547,6 +547,14 @@ const NotesPdfView = (function () {
               startOnLoad: false,
               securityLevel: "strict",
               theme: "neutral",
+              themeVariables: {
+                primaryColor: "#eff6ff",
+                primaryTextColor: "#0f172a",
+                primaryBorderColor: "#3b82f6",
+                lineColor: "#475569",
+                secondaryColor: "#f0fdf4",
+                tertiaryColor: "#f8fafc",
+              },
             });
           }
         } catch (_) {}
