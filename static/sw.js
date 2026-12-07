@@ -19,6 +19,7 @@ const SHELL_URLS = [
 ];
 
 self.addEventListener("install", (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).catch(() => {})
   );
@@ -51,6 +52,21 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/uploads/")
   ) {
+    return;
+  }
+  // Network-first for HTML navigations so version updates apply immediately without hard refresh
+  if (event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/manifest.json") {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res && res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request).then((c) => c || caches.match("/")))
+    );
     return;
   }
   event.respondWith(

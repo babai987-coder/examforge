@@ -179,6 +179,29 @@ const DashboardView = {
         </button>
       </div>
 
+      <!-- My Arena Quick Workspace Card -->
+      <section id="dashboardArenaCard" class="ef-card mb-4 border-primary-subtle" aria-label="My Arena workspace">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <i class="bi bi-bullseye text-primary" aria-hidden="true"></i>
+              <h2 class="h6 fw-bold mb-0">My Arena</h2>
+              <span class="badge bg-secondary-subtle text-body">Private</span>
+              <span v-if="store.arenaSummary && store.arenaSummary.active_timer" class="badge bg-danger">LIVE Timer</span>
+            </div>
+            <div class="small text-body-secondary d-flex flex-wrap gap-3">
+              <span>Today: <strong class="text-body">{{ store.arenaSummary ? store.arenaSummary.today_done : 0 }}/{{ store.arenaSummary ? store.arenaSummary.today_total : 0 }}</strong> tasks</span>
+              <span>Arena Streak: <strong class="text-body">{{ store.arenaSummary ? store.arenaSummary.streak : 0 }}d</strong></span>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <router-link to="/arena" class="btn btn-ef-primary btn-sm">
+              <i class="bi bi-arrow-right-circle me-1" aria-hidden="true"></i>Open My Arena
+            </router-link>
+          </div>
+        </div>
+      </section>
+
       <!-- Loading Skeleton -->
       <div v-if="loading" class="row g-3 mb-4">
         <div class="col-6 col-md-4 col-xl-2" v-for="i in 5" :key="i">

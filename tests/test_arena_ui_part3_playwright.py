@@ -65,12 +65,17 @@ def test_arena_part3_today_subjects_week_offline_mobile_privacy_and_axe(app):
             # ArenaView.js is lazy-loaded (not loaded on Dashboard)
             assert not any("ArenaView.js" in u for u in requested_urls)
 
+            # Dashboard shows My Arena quick card without loading ArenaView.js yet
+            page.wait_for_selector("#dashboardArenaCard", timeout=8000)
+            assert "My Arena" in page.locator("#dashboardArenaCard").inner_text()
+            _assert_zero_axe(axe, page, "Dashboard with My Arena card Light")
+
             # Sidebar ordering: My Arena after Error Analysis
             nav_items = [t.strip() for t in page.locator("aside .ef-nav-item").all_inner_texts()]
             assert nav_items.index("My Arena") > nav_items.index("Error Analysis")
 
-            # Navigate to My Arena
-            page.locator("aside .ef-nav-item:has-text('My Arena')").click()
+            # Navigate to My Arena via Dashboard card button
+            page.locator("#dashboardArenaCard a:has-text('Open My Arena')").click()
             page.wait_for_selector("#arenaQuickTask", timeout=10000)
             assert any("ArenaView.js" in u for u in requested_urls)
 
@@ -105,6 +110,8 @@ def test_arena_part3_today_subjects_week_offline_mobile_privacy_and_axe(app):
             page.click("#arenaImportTestsBtn")
             page.wait_for_selector("text=Physics", timeout=8000)
             assert "100% test accuracy" in page.locator("#arenaRoot").inner_text()
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(200)
             _assert_zero_axe(axe, page, "Arena Subjects 1440 Light")
 
             # Back to Today -> Carry over yesterday + Smart-parse quick task + Timer + Reorder + Routine
