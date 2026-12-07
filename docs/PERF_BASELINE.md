@@ -105,3 +105,58 @@ Benchmark hardware / environment: macOS ARM64 local + Chromium Headless, seeded 
 - Eliminated `Question.note_rel` N+1 in `get_exam` (`205ms -> 21.8ms` p95) and grouped `_build_taxonomy_analytics` (`160ms -> 115.6ms` p95).
 - Added per-user `swr_cache` store in `localdb.js` (v3) cleared on logout / user switch across `DashboardView`, `TakeTestView`, `SolutionsView`, and `ErrorNotebookView`.
 
+---
+
+## FINAL Part 6 Measurement (v3.0.0 — Complete My Arena + Virtualisation)
+
+Measured after Parts 1–6 (including `ArenaView.js` + lazy `ArenaManifestTab.js` + lazy `ArenaAnalysisTab.js`, list windowing on Today tasks and Quick Notes, and seeded Arena dataset: 10 subjects, 300 tasks, 300 time logs, 30 quick notes):
+
+### 1. Cold Import & Memory (`python -X importtime -c "from app import create_app"`)
+- **Cold process time:** `885.2 ms` (`app` cum `725.56 ms`)
+- **RSS Memory:** `88.83 MB`
+
+### 2. SQLite `EXPLAIN QUERY PLAN` Audit (Hot Queries)
+
+| Query | Plan | Indexed? |
+| :--- | :--- | :---: |
+| `arena_tasks_by_user_date` | `SEARCH arena_tasks USING INDEX ix_arena_tasks_user_date (user_id=? AND date=?)` | Yes |
+| `arena_logs_by_user_date` | `SEARCH arena_time_logs USING INDEX ix_arena_timelogs_user_date (user_id=? AND local_date>?)` | Yes |
+| `arena_notes_by_user_date` | `SEARCH arena_daily_notes USING INDEX ix_arena_daily_notes_user_date (user_id=? AND local_date>?)` | Yes |
+| `questions_by_exam` | `SEARCH questions USING INDEX ix_questions_exam_id (exam_id=?)` | Yes |
+| `responses_by_attempt` | `SEARCH responses USING INDEX ix_responses_attempt_id (attempt_id=?)` | Yes |
+| `error_entries_by_user` | `SEARCH error_entries USING INDEX ix_error_entries_user_id (user_id=?)` | Yes |
+
+### 3. Mobile Slow-4G First Load (Final 7 Views Including `#/arena`)
+
+| View | Requests | Total Transferred | JS Transferred | FCP (ms) | LCP (ms) | CLS | INP Frame (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `login` (`#/`) | 16 | 431.5 KB | 141.6 KB | 1468.0 ms | 1468.0 ms | 0.0003 | 7.5 ms |
+| `dashboard` (`#/`) | 19 | 544.4 KB | 213.4 KB | 1448.0 ms | 1664.0 ms | 0.0022 | 13.8 ms |
+| `take-test` (`#/take-test`) | 20 | 455.4 KB | 162.6 KB | 1452.0 ms | 2212.0 ms | 0.0020 | 1.1 ms |
+| `exam-runner` (`#/exam/100`) | 18 | 476.6 KB | 145.1 KB | 1456.0 ms | 2168.0 ms | 0.0911 | 18.8 ms |
+| `solutions` (`#/solutions`) | 19 | 440.2 KB | 142.4 KB | 1444.0 ms | 1664.0 ms | 0.0797 | 7.3 ms |
+| `notes-pdf` (`#/notes-pdf`) | 23 | 536.6 KB | 190.4 KB | 1456.0 ms | 2208.0 ms | 0.0992 | 3.7 ms |
+| `arena` (`#/arena`) | 19 | 434.7 KB | 142.9 KB | 1444.0 ms | 1760.0 ms | 0.2600 | 7.4 ms |
+
+### 4. Seeded API Endpoints (17 Endpoints Including Arena)
+
+| Endpoint | Status | p50 (ms) | p95 (ms) | Payload (B) | Server-Timing | ETag |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `GET /health` | 200 | 0.51 | 0.56 | 57 | true | false |
+| `GET /api/config` | 200 | 19.11 | 20.07 | 233 | true | true |
+| `GET /api/auth/me` | 200 | 1.08 | 1.21 | 304 | true | true |
+| `GET /api/settings` | 200 | 1.20 | 1.54 | 101 | true | true |
+| `GET /api/exams` | 200 | 18.34 | 22.51 | 1262 | true | true |
+| `GET /api/exams/1` | 200 | 17.91 | 18.39 | 4296 | true | true |
+| `GET /api/attempts` | 200 | 6.92 | 7.22 | 1987 | true | true |
+| `GET /api/attempts/99` | 200 | 29.04 | 31.95 | 7668 | true | true |
+| `GET /api/analytics/summary?type=all` | 200 | 110.99 | 112.49 | 3596 | true | true |
+| `GET /api/analytics/attempt/99` | 200 | 12.86 | 13.14 | 2115 | true | true |
+| `GET /api/errors` | 200 | 25.64 | 26.35 | 5663 | true | true |
+| `GET /api/search?q=Optics` | 200 | 4.57 | 4.65 | 695 | true | true |
+| `GET /api/diagnostics` | 200 | 1.67 | 1.77 | 134 | true | true |
+| `GET /api/admin/hosting/reminder` | 200 | 1.19 | 1.26 | 93 | true | true |
+| `GET /api/bootstrap` | 200 | 4.46 | 4.51 | 549 | true | true |
+| `GET /api/arena/today` | 200 | 4.25 | 4.43 | 774 | true | true |
+| `GET /api/arena/analytics?days=30` | 200 | 1.28 | 1.36 | 1343 | true | true |
+

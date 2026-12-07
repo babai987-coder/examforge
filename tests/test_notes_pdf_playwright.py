@@ -207,6 +207,7 @@ def test_notes_pdf_part1_nav_drafts_upload_layout_and_axe(tmp_path: Path):
             assert not page.locator("#notesMdInput").is_visible()
             page.locator("#notesLayoutSplitBtn").click()
             assert page.locator("#notesMdInput").is_visible() and page.locator(".ef-notes-paper").is_visible()
+            page.wait_for_timeout(300)
 
             # Reload and verify persistence
             page.reload(wait_until="networkidle")

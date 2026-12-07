@@ -190,6 +190,56 @@ def seed_benchmark_db(db_path: Path, upload_dir: Path) -> dict:
                 )
             )
         db.session.bulk_save_objects(errs)
+
+        # Seed realistic Arena workspace for student (10 subjects, 300 tasks, 300 logs, 30 notes)
+        from models import ArenaSubject, ArenaTask, ArenaTimeLog, ArenaDailyNote
+        a_subjs = [ArenaSubject(user_id=student.id, name=f"Subject {i}", color="#0072B2") for i in range(10)]
+        db.session.add_all(a_subjs)
+        db.session.flush()
+        today_dt = now.date()
+        a_tasks = []
+        a_logs = []
+        a_notes = []
+        for idx in range(300):
+            d_str = (today_dt - timedelta(days=idx % 45)).isoformat()
+            a_tasks.append(
+                ArenaTask(
+                    user_id=student.id,
+                    date=d_str,
+                    subject_id=a_subjs[idx % 10].id,
+                    title=f"Drill Task {idx}",
+                    est_minutes=30,
+                    actual_minutes=25 if idx % 2 == 0 else 0,
+                    status="done" if idx % 2 == 0 else "todo",
+                    priority=1 + (idx % 3),
+                )
+            )
+            a_logs.append(
+                ArenaTimeLog(
+                    user_id=student.id,
+                    subject_id=a_subjs[idx % 10].id,
+                    source="timer",
+                    started_at=now - timedelta(days=idx % 45, minutes=30),
+                    ended_at=now - timedelta(days=idx % 45),
+                    duration_sec=1800,
+                    local_date=d_str,
+                )
+            )
+        for idx in range(30):
+            d_str = (today_dt - timedelta(days=idx)).isoformat()
+            a_notes.append(
+                ArenaDailyNote(
+                    user_id=student.id,
+                    local_date=d_str,
+                    title=f"Study Reflection {idx}",
+                    content_md="Reviewed **key formulas** cleanly.",
+                    mood=4,
+                    energy=4,
+                )
+            )
+        db.session.bulk_save_objects(a_tasks)
+        db.session.bulk_save_objects(a_logs)
+        db.session.bulk_save_objects(a_notes)
         db.session.commit()
 
         meta = {
@@ -235,6 +285,8 @@ def measure_api_endpoints(app, meta: dict, iterations: int = 12) -> list[dict]:
         ("GET /api/diagnostics", student_client, "/api/diagnostics"),
         ("GET /api/admin/hosting/reminder", admin_client, "/api/admin/hosting/reminder"),
         ("GET /api/bootstrap", student_client, "/api/bootstrap"),
+        ("GET /api/arena/today", student_client, "/api/arena/today"),
+        ("GET /api/arena/analytics?days=30", student_client, "/api/arena/analytics?days=30"),
     ]
 
     results = []
@@ -291,6 +343,7 @@ def measure_frontend_views(app, meta: dict) -> list[dict]:
         ("exam-runner", f"{base_url}/#/exam/{meta['active_attempt_id']}", True),
         ("solutions", f"{base_url}/#/solutions", True),
         ("notes-pdf", f"{base_url}/#/notes-pdf", True),
+        ("arena", f"{base_url}/#/arena", True),
     ]
 
     rows = []
@@ -425,14 +478,37 @@ def measure_frontend_views(app, meta: dict) -> list[dict]:
     return rows
 
 
+def audit_query_plans(app) -> list[dict]:
+    """Run SQLite EXPLAIN QUERY PLAN on hot ExamForge and Arena queries."""
+    from sqlalchemy import text
+    from models import db
+
+    queries = [
+        ("arena_tasks_by_user_date", "SELECT id, title FROM arena_tasks WHERE user_id = 1 AND date = '2026-12-07'"),
+        ("arena_logs_by_user_date", "SELECT id, duration_sec FROM arena_time_logs WHERE user_id = 1 AND local_date >= '2026-11-01'"),
+        ("arena_notes_by_user_date", "SELECT id, title FROM arena_daily_notes WHERE user_id = 1 AND local_date >= '2026-11-01'"),
+        ("questions_by_exam", "SELECT id FROM questions WHERE exam_id = 1 AND deleted_at IS NULL"),
+        ("responses_by_attempt", "SELECT id, question_id FROM responses WHERE attempt_id = 1"),
+        ("error_entries_by_user", "SELECT id, status FROM error_entries WHERE user_id = 1"),
+    ]
+    out = []
+    with app.app_context():
+        for name, sql in queries:
+            rows = db.session.execute(text(f"EXPLAIN QUERY PLAN {sql}")).fetchall()
+            detail = " | ".join(str(r[-1]) for r in rows)
+            out.append({"query": name, "plan": detail, "uses_index": ("USING INDEX" in detail or "SEARCH" in detail)})
+    return out
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="ef_perf_") as td:
         td_path = Path(td)
         imp = measure_cold_import()
         seeded = seed_benchmark_db(td_path / "bench.db", td_path / "uploads")
+        plans = audit_query_plans(seeded["app"])
         apis = measure_api_endpoints(seeded["app"], seeded["meta"])
         views = measure_frontend_views(seeded["app"], seeded["meta"])
-        payload = {"import": imp, "apis": apis, "views": views}
+        payload = {"import": imp, "query_plans": plans, "apis": apis, "views": views}
         print(json.dumps(payload, indent=2))
 
 

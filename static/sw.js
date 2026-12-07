@@ -13,6 +13,8 @@ const SHELL_URLS = [
   "/static/components/EfRich.js?v=" + APP_VERSION,
   "/static/js/notes_pipeline.js?v=" + APP_VERSION,
   "/static/components/NotesPdfView.js?v=" + APP_VERSION,
+  "/static/components/ArenaView.js?v=" + APP_VERSION,
+  "/static/components/ArenaManifestTab.js?v=" + APP_VERSION,
   "/static/dist/app-shell.bundle.js?v=" + APP_VERSION
 ];
 

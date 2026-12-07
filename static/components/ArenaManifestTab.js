@@ -312,7 +312,7 @@ const ArenaManifestTab = {
               <div v-if="notes.length === 0" class="text-muted small py-3 text-center">No notes match this filter yet.</div>
               <div v-else class="d-flex flex-column gap-2" style="max-height: 440px; overflow-y: auto;">
                 <div
-                  v-for="n in notes"
+                  v-for="n in visibleNotes"
                   :key="n.id"
                   class="border rounded p-2"
                   :class="noteDraft.id === n.id ? 'border-primary border-2' : ''"
@@ -333,6 +333,11 @@ const ArenaManifestTab = {
                   <div v-if="(n.tags || []).length" class="d-flex flex-wrap gap-1 mt-1">
                     <span v-for="tg in n.tags" :key="tg" class="badge bg-secondary-subtle text-body">#{{ tg }}</span>
                   </div>
+                </div>
+                <div v-if="notes.length > noteVisibleLimit" class="text-center pt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="noteVisibleLimit += 30">
+                    Show more notes ({{ notes.length - noteVisibleLimit }} remaining)
+                  </button>
                 </div>
               </div>
             </div>
@@ -594,6 +599,8 @@ const ArenaManifestTab = {
     const saveStateLabel = ref("Saved");
     const noteTextareaRef = ref(null);
     const noteAttachmentUrls = reactive({});
+    const noteVisibleLimit = ref(30);
+    const visibleNotes = computed(() => notes.value.slice(0, noteVisibleLimit.value));
     const quickEmojis = ["🔥", "💡", "✅", "🧠", "💪"];
 
     const noteDraft = reactive({
@@ -1371,6 +1378,8 @@ const ArenaManifestTab = {
       nextSlide,
       closeSlideshow,
       notes,
+      noteVisibleLimit,
+      visibleNotes,
       onThisDay,
       noteSearch,
       noteTagFilter,

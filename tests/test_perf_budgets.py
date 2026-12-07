@@ -89,8 +89,10 @@ def test_cold_startup_defers_heavy_pdf_ocr_imports():
 
 def test_static_immutable_cache_and_compression(anon_client):
     """Versioned static assets get immutable Cache-Control and gzip compression."""
+    from app import APP_VERSION
+
     resp = anon_client.get(
-        "/static/dist/app-shell.bundle.js?v=2.10.0",
+        f"/static/dist/app-shell.bundle.js?v={APP_VERSION}",
         headers={"Accept-Encoding": "gzip"},
     )
     assert resp.status_code == 200
@@ -99,7 +101,7 @@ def test_static_immutable_cache_and_compression(anon_client):
     assert resp.headers.get("Content-Encoding") == "gzip"
 
     css_resp = anon_client.get(
-        "/static/css/styles.css?v=2.10.0",
+        f"/static/css/styles.css?v={APP_VERSION}",
         headers={"Accept-Encoding": "gzip"},
     )
     assert css_resp.status_code == 200
@@ -278,3 +280,15 @@ def test_swr_cache_isolation_and_mobile_vitals(app):
             browser.close()
     finally:
         server.shutdown()
+
+
+def test_part6_version_and_query_plan_indexes(app):
+    """Verify APP_VERSION 3.0.0 and SQLite EXPLAIN QUERY PLAN index usage on hot queries."""
+    from app import APP_VERSION
+    from scripts.perf_bench import audit_query_plans
+
+    assert APP_VERSION == "3.0.0"
+    plans = audit_query_plans(app)
+    assert len(plans) == 6
+    assert all(p["uses_index"] for p in plans), f"Unindexed query plan found: {plans}"
+

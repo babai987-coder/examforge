@@ -37,9 +37,17 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - ExamForge keeps your exam images and Notes -> PDF drafts (up to 50 drafts per user) on your device in IndexedDB so the site stays fast and light.
 - Export a backup ZIP from **Settings** and back up notes via **Drafts JSON -> Export all drafts** regularly—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local browser storage.
 
-## 7. Privacy
-- The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords are never visible to anyone.
+## 7. My Arena (Private Daily Workspace)
+- Open **My Arena** from the sidebar (or **More -> My Arena** on phone) to organize your study day, track subjects/topics, and stay consistent:
+  - **Today**: Type tasks like `Revise Backprop #DeepLearning 45m !high`, start live focus timers, carry over unfinished tasks from yesterday, or work offline (syncs automatically when reconnected).
+  - **Subjects & Week**: Import subjects straight from your tests, update topic mastery status, review your 7-day plan, and click any square in your 90-day focus heatmap.
+  - **Manifest & Notes**: Set measurable goals synced automatically to your test progress, practice daily affirmations and a calm Visualization Slideshow, and write Markdown + math reflections linked to your Error Notebook or export them straight to **Notes -> PDF**.
+  - **Analysis**: Review your Progress Card, 10 colorblind-friendly charts (with Accessible Table toggle), smart insights, and export a printable Progress Report PDF.
+- **Complete Privacy**: Everything inside **My Arena** is 100% private to your account — admins cannot view or export your Arena tasks, notes, goals, or study logs.
 
-## 8. Server Admin PIN (Site Owner Only)
+## 8. Privacy
+- The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords and your private **My Arena** workspace are never visible to anyone else.
+
+## 9. Server Admin PIN (Site Owner Only)
 - If you host your own ExamForge instance as Admin, protect the **Admin** console by running `cd ~/examforge && source .venv/bin/activate && FLASK_APP=wsgi:app flask set-admin-pin` on the server (or clearing a forgotten PIN via `flask clear-admin-pin`). Never share your Admin PIN or save it in `.env` or the repository.
 

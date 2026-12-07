@@ -249,7 +249,7 @@ const ArenaView = {
         </div>
 
         <!-- Task List -->
-        <div v-if="loadingToday" class="text-center py-4">
+        <div v-if="loadingToday" class="ef-card d-flex align-items-center justify-content-center" style="min-height: 220px;">
           <div class="spinner-border text-primary spinner-border-sm" role="status"><span class="visually-hidden">Loading tasks...</span></div>
         </div>
         <div v-else-if="tasks.length === 0" class="ef-card text-center py-4">
@@ -259,7 +259,7 @@ const ArenaView = {
         </div>
         <div v-else class="d-flex flex-column gap-2" id="arenaTaskList">
           <div
-            v-for="(tk, idx) in tasks"
+            v-for="(tk, idx) in visibleTasks"
             :key="tk.id"
             class="ef-arena-task-row d-flex flex-wrap justify-content-between align-items-center gap-2"
             :class="{ 'is-done': tk.status === 'done' }"
@@ -319,6 +319,11 @@ const ArenaView = {
                 <i class="bi bi-trash" aria-hidden="true"></i>
               </button>
             </div>
+          </div>
+          <div v-if="tasks.length > taskVisibleLimit" class="text-center pt-1">
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="taskVisibleLimit += 40">
+              Show more tasks ({{ tasks.length - taskVisibleLimit }} remaining)
+            </button>
           </div>
         </div>
       </section>
@@ -533,6 +538,8 @@ const ArenaView = {
     const weekStart = ref("");
     const weekToday = ref("");
     const heatmap = ref([]);
+    const taskVisibleLimit = ref(40);
+    const visibleTasks = computed(() => tasks.value.slice(0, taskVisibleLimit.value));
 
     const progressPct = computed(() => {
       const tot = Number(todaySummary.value.total || 0);
@@ -601,6 +608,7 @@ const ArenaView = {
 
     async function loadToday(targetDate) {
       const d = targetDate || selectedDate.value;
+      taskVisibleLimit.value = 40;
       const uid = store.user?.id;
       const ck = `arena:today:${d}`;
       let usedSwr = false;
@@ -952,6 +960,8 @@ const ArenaView = {
       selectedDate,
       loadingToday,
       tasks,
+      taskVisibleLimit,
+      visibleTasks,
       subjects,
       routines,
       affirmations,
