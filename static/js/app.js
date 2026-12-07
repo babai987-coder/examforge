@@ -35,7 +35,7 @@ const app = Vue.createApp({
     let searchTimer = null;
     const isExamFocusMode = computed(() => Boolean(route.meta && route.meta.focusMode));
     const isMoreRouteActive = computed(() =>
-      ["/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
+      ["/arena", "/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
     );
     watch(
       () => route.fullPath,
@@ -139,6 +139,15 @@ const app = Vue.createApp({
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         store.installPrompt = e;
+      });
+      window.addEventListener("online", () => {
+        if (store.user?.id && typeof localDb !== "undefined" && typeof localDb.flushArenaOutbox === "function") {
+          localDb.flushArenaOutbox(store.user.id).then((res) => {
+            if (res && res.flushed > 0 && typeof CustomEvent === "function") {
+              window.dispatchEvent(new CustomEvent("ef-arena-synced", { detail: res }));
+            }
+          }).catch(() => {});
+        }
       });
       window.addEventListener("keydown", (e) => {
         if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {

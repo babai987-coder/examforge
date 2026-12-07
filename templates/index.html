@@ -271,6 +271,10 @@
             <i class="bi bi-journal-x"></i>
             <span>Error Analysis</span>
           </router-link>
+          <router-link to="/arena" class="ef-nav-item" active-class="active">
+            <i class="bi bi-bullseye"></i>
+            <span>My Arena</span>
+          </router-link>
           <router-link to="/notes-pdf" class="ef-nav-item" active-class="active">
             <i class="bi bi-file-earmark-pdf"></i>
             <span>Notes -&gt; PDF</span>
@@ -383,6 +387,10 @@
           ></button>
         </div>
         <div class="d-flex flex-column gap-1">
+          <router-link to="/arena" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
+            <i class="bi bi-bullseye" aria-hidden="true"></i>
+            <span>My Arena</span>
+          </router-link>
           <router-link to="/notes-pdf" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
             <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
             <span>Notes -&gt; PDF</span>

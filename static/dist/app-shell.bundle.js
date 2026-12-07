@@ -2398,6 +2398,7 @@ const TakeTestLazyView = lazyView(() =>
 const ExamRunnerLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ExamRunnerView.js", "ExamRunnerView"));
 const SolutionsLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/SolutionsView.js", "SolutionsView"));
 const ErrorNotebookLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ErrorNotebookView.js", "ErrorNotebookView"));
+const ArenaLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ArenaView.js", "ArenaView"));
 const NotesPdfLazyView = lazyView(() =>
   Promise.all([
     EfVendor.ensureScript("/static/js/notes_pipeline.js"),
@@ -2415,6 +2416,7 @@ const routes = [
   { path: "/exam/:attemptId", name: "exam-runner", component: ExamRunnerLazyView, meta: { focusMode: true } },
   { path: "/solutions", name: "solutions", component: SolutionsLazyView },
   { path: "/errors", name: "errors", component: ErrorNotebookLazyView },
+  { path: "/arena", name: "arena", component: ArenaLazyView },
   { path: "/notes-pdf", name: "notes-pdf", component: NotesPdfLazyView },
   { path: "/help", name: "help", component: HelpLazyView },
   { path: "/settings", name: "settings", component: SettingsLazyView },
@@ -2499,7 +2501,7 @@ const app = Vue.createApp({
     let searchTimer = null;
     const isExamFocusMode = computed(() => Boolean(route.meta && route.meta.focusMode));
     const isMoreRouteActive = computed(() =>
-      ["/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
+      ["/arena", "/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
     );
     watch(
       () => route.fullPath,
@@ -2603,6 +2605,15 @@ const app = Vue.createApp({
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         store.installPrompt = e;
+      });
+      window.addEventListener("online", () => {
+        if (store.user?.id && typeof localDb !== "undefined" && typeof localDb.flushArenaOutbox === "function") {
+          localDb.flushArenaOutbox(store.user.id).then((res) => {
+            if (res && res.flushed > 0 && typeof CustomEvent === "function") {
+              window.dispatchEvent(new CustomEvent("ef-arena-synced", { detail: res }));
+            }
+          }).catch(() => {});
+        }
       });
       window.addEventListener("keydown", (e) => {
         if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
