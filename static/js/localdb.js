@@ -2,7 +2,7 @@
 
 const localDb = (function () {
   const DB_NAME = "examforge_local_v1";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   let _dbPromise = null;
   const _blobUrlCache = new Map();
 
@@ -38,6 +38,10 @@ const localDb = (function () {
         }
         if (!db.objectStoreNames.contains("notes_drafts")) {
           const st = db.createObjectStore("notes_drafts", { keyPath: ["userId", "draftId"] });
+          st.createIndex("byUser", "userId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("swr_cache")) {
+          const st = db.createObjectStore("swr_cache", { keyPath: ["userId", "cacheKey"] });
           st.createIndex("byUser", "userId", { unique: false });
         }
       };
@@ -242,7 +246,7 @@ const localDb = (function () {
   async function clearUserData(userId) {
     if (!isAvailable() || userId == null) return;
     const uid = Number(userId);
-    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs", "notes_drafts"]) {
+    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs", "notes_drafts", "swr_cache"]) {
       const rows = await _getAllByUser(storeName, uid);
       if (!rows.length) continue;
       await _tx(storeName, "readwrite", (st) => {
@@ -259,12 +263,50 @@ const localDb = (function () {
             st.delete([uid, r.key]);
           } else if (storeName === "notes_drafts") {
             st.delete([uid, r.draftId]);
+          } else if (storeName === "swr_cache") {
+            st.delete([uid, r.cacheKey]);
           } else {
             st.delete([uid, r.attemptId]);
           }
         }
       });
     }
+  }
+
+  async function getSwrCache(userId, cacheKey, maxAgeMs = 300000) {
+    if (!isAvailable() || userId == null || !cacheKey) return null;
+    try {
+      const rec = await _tx("swr_cache", "readonly", (st) => st.get([Number(userId), String(cacheKey)]));
+      if (!rec) return null;
+      if (maxAgeMs > 0 && Date.now() - Number(rec.savedAt || 0) > maxAgeMs) return null;
+      return rec.data ?? null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function setSwrCache(userId, cacheKey, data) {
+    if (!isAvailable() || userId == null || !cacheKey) return;
+    try {
+      const safeData = JSON.parse(JSON.stringify(data));
+      await _tx("swr_cache", "readwrite", (st) =>
+        st.put({ userId: Number(userId), cacheKey: String(cacheKey), data: safeData, savedAt: Date.now() })
+      );
+    } catch (_) {}
+  }
+
+  async function clearSwrCache(userId) {
+    if (!isAvailable() || userId == null) return;
+    const uid = Number(userId);
+    try {
+      const rows = await _getAllByUser("swr_cache", uid);
+      if (!rows.length) return;
+      await _tx("swr_cache", "readwrite", (st) => {
+        for (const r of rows) {
+          st.delete([uid, r.cacheKey]);
+        }
+      });
+    } catch (_) {}
   }
 
   async function getPref(userId, key) {
@@ -832,6 +874,9 @@ const localDb = (function () {
     getExamStorageSummary,
     deleteExamAssets,
     clearUserData,
+    getSwrCache,
+    setSwrCache,
+    clearSwrCache,
     getPref,
     setPref,
     listNotesDrafts,

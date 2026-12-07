@@ -5,8 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-import pymupdf
-
 PROMPT_DOC_PATH = Path(__file__).resolve().parent.parent / "docs" / "GENERATOR_PROMPT_V1_1.txt"
 
 HOW_TO_WRITE_LEGEND_LINES: list[str] = [
@@ -190,6 +188,8 @@ SAMPLE_V1_1_LINES: list[str] = [
 @lru_cache(maxsize=1)
 def build_sample_v1_1_pdf_bytes() -> bytes:
     """Render a multi-page printable Format V1.1 reference sample PDF with a page-1 How-to legend and 24 questions."""
+    import pymupdf
+
     doc = pymupdf.open()
     page_w, page_h = 595.0, 842.0
     margin_x = 42.0

@@ -278,7 +278,7 @@ class Question(db.Model):
     starred = db.Column(db.Boolean, nullable=False, default=False)
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
 
-    note_rel = db.relationship("Note", backref="question", uselist=False, cascade="all, delete-orphan", lazy=True)
+    note_rel = db.relationship("Note", backref="question", uselist=False, cascade="all, delete-orphan", lazy="selectin")
     responses = db.relationship("Response", backref="question", cascade="all, delete-orphan", lazy=True)
     error_entries = db.relationship("ErrorEntry", backref="question", cascade="all, delete-orphan", lazy=True)
     assets = db.relationship("Asset", backref="question", cascade="all, delete-orphan", lazy="selectin")

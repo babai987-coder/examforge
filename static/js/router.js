@@ -1,39 +1,171 @@
-/* Vue Router Configuration (Hash History) */
+/* Vue Router Configuration (Hash History) & Lazy Vendor/View Loader */
+
+const EfVendor = (() => {
+  const _scriptCache = new Map();
+  const _cssCache = new Map();
+
+  function _versionQs() {
+    const metaVer = document.querySelector('meta[name="ef-version"]')?.getAttribute("content");
+    if (metaVer) return `?v=${encodeURIComponent(metaVer)}`;
+    const tag = document.querySelector('script[src*="app-shell.bundle.js"], script[src*="router.js"]');
+    const m = (tag?.src || "").match(/\?v=([^&]+)/);
+    return m ? `?v=${encodeURIComponent(m[1])}` : "";
+  }
+
+  function _withVersion(path) {
+    if (!path || path.includes("?")) return path;
+    return `${path}${_versionQs()}`;
+  }
+
+  function ensureCss(href, id) {
+    const url = _withVersion(href);
+    if (_cssCache.has(href)) return _cssCache.get(href);
+    const p = new Promise((resolve) => {
+      if (typeof document === "undefined" || !document.head) {
+        resolve();
+        return;
+      }
+      if (id && document.getElementById(id)) {
+        resolve();
+        return;
+      }
+      const existing = document.querySelector(`link[href^="${href}"]`);
+      if (existing) {
+        resolve();
+        return;
+      }
+      const link = document.createElement("link");
+      if (id) link.id = id;
+      link.rel = "stylesheet";
+      link.href = url;
+      link.onload = () => resolve();
+      link.onerror = () => resolve();
+      document.head.appendChild(link);
+    });
+    _cssCache.set(href, p);
+    return p;
+  }
+
+  function ensureScript(src) {
+    const url = _withVersion(src);
+    if (_scriptCache.has(src)) return _scriptCache.get(src);
+    const p = new Promise((resolve, reject) => {
+      if (typeof document === "undefined" || !document.head) {
+        resolve();
+        return;
+      }
+      const existing = document.querySelector(`script[src^="${src}"]`);
+      if (existing && existing.dataset.loaded === "1") {
+        resolve();
+        return;
+      }
+      const sc = document.createElement("script");
+      sc.src = url;
+      sc.async = true;
+      sc.onload = () => {
+        sc.dataset.loaded = "1";
+        resolve();
+      };
+      sc.onerror = () => {
+        _scriptCache.delete(src);
+        reject(new Error(`Failed to load module: ${src}`));
+      };
+      document.head.appendChild(sc);
+    });
+    _scriptCache.set(src, p);
+    return p;
+  }
+
+  function ensureMarkdown() {
+    const tasks = [];
+    if (!window.DOMPurify) tasks.push(ensureScript("/static/vendor/purify.min.js"));
+    if (!window.marked) tasks.push(ensureScript("/static/vendor/marked.min.js"));
+    return Promise.all(tasks);
+  }
+
+  function ensureKatex() {
+    ensureCss("/static/vendor/katex.min.css", "ef-katex-css");
+    if (window.katex && typeof window.renderMathInElement === "function") {
+      return Promise.resolve();
+    }
+    const base = window.katex ? Promise.resolve() : ensureScript("/static/vendor/katex.min.js");
+    return base.then(() =>
+      typeof window.renderMathInElement === "function"
+        ? Promise.resolve()
+        : ensureScript("/static/vendor/auto-render.min.js")
+    );
+  }
+
+  function ensureChartJs() {
+    if (window.Chart) return Promise.resolve(window.Chart);
+    return ensureScript("/static/vendor/chart.umd.min.js").then(() => window.Chart || null);
+  }
+
+  function ensureConfetti() {
+    if (typeof window.confetti === "function") return Promise.resolve(window.confetti);
+    return ensureScript("/static/vendor/confetti.browser.min.js").then(() => window.confetti || null);
+  }
+
+  function ensureComponent(src, globalName) {
+    if (globalName && window[globalName]) return Promise.resolve(window[globalName]);
+    return ensureScript(src).then(() => window[globalName]);
+  }
+
+  return {
+    ensureCss,
+    ensureScript,
+    ensureMarkdown,
+    ensureKatex,
+    ensureChartJs,
+    ensureConfetti,
+    ensureComponent,
+  };
+})();
+window.EfVendor = EfVendor;
 
 function loadLazyScript(src) {
-  if (!loadLazyScript._cache) loadLazyScript._cache = new Map();
-  if (loadLazyScript._cache.has(src)) return loadLazyScript._cache.get(src);
-  const promise = new Promise((resolve, reject) => {
-    const sc = document.createElement("script");
-    sc.src = src;
-    sc.async = true;
-    sc.onload = () => resolve();
-    sc.onerror = () => reject(new Error(`Failed to load module: ${src}`));
-    document.head.appendChild(sc);
-  });
-  loadLazyScript._cache.set(src, promise);
-  return promise;
+  return EfVendor.ensureScript(src);
 }
 
-const NotesPdfLazyView = () => {
-  const routerTag = document.querySelector('script[src*="router.js"]');
-  const verMatch = (routerTag?.src || "").match(/\?v=([^&]+)/);
-  const qs = verMatch ? `?v=${encodeURIComponent(verMatch[1])}` : "";
-  return loadLazyScript(`/static/js/notes_pipeline.js${qs}`)
-    .then(() => loadLazyScript(`/static/components/NotesPdfView.js${qs}`))
-    .then(() => window.NotesPdfView);
+const LazyLoadErrorView = {
+  template: `<div class="ef-card p-4 text-center my-4"><i class="bi bi-wifi-off fs-2 text-warning d-block mb-2"></i><h5>Unable to load view</h5><p class="text-muted small">Check your connection and reload the page.</p><button class="btn btn-ef-primary btn-sm" onclick="location.reload()">Reload</button></div>`,
 };
 
+function lazyView(loader) {
+  return () => Promise.resolve().then(loader).catch(() => LazyLoadErrorView);
+}
+
+const DashboardLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/DashboardView.js", "DashboardView"));
+const TakeTestLazyView = lazyView(() =>
+  Promise.all([
+    EfVendor.ensureComponent("/static/components/TakeTestView.js", "TakeTestView"),
+    EfVendor.ensureComponent("/static/components/FormatPanel.js", "FormatPanel"),
+  ]).then(([view]) => view)
+);
+const ExamRunnerLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ExamRunnerView.js", "ExamRunnerView"));
+const SolutionsLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/SolutionsView.js", "SolutionsView"));
+const ErrorNotebookLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ErrorNotebookView.js", "ErrorNotebookView"));
+const NotesPdfLazyView = lazyView(() =>
+  Promise.all([
+    EfVendor.ensureScript("/static/js/notes_pipeline.js"),
+    EfVendor.ensureMarkdown(),
+    EfVendor.ensureComponent("/static/components/NotesPdfView.js", "NotesPdfView"),
+  ]).then((res) => res[2])
+);
+const HelpLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/HelpView.js", "HelpView"));
+const SettingsLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/SettingsView.js", "SettingsView"));
+const AdminLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/AdminView.js", "AdminView"));
+
 const routes = [
-  { path: "/", name: "dashboard", component: DashboardView },
-  { path: "/take-test", name: "take-test", component: TakeTestView },
-  { path: "/exam/:attemptId", name: "exam-runner", component: ExamRunnerView, meta: { focusMode: true } },
-  { path: "/solutions", name: "solutions", component: SolutionsView },
-  { path: "/errors", name: "errors", component: ErrorNotebookView },
+  { path: "/", name: "dashboard", component: DashboardLazyView },
+  { path: "/take-test", name: "take-test", component: TakeTestLazyView },
+  { path: "/exam/:attemptId", name: "exam-runner", component: ExamRunnerLazyView, meta: { focusMode: true } },
+  { path: "/solutions", name: "solutions", component: SolutionsLazyView },
+  { path: "/errors", name: "errors", component: ErrorNotebookLazyView },
   { path: "/notes-pdf", name: "notes-pdf", component: NotesPdfLazyView },
-  { path: "/help", name: "help", component: HelpView },
-  { path: "/settings", name: "settings", component: SettingsView },
-  { path: "/admin", name: "admin", component: AdminView },
+  { path: "/help", name: "help", component: HelpLazyView },
+  { path: "/settings", name: "settings", component: SettingsLazyView },
+  { path: "/admin", name: "admin", component: AdminLazyView },
   { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },
 ];
 
@@ -43,6 +175,12 @@ const router = VueRouter.createRouter({
 });
 
 router.beforeEach(async (to, from) => {
+  if (typeof store !== "undefined" && !store.authChecked && typeof store.bootstrapApp === "function") {
+    await store.bootstrapApp(false);
+  }
+  if (typeof store !== "undefined" && store.authChecked && !store.user && to.path === "/") {
+    return true;
+  }
   if (to.path === "/admin" && typeof store !== "undefined" && store.user && store.user.is_admin) {
     await store.refreshAdminPinStatus();
     if (!store.adminPin.unlocked) {
@@ -56,6 +194,17 @@ router.beforeEach(async (to, from) => {
       }
     }
   }
+  if (typeof store !== "undefined" && from.matched && from.matched.length > 0 && to.path !== from.path) {
+    store.routeLoading = true;
+  }
   return true;
+});
+
+router.afterEach(() => {
+  if (typeof store !== "undefined") store.routeLoading = false;
+});
+
+router.onError(() => {
+  if (typeof store !== "undefined") store.routeLoading = false;
 });
 

@@ -529,8 +529,19 @@ const SolutionsView = {
     });
 
     async function loadAttempts() {
+      const uid = store.user?.id;
+      const cacheKey = "solutions:attempts";
+      if (uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
+        const cached = await localDb.getSwrCache(uid, cacheKey);
+        if (cached && Array.isArray(cached.attempts)) {
+          attempts.value = cached.attempts.filter((a) => a.status === "submitted");
+        }
+      }
       const res = await api.get("/api/attempts");
       attempts.value = (res.attempts || []).filter((a) => a.status === "submitted");
+      if (uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
+        localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
+      }
       const qAttempt = parseInt(route.query.attempt, 10);
       if (qAttempt && attempts.value.some((a) => a.id === qAttempt)) {
         selectedAttemptId.value = qAttempt;
@@ -946,4 +957,5 @@ const SolutionsView = {
     };
   },
 };
+if (typeof window !== "undefined") window.SolutionsView = SolutionsView;
 

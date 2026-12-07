@@ -56,9 +56,8 @@ const app = Vue.createApp({
         authForm.password = "";
         authForm.invite_code = "";
         authMode.value = "login";
-        await store.loadSettings();
+        await store.bootstrapApp(true);
         store.toast(`Welcome, ${res.user.username}!`, "success");
-        await store.loadHosting(true);
       } catch (err) {
         authError.value = err.message;
       } finally {
@@ -131,11 +130,12 @@ const app = Vue.createApp({
     }
 
     onMounted(async () => {
-      await store.checkAuth();
-      if (store.user) {
-        await store.loadSettings();
-        await store.loadHosting(true);
-      }
+      await store.bootstrapApp(true);
+      setTimeout(() => {
+        if (window.EfVendor?.ensureScript) {
+          window.EfVendor.ensureScript("/static/vendor/bootstrap.bundle.min.js").catch(() => {});
+        }
+      }, 120);
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         store.installPrompt = e;
@@ -196,7 +196,7 @@ app.component("ef-modal", EfModal);
 app.component("ef-pin-modal", EfPinModal);
 app.component("ef-asset", EfAsset);
 app.component("ef-rich", EfRich);
-app.component("format-panel", FormatPanel);
+app.component("format-panel", Vue.defineAsyncComponent(() => EfVendor.ensureComponent("/static/components/FormatPanel.js", "FormatPanel")));
 app.component("not-found-view", NotFoundView);
 app.use(router);
 app.mount("#app");

@@ -769,19 +769,32 @@ const EfRich = (() => {
         zoomScale.value = 1;
       }
 
+      function needsLazyRichVendors() {
+        const text = String(props.content || "");
+        const fmt = props.contentFormat === "md" ? "md" : "plain";
+        const needsMd = fmt === "md" && (!window.marked || !window.DOMPurify);
+        const hasMath = /\$\$|\\\(|\\\[|\$[^\s$][^$]*\$/.test(text);
+        const needsKatex = hasMath && (!window.katex || typeof window.katex.renderToString !== "function");
+        return { needsMd, needsKatex };
+      }
+
       function getRenderedHtml() {
         const text = String(props.content || "");
         const fmt = props.contentFormat === "md" ? "md" : "plain";
+        const { needsMd, needsKatex } = needsLazyRichVendors();
+        const readyToCache = !needsMd && !needsKatex;
         const key = `${props.questionId}|${props.scope}|${fmt}|${isDarkTheme() ? "d" : "l"}|${hashText(text)}`;
-        if (RENDER_CACHE.has(key)) {
+        if (readyToCache && RENDER_CACHE.has(key)) {
           return RENDER_CACHE.get(key);
         }
         const html = fmt === "md" ? renderMarkdownSafe(text) : renderPlainWithMath(text);
-        if (RENDER_CACHE.size >= MAX_CACHE_SIZE) {
-          const firstKey = RENDER_CACHE.keys().next().value;
-          RENDER_CACHE.delete(firstKey);
+        if (readyToCache) {
+          if (RENDER_CACHE.size >= MAX_CACHE_SIZE) {
+            const firstKey = RENDER_CACHE.keys().next().value;
+            RENDER_CACHE.delete(firstKey);
+          }
+          RENDER_CACHE.set(key, html);
         }
-        RENDER_CACHE.set(key, html);
         return html;
       }
 
@@ -872,6 +885,11 @@ const EfRich = (() => {
 
         // Chart.js hydration
         const chartBoxes = host.querySelectorAll(".ef-chart-box");
+        if (chartBoxes.length > 0) {
+          if (!window.Chart && window.EfVendor?.ensureChartJs) {
+            await window.EfVendor.ensureChartJs();
+          }
+        }
         if (chartBoxes.length > 0 && window.Chart) {
           const dark = isDarkTheme();
           const tickColor = dark ? "#cbd5e1" : "#334155";
@@ -985,6 +1003,15 @@ const EfRich = (() => {
 
       async function paint(immediate = false) {
         if (!contentEl.value) return;
+        const { needsMd, needsKatex } = needsLazyRichVendors();
+        if ((needsMd || needsKatex) && window.EfVendor) {
+          contentEl.value.innerHTML = getRenderedHtml();
+          const loaders = [];
+          if (needsMd) loaders.push(window.EfVendor.ensureMarkdown());
+          if (needsKatex) loaders.push(window.EfVendor.ensureKatex());
+          await Promise.all(loaders).catch(() => {});
+          if (!contentEl.value) return;
+        }
         contentEl.value.innerHTML = getRenderedHtml();
         contentEl.value.querySelectorAll("pre.ef-code-block, .table-responsive, .ef-mermaid-svg").forEach((el) => {
           el.setAttribute("tabindex", "0");

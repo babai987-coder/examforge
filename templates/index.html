@@ -3,17 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="ef-version" content="{{ app_version }}" />
   <title>ExamForge — Smart Mock Test &amp; Error Analysis Platform</title>
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#4f46e5" />
 
-  <!-- Self-hosted Fonts: Outfit, Inter, Fira Code -->
-  <link href="/static/vendor/fonts.css?v={{ app_version }}" rel="stylesheet" />
+  <!-- Critical Resource Preloads + Early Bootstrap Pre-fetch -->
+  <link rel="preload" href="/static/vendor/bootstrap.min.css?v={{ app_version }}" as="style" />
+  <link rel="preload" href="/static/css/styles.css?v={{ app_version }}" as="style" />
+  <link rel="preload" href="/static/vendor/vue.global.prod.js?v={{ app_version }}" as="script" />
+  <link rel="preload" href="/static/vendor/vue-router.global.prod.js?v={{ app_version }}" as="script" />
+  <link rel="preload" href="/static/dist/app-shell.bundle.js?v={{ app_version }}" as="script" />
+  <script>
+    try {
+      window.__efBootstrapPromise = fetch("/api/bootstrap", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    } catch (e) {}
+  </script>
 
-  <!-- Local-First Vendor CSS (Bootstrap 5.3.3, Icons 1.11.3, KaTeX 0.16.11) -->
+  <!-- Critical Render CSS -->
   <link href="/static/vendor/bootstrap.min.css?v={{ app_version }}" rel="stylesheet" />
-  <link href="/static/vendor/bootstrap-icons.min.css?v={{ app_version }}" rel="stylesheet" />
-  <link href="/static/vendor/katex.min.css?v={{ app_version }}" rel="stylesheet" />
+  <!-- Self-hosted Fonts & Icon Font CSS (non-blocking swap after first paint) -->
+  <link href="/static/vendor/fonts.css?v={{ app_version }}" rel="stylesheet" media="print" onload="this.media='all'" />
+  <link href="/static/vendor/bootstrap-icons.min.css?v={{ app_version }}" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript>
+    <link href="/static/vendor/fonts.css?v={{ app_version }}" rel="stylesheet" />
+    <link href="/static/vendor/bootstrap-icons.min.css?v={{ app_version }}" rel="stylesheet" />
+  </noscript>
 
   <!-- Custom Design System -->
   <script>
@@ -298,7 +316,10 @@
 
       <!-- Route Content -->
       <main class="ef-main">
-        <router-view></router-view>
+        <div v-if="store.routeLoading" class="d-flex justify-content-center py-5" aria-busy="true">
+          <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading view...</span></div>
+        </div>
+        <router-view v-else></router-view>
       </main>
     </div>
 
@@ -497,16 +518,9 @@
   </div>
   {% endraw %}
 
-  <!-- Local-First Vendor Libraries -->
-  <script src="/static/vendor/bootstrap.bundle.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/vue.global.prod.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/vue-router.global.prod.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/chart.umd.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/katex.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/auto-render.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/confetti.browser.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/purify.min.js?v={{ app_version }}"></script>
-  <script src="/static/vendor/marked.min.js?v={{ app_version }}"></script>
+  <!-- Core Shell Vendor Libraries (Bootstrap JS & heavy STEM vendors load lazily on demand) -->
+  <script defer src="/static/vendor/vue.global.prod.js?v={{ app_version }}"></script>
+  <script defer src="/static/vendor/vue-router.global.prod.js?v={{ app_version }}"></script>
   <script>
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").then(function (reg) {
@@ -541,26 +555,9 @@
     }
   </script>
 
-  <!-- App Scripts (Fingerprinted with APP_VERSION) -->
-  <script src="/static/js/api.js?v={{ app_version }}"></script>
-  <script src="/static/js/localdb.js?v={{ app_version }}"></script>
-  <script src="/static/js/store.js?v={{ app_version }}"></script>
-  <script src="/static/components/EfModal.js?v={{ app_version }}"></script>
-  <script src="/static/components/EfPinModal.js?v={{ app_version }}"></script>
-  <script src="/static/components/EfAsset.js?v={{ app_version }}"></script>
-  <script src="/static/components/EfRich.js?v={{ app_version }}"></script>
-  <script src="/static/components/FormatPanel.js?v={{ app_version }}"></script>
-  <script src="/static/components/DashboardView.js?v={{ app_version }}"></script>
-  <script src="/static/components/TakeTestView.js?v={{ app_version }}"></script>
-  <script src="/static/components/ExamRunnerView.js?v={{ app_version }}"></script>
-  <script src="/static/components/SolutionsView.js?v={{ app_version }}"></script>
-  <script src="/static/components/ErrorNotebookView.js?v={{ app_version }}"></script>
-  <script src="/static/components/HelpView.js?v={{ app_version }}"></script>
-  <script src="/static/components/SettingsView.js?v={{ app_version }}"></script>
-  <script src="/static/components/NotFoundView.js?v={{ app_version }}"></script>
-  <script src="/static/components/AdminView.js?v={{ app_version }}"></script>
-  <script src="/static/js/router.js?v={{ app_version }}"></script>
-  <script src="/static/js/app.js?v={{ app_version }}"></script>
+  <!-- Core App Shell Bundle + Standalone EfRich (Fingerprinted with APP_VERSION) -->
+  <script defer src="/static/components/EfRich.js?v={{ app_version }}"></script>
+  <script defer src="/static/dist/app-shell.bundle.js?v={{ app_version }}"></script>
 </body>
 </html>
 

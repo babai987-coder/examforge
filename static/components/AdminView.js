@@ -1447,3 +1447,4 @@ const AdminView = {
     };
   },
 };
+if (typeof window !== "undefined") window.AdminView = AdminView;

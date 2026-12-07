@@ -1087,13 +1087,28 @@ const TakeTestView = {
     });
 
     async function loadExams() {
-      loadingExams.value = true;
+      const uid = store.user?.id;
+      const cacheKey = `exams:${activeType.value}`;
+      let usedSwr = false;
+      if (uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
+        const cached = await localDb.getSwrCache(uid, cacheKey);
+        if (cached && Array.isArray(cached.exams)) {
+          exams.value = cached.exams;
+          trashCount.value = cached.trash_count || 0;
+          loadingExams.value = false;
+          usedSwr = true;
+        }
+      }
+      if (!usedSwr) loadingExams.value = true;
       try {
         const res = await api.get(`/api/exams?type=${activeType.value}`);
         exams.value = res.exams || [];
         trashCount.value = res.trash_count || 0;
+        if (uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
+          localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
+        }
       } catch (err) {
-        store.toast(err.message, "error");
+        if (!usedSwr) store.toast(err.message, "error");
       } finally {
         loadingExams.value = false;
       }
@@ -2208,3 +2223,4 @@ const TakeTestView = {
     };
   },
 };
+if (typeof window !== "undefined") window.TakeTestView = TakeTestView;

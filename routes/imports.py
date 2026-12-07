@@ -25,20 +25,13 @@ from schemas import (
     ReparsePageSchema,
 )
 from services.hosting import compute_total_upload_bytes
-from services.importers.core import check_markdown_diagnostics
+from services.importers.core import MAX_PDF_PAGES, check_markdown_diagnostics
 from services.importers.markdown_importer import (
     MAX_MARKDOWN_BYTES,
     parse_ipynb_notebook,
     parse_json_exam,
     parse_markdown,
     parse_markdown_zip,
-)
-from services.importers.pdf_importer import MAX_PDF_PAGES, PdfImporter, crop_page_region
-from services.sample_pdf import build_sample_v1_1_pdf_bytes, get_generator_prompt_text
-from services.sample_stem import (
-    build_sample_v1_2_pdf_bytes,
-    get_sample_stem_json_bytes,
-    get_sample_stem_markdown,
 )
 from services.job_manager import (
     compute_sha256,
@@ -284,6 +277,8 @@ def reparse_import_without_cache():
 def manual_crop_question():
     body = CropRegionSchema.model_validate(request.get_json(silent=True) or {})
     try:
+        from services.importers.pdf_importer import crop_page_region
+
         out_rel = crop_page_region(
             current_app.config["UPLOAD_FOLDER"], current_user.id, body.page_image_path, body.x, body.y, body.w, body.h
         )
@@ -332,6 +327,8 @@ def reparse_import_page():
     if not pdfs:
         return jsonify({"error": "Original PDF for this import job is no longer available."}), 404
     try:
+        from services.importers.pdf_importer import PdfImporter
+
         importer = PdfImporter(
             upload_dir=current_app.config["UPLOAD_FOLDER"],
             job_id=body.job_id,
@@ -347,6 +344,8 @@ def reparse_import_page():
 @login_required
 def download_sample_pdf():
     """Download the structured Format V1.1 all-types reference and sample exam PDF."""
+    from services.sample_pdf import build_sample_v1_1_pdf_bytes
+
     pdf_bytes = build_sample_v1_1_pdf_bytes()
     return send_file(
         io.BytesIO(pdf_bytes),
@@ -360,6 +359,8 @@ def download_sample_pdf():
 @login_required
 def download_generator_prompt():
     """Download the AI formatter prompt matching ExamForge Format V1.1."""
+    from services.sample_pdf import get_generator_prompt_text
+
     return Response(
         get_generator_prompt_text(),
         mimetype="text/plain; charset=utf-8",
@@ -374,6 +375,8 @@ def download_generator_prompt():
 @login_required
 def download_generator_prompt_v1_2():
     """Download the STEM Format V1.2 AI generator prompt."""
+    from services.sample_pdf import get_generator_prompt_text
+
     prompt_path = Path(current_app.root_path) / "docs" / "GENERATOR_PROMPT_V1_2.txt"
     text = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else get_generator_prompt_text()
     return Response(
@@ -390,6 +393,8 @@ def download_generator_prompt_v1_2():
 @login_required
 def download_sample_stem_md():
     """Download the original 30-question ML/DL STEM sample paper in Format V1.2 Markdown."""
+    from services.sample_stem import get_sample_stem_markdown
+
     return Response(
         get_sample_stem_markdown(),
         mimetype="text/markdown; charset=utf-8",
@@ -404,6 +409,8 @@ def download_sample_stem_md():
 @login_required
 def download_sample_stem_json():
     """Download the original 30-question ML/DL STEM sample paper in Format V1.2 JSON."""
+    from services.sample_stem import get_sample_stem_json_bytes
+
     return Response(
         get_sample_stem_json_bytes(),
         mimetype="application/json; charset=utf-8",
@@ -418,6 +425,8 @@ def download_sample_stem_json():
 @login_required
 def download_sample_stem_pdf():
     """Download the original 30-question ML/DL STEM sample paper as a structured Format V1.2 PDF."""
+    from services.sample_stem import build_sample_v1_2_pdf_bytes
+
     pdf_bytes = build_sample_v1_2_pdf_bytes()
     return send_file(
         io.BytesIO(pdf_bytes),
@@ -431,6 +440,8 @@ def download_sample_stem_pdf():
 @login_required
 def list_import_samples():
     """Return built-in original STEM samples and Format V1.2 guide snippets for the Format Panel."""
+    from services.sample_stem import get_sample_stem_markdown
+
     prompt_path = Path(current_app.root_path) / "docs" / "GENERATOR_PROMPT_V1_2.txt"
     prompt_v12 = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
     guide_path = Path(current_app.root_path) / "docs" / "FORMAT_V1_2.md"

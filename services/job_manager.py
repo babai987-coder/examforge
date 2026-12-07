@@ -15,7 +15,9 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from models import Asset, Exam, ParseJob, Question, User, compute_asset_key, db, utcnow
-from services.importers.pdf_importer import MAX_PDF_PAGES, PARSER_VERSION, PdfImporter, validate_pdf_file
+from services.importers.core import MAX_PDF_PAGES
+
+PARSER_VERSION = "3.1"
 
 logger = logging.getLogger("examforge.jobs")
 
@@ -141,6 +143,8 @@ def _run_parse_in_process(
             pass
 
     try:
+        from services.importers.pdf_importer import PdfImporter
+
         importer = PdfImporter(
             upload_dir=upload_dir,
             job_id=job_id,
@@ -261,6 +265,8 @@ def submit_pdf_parse_job(
         executor_mode = "process"
 
     if executor_mode == "inline":
+        from services.importers.pdf_importer import validate_pdf_file
+
         validate_pdf_file(pdf_path, max_pages=max_pdf_pages)
 
     file_hash = sha256 or compute_sha256(pdf_path)

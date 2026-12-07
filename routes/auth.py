@@ -4,11 +4,16 @@ from __future__ import annotations
 
 
 import hmac
+import os
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required, login_user, logout_user
 
 from models import (
+    Attempt,
+    ErrorEntry,
+    Exam,
+    Setting,
     User,
     db,
 )
@@ -128,6 +133,116 @@ def auth_me():
     if not current_user.is_authenticated:
         return jsonify({"authenticated": False, "user": None, "csrf_token": csrf})
     return jsonify({"authenticated": True, "user": current_user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]), "csrf_token": csrf})
+
+
+@bp.get("/api/bootstrap")
+def app_bootstrap():
+    """Single-round-trip shell bootstrap payload: auth, settings, resume attempt, counts, reminder & arena summary."""
+    csrf = _get_csrf_token()
+    config_payload = {
+        "version": current_app.config.get("APP_VERSION", "2.10.0"),
+        "markdown_import_enabled": bool(
+            current_app.config.get("MARKDOWN_IMPORT", False) or os.getenv("MARKDOWN_IMPORT", "0").strip() == "1"
+        ),
+    }
+    if not current_user.is_authenticated:
+        return jsonify({
+            "authenticated": False,
+            "csrf_token": csrf,
+            "user": None,
+            "settings": None,
+            "resume_attempt": None,
+            "hosting_reminder": None,
+            "admin_pin": None,
+            "counts": None,
+            "arena": None,
+            "config": config_payload,
+        })
+
+    settings_dict = Setting.get_all_dict(current_user.id)
+    settings_dict["timezone"] = current_user.timezone or "UTC"
+
+    resume_row = (
+        db.session.query(Attempt, Exam.title)
+        .join(Exam, Attempt.exam_id == Exam.id)
+        .filter(
+            Attempt.user_id == current_user.id,
+            Attempt.status == "in_progress",
+            Attempt.is_retry.is_(False),
+            Exam.deleted_at.is_(None),
+        )
+        .order_by(Attempt.started_at.desc())
+        .first()
+    )
+    resume_attempt = None
+    if resume_row:
+        att, ex_title = resume_row
+        resume_attempt = {
+            "id": att.id,
+            "exam_id": att.exam_id,
+            "exam_title": ex_title,
+            "started_at": att.started_at.isoformat() if att.started_at else None,
+            "ends_at": att.ends_at.isoformat() if att.ends_at else None,
+            "remaining_sec": att.remaining_sec,
+        }
+
+    exams_cnt = Exam.query.filter_by(user_id=current_user.id).filter(Exam.deleted_at.is_(None)).count()
+    attempts_cnt = Attempt.query.filter_by(user_id=current_user.id, status="submitted", is_retry=False).count()
+    unresolved_errors_cnt = ErrorEntry.query.filter(
+        ErrorEntry.user_id == current_user.id,
+        ErrorEntry.status != "Mastered",
+    ).count()
+
+    hosting_reminder = None
+    admin_pin = None
+    if current_user.is_admin:
+        from services.admin_pin import ADMIN_UNLOCK_COOKIE, get_lockout_state, get_stored_pin_hash, get_unlock_state
+        from services.hosting import get_admin_timezone_name, get_hosting_status
+
+        ip_hash = compute_ip_hash()
+        pin_set = bool(get_stored_pin_hash())
+        unlock_st = get_unlock_state(current_user.id, request.cookies.get(ADMIN_UNLOCK_COOKIE), slide=False)
+        lock_st = get_lockout_state(current_user.id, ip_hash)
+        admin_pin = {
+            "pin_set": pin_set,
+            "unlocked": unlock_st["unlocked"],
+            "unlock_expires_in": unlock_st["unlock_expires_in"],
+            "locked_out_for": lock_st["locked_for"],
+        }
+        h = get_hosting_status(
+            upload_root=current_app.config["UPLOAD_FOLDER"],
+            max_total_storage_mb=int(current_app.config.get("MAX_TOTAL_STORAGE_MB", 450)),
+            tz_name=get_admin_timezone_name(),
+        )
+        hosting_reminder = {
+            "state": h["state"],
+            "days_left": h["days_left"],
+            "backup_state": h["backup_state"],
+            "disk_state": h["disk"]["state"],
+            "backup_age_days": h.get("backup_age_days"),
+        }
+
+    return jsonify({
+        "authenticated": True,
+        "csrf_token": csrf,
+        "user": current_user.to_dict(current_app.config["STORAGE_QUOTA_BYTES"]),
+        "settings": settings_dict,
+        "resume_attempt": resume_attempt,
+        "hosting_reminder": hosting_reminder,
+        "admin_pin": admin_pin,
+        "counts": {
+            "exams": exams_cnt,
+            "attempts": attempts_cnt,
+            "unresolved_errors": unresolved_errors_cnt,
+        },
+        "arena": {
+            "today_done": 0,
+            "today_total": 0,
+            "streak": 0,
+            "active_timer": None,
+        },
+        "config": config_payload,
+    })
 
 @bp.post("/api/auth/onboarding-done")
 @login_required

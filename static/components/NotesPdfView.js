@@ -944,6 +944,11 @@ const NotesPdfView = (function () {
           return;
         }
 
+        if (!window.katex && /\$\$|\\\(|\\\[|\$[^\s$][^$]*\$/.test(mdText) && window.EfVendor?.ensureKatex) {
+          await window.EfVendor.ensureKatex().catch(() => {});
+          if (token !== renderRunToken) return;
+        }
+
         const result = NP.renderMarkdownToCleanHtml(
           mdText,
           { marked: window.marked, DOMPurify: window.DOMPurify, katex: window.katex },

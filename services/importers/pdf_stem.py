@@ -7,8 +7,6 @@ import re
 import statistics
 from typing import Any
 
-import pdfplumber
-
 _MONO_FONT_RE = re.compile(
     r"(?:mono|courier|consolas|fira\s*code|jetbrains|menlo|inconsolata|source\s*code|ubuntu\s*mono|typewriter|cmtt)",
     re.IGNORECASE,
@@ -240,6 +238,8 @@ def format_gfm_table(rows: list[list[str | None]]) -> tuple[str, bool]:
 
 def extract_pdfplumber_tables_by_page(pdf_path: str, page_nums: list[int]) -> dict[int, list[dict[str, Any]]]:
     """Extract tables with bboxes & GFM Markdown per requested page."""
+    import pdfplumber
+
     by_page: dict[int, list[dict[str, Any]]] = {}
     if not page_nums:
         return by_page

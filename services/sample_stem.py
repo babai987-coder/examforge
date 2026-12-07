@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import pymupdf
 
 from services.importers.markdown_importer import parse_markdown
 
@@ -265,6 +264,8 @@ def get_sample_stem_json_bytes() -> bytes:
 
 def build_sample_v1_2_pdf_bytes() -> bytes:
     """Render clean multi-page Format V1.2 PDF from the original 30Q STEM bank using PyMuPDF."""
+    import pymupdf
+
     doc = pymupdf.open()
     page = doc.new_page()
     y = 44.0

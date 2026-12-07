@@ -10,6 +10,7 @@ from pathlib import Path
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask_login import current_user, login_required
 from sqlalchemy import case, func
+from sqlalchemy.orm import selectinload
 from werkzeug.utils import secure_filename
 
 from models import (
@@ -41,8 +42,8 @@ from services.grading import (
     parse_answer_key_expression,
     resolve_question_marks,
 )
+from services.importers.core import validate_user_upload_path
 from services.importers.markdown_importer import export_exam_as_json, export_exam_as_markdown
-from services.importers.pdf_importer import PdfImporter, validate_user_upload_path
 from services.job_manager import (
     compute_sha256,
     recompute_user_storage,
@@ -228,12 +229,13 @@ def list_exams():
         ):
             q_stats[eid] = (int(q_cnt or 0), int(key_cnt or 0))
 
-        for eid, qtype, qmc in (
-            db.session.query(Question.exam_id, Question.question_type, Question.marks_correct)
+        for eid, qtype, qmc, cnt in (
+            db.session.query(Question.exam_id, Question.question_type, Question.marks_correct, func.count(Question.id))
             .filter(Question.exam_id.in_(exam_ids), Question.deleted_at.is_(None))
+            .group_by(Question.exam_id, Question.question_type, Question.marks_correct)
             .all()
         ):
-            q_marks_rows.setdefault(eid, []).append((qtype or "single_correct", qmc))
+            q_marks_rows.setdefault(eid, []).append((qtype or "single_correct", qmc, int(cnt or 0)))
 
         for eid, sub_cnt, best_sc, in_prog_id in (
             db.session.query(
@@ -254,13 +256,13 @@ def list_exams():
         sub_cnt, best_sc, in_prog_id = att_stats.get(e.id, (0, None, None))
         by_type = e.marks_by_type or {}
         computed_max = 0.0
-        for qtype, qmc in q_marks_rows.get(e.id, []):
+        for qtype, qmc, cnt in q_marks_rows.get(e.id, []):
             if qmc is not None:
-                computed_max += float(qmc)
+                computed_max += float(qmc) * cnt
             elif isinstance(by_type.get(qtype), dict) and by_type[qtype].get("correct") is not None:
-                computed_max += float(by_type[qtype]["correct"])
+                computed_max += float(by_type[qtype]["correct"]) * cnt
             else:
-                computed_max += float(e.marks_correct)
+                computed_max += float(e.marks_correct) * cnt
         exams_out.append({
             "id": e.id,
             "user_id": e.user_id,
@@ -291,7 +293,16 @@ def list_exams():
 @bp.get("/api/exams/<int:exam_id>")
 @login_required
 def get_exam(exam_id: int):
-    exam = Exam.query.filter_by(id=exam_id, user_id=current_user.id).filter(Exam.deleted_at.is_(None)).first()
+    exam = (
+        Exam.query.options(
+            selectinload(Exam.questions).selectinload(Question.note_rel),
+            selectinload(Exam.questions).selectinload(Question.assets),
+            selectinload(Exam.attempts),
+        )
+        .filter_by(id=exam_id, user_id=current_user.id)
+        .filter(Exam.deleted_at.is_(None))
+        .first()
+    )
     if not exam:
         return jsonify({"error": "Test not found."}), 404
     return jsonify({"exam": exam.to_dict(include_questions=True)})
@@ -398,6 +409,8 @@ def apply_answer_key(exam_id: int):
         tmp_path.parent.mkdir(parents=True, exist_ok=True)
         file.save(str(tmp_path))
         try:
+            from services.importers.pdf_importer import PdfImporter
+
             active_q_count = len([q for q in exam.questions if q.deleted_at is None])
             uploaded_entries = PdfImporter.parse_answer_key_entries_pdf(tmp_path, expected_count=active_q_count or None)
             answers = entries_to_map(uploaded_entries)
@@ -496,6 +509,8 @@ def align_exam_answer_key(exam_id: int):
         tmp_path.parent.mkdir(parents=True, exist_ok=True)
         file.save(str(tmp_path))
         try:
+            from services.importers.pdf_importer import PdfImporter
+
             raw_entries = PdfImporter.parse_answer_key_entries_pdf(tmp_path, expected_count=None)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -610,6 +625,8 @@ def upload_solutions_pdf(exam_id: int):
     file.save(str(tmp_path))
 
     try:
+        from services.importers.pdf_importer import PdfImporter
+
         parsed = PdfImporter.parse_solutions_pdf(
             tmp_path, upload_dir=current_app.config["UPLOAD_FOLDER"], user_id=current_user.id
         )

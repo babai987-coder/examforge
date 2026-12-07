@@ -1371,3 +1371,29 @@ def check_markdown_diagnostics(markdown_text: str) -> dict[str, Any]:
         "banner": meta.get("validation_banner"),
         "diagnostics": diags[:50],
     }
+
+
+MAX_PDF_PAGES = 200
+
+
+def validate_user_upload_path(upload_root: Any, user_id: int, rel_path: str | None):
+    """Validate rel_path is relative, has no '..', and resolves inside upload_root/<user_id>/."""
+    from pathlib import Path
+
+    if not rel_path:
+        return None
+    raw = str(rel_path).strip()
+    if not raw:
+        return None
+    if raw.startswith(("/", "\\")) or ".." in Path(raw).parts or "\\" in raw:
+        raise ValueError("Invalid file path.")
+    user_root = (Path(upload_root) / str(user_id)).resolve()
+    candidate = Path(upload_root) / raw
+    if candidate.is_symlink():
+        raise ValueError("Invalid file path.")
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(user_root)
+    except ValueError as exc:
+        raise ValueError("Access denied: file path outside your upload directory.") from exc
+    return resolved

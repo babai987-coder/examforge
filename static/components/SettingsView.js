@@ -696,3 +696,4 @@ const SettingsView = {
     };
   },
 };
+if (typeof window !== "undefined") window.SettingsView = SettingsView;

@@ -98,40 +98,86 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
     topic_misses: dict[str, int] = {}
 
     if att_ids:
-        agg = (
+        agg_rows = (
             db.session.query(
-                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
-                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
-                func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
-                func.avg(case((Response.is_correct.is_(True) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
-                func.avg(case((Response.chosen_option.isnot(None) & Response.is_correct.is_(False) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
-                func.avg(case((Response.chosen_option.isnot(None) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=None)),
-            )
-            .filter(Response.attempt_id.in_(att_ids))
-            .one()
-        )
-        correct_total = int(agg[0] or 0)
-        wrong_total = int(agg[1] or 0)
-        skipped_total = int(agg[2] or 0)
-        avg_correct_time = round(float(agg[3] or 0.0), 1)
-        avg_wrong_time = round(float(agg[4] or 0.0), 1)
-        avg_time_per_q = round(float(agg[5] or 0.0), 1)
-
-        subj_rows = (
-            db.session.query(
+                Response.attempt_id,
                 Question.subject,
+                Question.topic,
+                Question.difficulty,
+                func.count(Response.id),
                 func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
                 func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
                 func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
+                func.sum(case((Response.is_correct.is_(True) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=0)),
+                func.sum(case((Response.is_correct.is_(True) & (Response.time_spent_sec > 0), 1), else_=0)),
+                func.sum(case((Response.chosen_option.isnot(None) & Response.is_correct.is_(False) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=0)),
+                func.sum(case((Response.chosen_option.isnot(None) & Response.is_correct.is_(False) & (Response.time_spent_sec > 0), 1), else_=0)),
+                func.sum(case((Response.chosen_option.isnot(None) & (Response.time_spent_sec > 0), Response.time_spent_sec), else_=0)),
+                func.sum(case((Response.chosen_option.isnot(None) & (Response.time_spent_sec > 0), 1), else_=0)),
             )
             .join(Question, Response.question_id == Question.id)
             .filter(Response.attempt_id.in_(att_ids))
-            .group_by(Question.subject)
-            .order_by(Question.subject)
+            .group_by(Response.attempt_id, Question.subject, Question.topic, Question.difficulty)
             .all()
         )
-        for subj, c_cnt, w_cnt, s_cnt in subj_rows:
-            c_i, w_i, s_i = int(c_cnt or 0), int(w_cnt or 0), int(s_cnt or 0)
+        subj_acc: dict[str, list[int]] = {}
+        diff_acc: dict[str, list[int]] = {}
+        per_att_counts: dict[int, tuple[int, int, int]] = {}
+        corr_time_sum = corr_time_n = 0
+        wrong_time_sum = wrong_time_n = 0
+        q_time_sum = q_time_n = 0
+
+        for (
+            aid,
+            subj,
+            top,
+            diff,
+            tot_c,
+            c_c,
+            w_c,
+            s_c,
+            ct_sum,
+            ct_n,
+            wt_sum,
+            wt_n,
+            qt_sum,
+            qt_n,
+        ) in agg_rows:
+            tot_i, c_i, w_i, s_i = int(tot_c or 0), int(c_c or 0), int(w_c or 0), int(s_c or 0)
+            correct_total += c_i
+            wrong_total += w_i
+            skipped_total += s_i
+            corr_time_sum += int(ct_sum or 0)
+            corr_time_n += int(ct_n or 0)
+            wrong_time_sum += int(wt_sum or 0)
+            wrong_time_n += int(wt_n or 0)
+            q_time_sum += int(qt_sum or 0)
+            q_time_n += int(qt_n or 0)
+
+            s_bucket = subj_acc.setdefault(subj, [0, 0, 0])
+            s_bucket[0] += c_i
+            s_bucket[1] += w_i
+            s_bucket[2] += s_i
+
+            if w_i > 0:
+                tkey = f"{subj}: {top}"
+                topic_misses[tkey] = topic_misses.get(tkey, 0) + w_i
+
+            if diff is not None:
+                d_bucket = diff_acc.setdefault(diff, [0, 0, 0])
+                d_bucket[0] += c_i
+                d_bucket[1] += w_i
+                d_bucket[2] += s_i
+
+            prev_c, prev_w, prev_tot = per_att_counts.get(aid, (0, 0, 0))
+            per_att_counts[aid] = (prev_c + c_i, prev_w + w_i, prev_tot + tot_i)
+
+        avg_correct_time = round(corr_time_sum / corr_time_n, 1) if corr_time_n else 0.0
+        avg_wrong_time = round(wrong_time_sum / wrong_time_n, 1) if wrong_time_n else 0.0
+        avg_time_per_q = round(q_time_sum / q_time_n, 1) if q_time_n else 0.0
+
+        for subj in sorted(subj_acc.keys()):
+            c_i, w_i, s_i = subj_acc[subj]
             att_cnt = c_i + w_i
             subject_accuracy.append({
                 "subject": subj,
@@ -142,31 +188,9 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
                 "attempted": att_cnt,
             })
 
-        topic_rows = (
-            db.session.query(Question.subject, Question.topic, func.count(Response.id))
-            .join(Question, Response.question_id == Question.id)
-            .filter(Response.attempt_id.in_(att_ids), Response.chosen_option.isnot(None), Response.is_correct.is_(False))
-            .group_by(Question.subject, Question.topic)
-            .all()
-        )
-        for subj, top, cnt in topic_rows:
-            topic_misses[f"{subj}: {top}"] = int(cnt)
-
-        diff_rows = (
-            db.session.query(
-                Question.difficulty,
-                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
-                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
-                func.sum(case((Response.chosen_option.is_(None), 1), else_=0)),
-            )
-            .join(Question, Response.question_id == Question.id)
-            .filter(Response.attempt_id.in_(att_ids), Question.difficulty.isnot(None))
-            .group_by(Question.difficulty)
-            .all()
-        )
         diff_order = {"Easy": 0, "Medium": 1, "Hard": 2}
-        for diff, c_cnt, w_cnt, s_cnt in sorted(diff_rows, key=lambda r: diff_order.get(r[0], 99)):
-            c_i, w_i, s_i = int(c_cnt or 0), int(w_cnt or 0), int(s_cnt or 0)
+        for diff in sorted(diff_acc.keys(), key=lambda d: diff_order.get(d, 99)):
+            c_i, w_i, s_i = diff_acc[diff]
             att_cnt = c_i + w_i
             difficulty_accuracy.append({
                 "difficulty": diff,
@@ -176,22 +200,8 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
                 "skipped": s_i,
                 "attempted": att_cnt,
             })
-
-    # Per-attempt counts for trend & recent_attempts in one SQL query
-    per_att_counts: dict[int, tuple[int, int, int]] = {}
-    if att_ids:
-        for aid, c_cnt, w_cnt, att_cnt in (
-            db.session.query(
-                Response.attempt_id,
-                func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
-                func.sum(case(((Response.chosen_option.isnot(None)) & (Response.is_correct.is_(False)), 1), else_=0)),
-                func.count(Response.id),
-            )
-            .filter(Response.attempt_id.in_(att_ids))
-            .group_by(Response.attempt_id)
-            .all()
-        ):
-            per_att_counts[aid] = (int(c_cnt or 0), int(w_cnt or 0), int(att_cnt or 0))
+    else:
+        per_att_counts = {}
 
     score_pcts: list[float] = []
     score_trend: list[dict] = []
@@ -218,32 +228,41 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
     ideal_time_per_q = round(sum(ideal_times) / len(ideal_times), 1) if ideal_times else 90.0
 
     # All non-demo, non-retry submitted attempts for streak, heatmap & today's count (in user's TZ)
-    all_sub_rows = (
-        db.session.query(
-            Attempt.id,
-            Attempt.submitted_at,
-            Attempt.started_at,
-            func.sum(case((Response.chosen_option.isnot(None), 1), else_=0)),
-        )
-        .join(Exam, Attempt.exam_id == Exam.id)
-        .outerjoin(Response, Response.attempt_id == Attempt.id)
-        .filter(
-            Attempt.user_id == user_id,
-            Attempt.status == "submitted",
-            Attempt.is_retry.is_(False),
-            Exam.is_demo.is_(False),
-        )
-        .group_by(Attempt.id)
-        .all()
-    )
     day_counts: dict[date, int] = defaultdict(int)
     today_q_count = 0
-    for _aid, sub_at, st_at, answered_cnt in all_sub_rows:
-        d_local = to_local_date(sub_at or st_at, tz)
-        cnt = int(answered_cnt or 0)
-        day_counts[d_local] += max(cnt, 1)
-        if d_local == today_local:
-            today_q_count += cnt
+    if exam_type == "all":
+        for att in attempts:
+            d_local = to_local_date(att.submitted_at or att.started_at, tz)
+            ans_cnt = per_att_counts.get(att.id, (0, 0, 0))[0] + per_att_counts.get(att.id, (0, 0, 0))[1]
+            # per_att_counts stores (correct, wrong, total); include ungraded attempted below if needed via fast count
+            day_counts[d_local] += max(ans_cnt, 1)
+            if d_local == today_local:
+                today_q_count += ans_cnt
+    else:
+        all_sub_rows = (
+            db.session.query(
+                Attempt.id,
+                Attempt.submitted_at,
+                Attempt.started_at,
+                func.sum(case((Response.chosen_option.isnot(None), 1), else_=0)),
+            )
+            .join(Exam, Attempt.exam_id == Exam.id)
+            .outerjoin(Response, Response.attempt_id == Attempt.id)
+            .filter(
+                Attempt.user_id == user_id,
+                Attempt.status == "submitted",
+                Attempt.is_retry.is_(False),
+                Exam.is_demo.is_(False),
+            )
+            .group_by(Attempt.id)
+            .all()
+        )
+        for _aid, sub_at, st_at, answered_cnt in all_sub_rows:
+            d_local = to_local_date(sub_at or st_at, tz)
+            cnt = int(answered_cnt or 0)
+            day_counts[d_local] += max(cnt, 1)
+            if d_local == today_local:
+                today_q_count += cnt
 
     streak_days = _compute_streak_dates(set(day_counts.keys()), today_local)
     goal_row = Setting.query.filter_by(user_id=user_id, key="daily_goal_questions").first()
@@ -343,6 +362,11 @@ def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
             "source_accuracy": [],
         }
 
+    is_att_expr = (
+        (Response.chosen_option.isnot(None) & (Response.chosen_option != ""))
+        | (Response.answer_text.isnot(None) & (Response.answer_text != ""))
+        | (Response.review_status == "done")
+    )
     rows = (
         db.session.query(
             Question.subject,
@@ -351,14 +375,22 @@ def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
             Question.tags_json,
             Question.year,
             Question.source,
-            Response.chosen_option,
-            Response.answer_text,
-            Response.review_status,
-            Response.is_correct,
-            Response.time_spent_sec,
+            func.count(Response.id),
+            func.sum(case((Response.is_correct.is_(True), 1), else_=0)),
+            func.sum(case((is_att_expr & (Response.is_correct.is_(False)), 1), else_=0)),
+            func.sum(case((~is_att_expr & (Response.is_correct.is_(None)), 1), else_=0)),
+            func.sum(func.coalesce(Response.time_spent_sec, 0)),
         )
         .join(Question, Response.question_id == Question.id)
         .filter(Response.attempt_id.in_(att_ids))
+        .group_by(
+            Question.subject,
+            Question.topic,
+            Question.topic_path,
+            Question.tags_json,
+            Question.year,
+            Question.source,
+        )
         .all()
     )
 
@@ -367,22 +399,22 @@ def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
     year_stats: dict[int, dict] = {}
     source_stats: dict[str, dict] = {}
 
-    def _bump(bucket: dict, is_attempted: bool, is_correct: bool | None, time_sec: int) -> None:
-        bucket["total"] += 1
-        bucket["time_sum"] += max(0, int(time_sec or 0))
-        if is_correct is True:
-            bucket["correct"] += 1
-        elif is_attempted:
-            if is_correct is False:
-                bucket["wrong"] += 1
-        else:
-            bucket["skipped"] += 1
+    def _bump_counts(bucket: dict, tot_i: int, corr_i: int, wr_i: int, sk_i: int, time_sum_i: int) -> None:
+        bucket["total"] += tot_i
+        bucket["correct"] += corr_i
+        bucket["wrong"] += wr_i
+        bucket["skipped"] += sk_i
+        bucket["time_sum"] += max(0, time_sum_i)
 
     def _new_stat(extra: dict) -> dict:
         return {"total": 0, "correct": 0, "wrong": 0, "skipped": 0, "time_sum": 0, **extra}
 
-    for subj, top, tpath, tags_raw, yr, src, chosen, ans_txt, rev_st, is_corr, tsec in rows:
-        is_att = bool((chosen and str(chosen).strip()) or (ans_txt and str(ans_txt).strip()) or rev_st == "done")
+    for subj, top, tpath, tags_raw, yr, src, tot_c, c_c, w_c, s_c, ts_c in rows:
+        tot_i = int(tot_c or 0)
+        c_i = int(c_c or 0)
+        w_i = int(w_c or 0)
+        sk_i = int(s_c or 0)
+        ts_i = int(ts_c or 0)
         raw_path = str(tpath or "").strip()
         if not raw_path:
             s_clean = str(subj or "General").strip() or "General"
@@ -405,10 +437,10 @@ def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
                 })
             if depth == len(parts) - 1:
                 node_stats[cur_path]["is_leaf"] = True
-            _bump(node_stats[cur_path], is_att, is_corr, int(tsec or 0))
+            _bump_counts(node_stats[cur_path], tot_i, c_i, w_i, sk_i, ts_i)
 
         tags_list = []
-        if tags_raw:
+        if tags_raw and tags_raw != "[]":
             try:
                 parsed = json.loads(tags_raw)
                 if isinstance(parsed, list):
@@ -419,18 +451,18 @@ def _build_taxonomy_analytics(att_ids: list[int]) -> dict:
             k = tg.lower()
             if k not in tag_stats:
                 tag_stats[k] = _new_stat({"tag": tg})
-            _bump(tag_stats[k], is_att, is_corr, int(tsec or 0))
+            _bump_counts(tag_stats[k], tot_i, c_i, w_i, sk_i, ts_i)
 
         if yr is not None:
             if yr not in year_stats:
                 year_stats[yr] = _new_stat({"year": int(yr)})
-            _bump(year_stats[yr], is_att, is_corr, int(tsec or 0))
+            _bump_counts(year_stats[yr], tot_i, c_i, w_i, sk_i, ts_i)
 
         if src and str(src).strip():
             s_lbl = str(src).strip()
             if s_lbl not in source_stats:
                 source_stats[s_lbl] = _new_stat({"source": s_lbl})
-            _bump(source_stats[s_lbl], is_att, is_corr, int(tsec or 0))
+            _bump_counts(source_stats[s_lbl], tot_i, c_i, w_i, sk_i, ts_i)
 
     def _finalize(st: dict) -> dict:
         att = st["correct"] + st["wrong"]

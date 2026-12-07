@@ -897,8 +897,13 @@ const ExamRunnerView = {
           await localDb.deleteAttemptMirror(store.user.id, attempt.value.id);
           await localDb.removeOutbox(store.user.id, attempt.value.id);
         }
-        if (res.is_personal_best && typeof window.confetti === "function") {
-          window.confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+        if (res.is_personal_best) {
+          if (typeof window.confetti !== "function" && window.EfVendor?.ensureConfetti) {
+            await window.EfVendor.ensureConfetti().catch(() => null);
+          }
+          if (typeof window.confetti === "function") {
+            window.confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+          }
           document.querySelectorAll("body > canvas").forEach((el) => {
             el.setAttribute("aria-hidden", "true");
             el.setAttribute("role", "presentation");
@@ -1199,3 +1204,4 @@ const ExamRunnerView = {
     };
   },
 };
+if (typeof window !== "undefined") window.ExamRunnerView = ExamRunnerView;

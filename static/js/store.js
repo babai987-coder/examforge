@@ -3,6 +3,7 @@
 const store = Vue.reactive({
   user: null,
   authChecked: false,
+  routeLoading: false,
   installPrompt: null,
   hostingStatus: null,
   hostingReminder: null,
@@ -152,11 +153,101 @@ const store = Vue.reactive({
     }
   },
 
+  resumeAttempt: null,
+  counts: { exams: 0, attempts: 0, unresolved_errors: 0 },
+  arenaSummary: { today_done: 0, today_total: 0, streak: 0, active_timer: null },
+  appConfig: null,
+  _lastUserId: null,
+
+  async bootstrapApp(showHostingToast = false) {
+    try {
+      let res = null;
+      if (typeof window !== "undefined" && window.__efBootstrapPromise) {
+        const p = window.__efBootstrapPromise;
+        window.__efBootstrapPromise = null;
+        res = await p;
+      }
+      if (!res || typeof res.authenticated !== "boolean") {
+        res = await api.get("/api/bootstrap");
+      }
+      if (res.csrf_token) api.csrfToken = res.csrf_token;
+      if (res.config) this.appConfig = res.config;
+      const nextUid = res.authenticated && res.user ? res.user.id : null;
+      if (this._lastUserId && this._lastUserId !== nextUid && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+        localDb.clearSwrCache(this._lastUserId).catch(() => {});
+      }
+      this._lastUserId = nextUid;
+      this.user = res.authenticated ? res.user : null;
+      if (!this.user) {
+        this.resumeAttempt = null;
+        this.counts = { exams: 0, attempts: 0, unresolved_errors: 0 };
+        this.arenaSummary = { today_done: 0, today_total: 0, streak: 0, active_timer: null };
+        return res;
+      }
+      if (res.settings) {
+        Object.assign(this.settings, res.settings);
+        if (!localStorage.getItem("ef_theme") && res.settings.theme) {
+          this.theme = res.settings.theme;
+        }
+        if (!localStorage.getItem("ef_accent") && res.settings.accent) {
+          this.accent = res.settings.accent;
+        }
+        this.applyTheme();
+      }
+      this.resumeAttempt = res.resume_attempt || null;
+      if (res.counts) this.counts = res.counts;
+      if (res.arena) this.arenaSummary = res.arena;
+      if (res.user.is_admin) {
+        if (res.admin_pin) this.applyAdminUnlockState(res.admin_pin);
+        if (res.hosting_reminder) {
+          const rem = Object.assign({ _reminderOnly: !this.adminPin.unlocked }, res.hosting_reminder);
+          this.hostingReminder = rem;
+          this.hostingStatus = rem;
+          if (showHostingToast && !this.hostingToastShown) {
+            const h = res.hosting_reminder;
+            const needsHosting = ["soon", "urgent", "overdue"].includes(h.state);
+            const needsBackup = h.backup_state === "due";
+            if (needsHosting || needsBackup) {
+              this.hostingToastShown = true;
+              if (h.state === "overdue") {
+                this.toast("Hosting reminder: Your app may already be offline, extend now.", "error");
+              } else if (h.state === "urgent") {
+                this.toast("Hosting reminder: Extend your PythonAnywhere app today.", "error");
+              } else if (h.state === "soon") {
+                this.toast(`Hosting reminder: Extend your PythonAnywhere app within ${h.days_left} days.`, "warning");
+              } else if (needsBackup) {
+                this.toast(`Backup reminder: Last full backup was ${h.backup_age_days} days ago.`, "warning");
+              }
+            }
+          }
+        }
+      }
+      return res;
+    } catch (_) {
+      await this.checkAuth();
+      if (this.user) {
+        await this.loadSettings();
+        await this.loadHosting(showHostingToast);
+      }
+      return null;
+    } finally {
+      this.authChecked = true;
+    }
+  },
+
   async logout() {
+    const prevUid = this.user?.id;
     try {
       await api.post("/api/auth/logout", {});
     } catch (_) {}
+    if (prevUid && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+      localDb.clearSwrCache(prevUid).catch(() => {});
+    }
     this.user = null;
+    this._lastUserId = null;
+    this.resumeAttempt = null;
+    this.counts = { exams: 0, attempts: 0, unresolved_errors: 0 };
+    this.arenaSummary = { today_done: 0, today_total: 0, streak: 0, active_timer: null };
     this.hostingStatus = null;
     this.hostingReminder = null;
     this.hostingToastShown = false;

@@ -563,9 +563,15 @@ const DashboardView = {
       return h.backup_age_days === 0 ? "Last backup: Today" : `Last backup: ${h.backup_age_days}d ago`;
     }
 
-    async function loadHostingCard() {
+    async function loadHostingCard(forceRefresh = false) {
       if (!store.user || !store.user.is_admin) return;
       try {
+        if (!forceRefresh && store.adminPin.checked && !store.adminPin.unlocked && store.hostingReminder) {
+          const cardObj = Object.assign({ _reminderOnly: true }, store.hostingReminder);
+          hosting.value = cardObj;
+          store.hostingStatus = cardObj;
+          return;
+        }
         await store.refreshAdminPinStatus();
         if (store.adminPin.unlocked) {
           const res = await api.get("/api/admin/hosting");
@@ -587,7 +593,7 @@ const DashboardView = {
     async function unlockAndRun(actionName) {
       const ok = await store.promptAdminPinUnlock();
       if (!ok) return;
-      await loadHostingCard();
+      await loadHostingCard(true);
       if (actionName === "extend_url") {
         window.open(hosting.value?.extend_url || "https://www.pythonanywhere.com/", "_blank", "noopener,noreferrer");
       } else if (actionName === "extended_modal") {
@@ -675,9 +681,13 @@ const DashboardView = {
       };
     }
 
-    function renderCharts() {
+    async function renderCharts() {
       destroyCharts();
-      if (!summary.value || summary.value.hero.tests_taken === 0 || typeof Chart === "undefined") return;
+      if (!summary.value || summary.value.hero.tests_taken === 0) return;
+      if (typeof Chart === "undefined" && window.EfVendor?.ensureChartJs) {
+        await window.EfVendor.ensureChartJs();
+      }
+      if (typeof Chart === "undefined") return;
 
       const tk = getCssThemeTokens();
       const baseScales = {
@@ -769,15 +779,33 @@ const DashboardView = {
     }
 
     async function load() {
-      loading.value = true;
+      const uid = store.user?.id;
+      const cacheKey = `analytics:summary:${filterType.value}`;
+      let usedSwr = false;
+      if (uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
+        const cached = await localDb.getSwrCache(uid, cacheKey);
+        if (cached && cached.hero) {
+          summary.value = cached;
+          store.streakDays = cached.hero.streak_days || 0;
+          loading.value = false;
+          usedSwr = true;
+          await nextTick();
+          renderCharts();
+        }
+      }
+      if (!usedSwr) loading.value = true;
       try {
-        summary.value = await api.get(`/api/analytics/summary?type=${filterType.value}`);
-        store.streakDays = summary.value.hero.streak_days || 0;
+        const fresh = await api.get(`/api/analytics/summary?type=${filterType.value}`);
+        summary.value = fresh;
+        store.streakDays = fresh.hero.streak_days || 0;
         loading.value = false;
+        if (uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
+          localDb.setSwrCache(uid, cacheKey, fresh).catch(() => {});
+        }
         await nextTick();
         renderCharts();
       } catch (err) {
-        store.toast(err.message, "error");
+        if (!usedSwr) store.toast(err.message, "error");
         loading.value = false;
       }
     }
@@ -808,7 +836,7 @@ const DashboardView = {
     }
 
     const onThemeChange = () => renderCharts();
-    const onAdminLocked = () => loadHostingCard();
+    const onAdminLocked = () => loadHostingCard(true);
     onMounted(() => {
       load();
       loadHostingCard();
@@ -860,4 +888,5 @@ const DashboardView = {
     };
   },
 };
+if (typeof window !== "undefined") window.DashboardView = DashboardView;
 

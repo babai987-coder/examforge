@@ -143,4 +143,5 @@ const HelpView = {
     return { copying, copyAiPrompt };
   },
 };
+if (typeof window !== "undefined") window.HelpView = HelpView;
 

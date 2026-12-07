@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
 import os
 import secrets
+import time
 from datetime import datetime, timedelta
 from functools import wraps
 from logging.handlers import RotatingFileHandler
@@ -14,7 +16,7 @@ from pathlib import Path
 
 import click
 from dotenv import load_dotenv
-from flask import Flask, current_app, jsonify, render_template, request, send_from_directory, session
+from flask import Flask, current_app, g, jsonify, render_template, request, send_from_directory, session
 from flask_compress import Compress
 from flask_cors import CORS
 from flask_login import LoginManager, current_user, login_required
@@ -42,7 +44,7 @@ from services.hosting import (
     get_hosting_status,
     validate_hosting_payload,
 )
-from services.importers.pdf_importer import (
+from services.importers.core import (
     MAX_PDF_PAGES,
     validate_user_upload_path,
 )
@@ -297,7 +299,15 @@ def create_app(test_config: dict | None = None) -> Flask:
         REMEMBER_COOKIE_SAMESITE="Lax",
         REMEMBER_COOKIE_SECURE=secure_cookies,
         REMEMBER_COOKIE_DURATION=timedelta(days=30),
-        COMPRESS_MIMETYPES=["text/html", "text/css", "application/json", "application/javascript"],
+        COMPRESS_MIMETYPES=[
+            "text/html",
+            "text/css",
+            "application/json",
+            "application/javascript",
+            "text/javascript",
+            "image/svg+xml",
+        ],
+        COMPRESS_MIN_SIZE=256,
     )
     if test_config:
         app.config.update(test_config)
@@ -342,6 +352,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                 start_backup_scheduler(db_path, backup_dir, retention_days=retention)
 
     @app.before_request
+    def _perf_req_timer():
+        g._req_start = time.perf_counter()
+
+    @app.before_request
     def _csrf_protect():
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.path.startswith("/api/"):
             expected = session.get("csrf_token")
@@ -362,7 +376,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         from services.sessions import validate_and_touch_request_session
 
         ok, err_msg = validate_and_touch_request_session()
-        if not ok and request.path.startswith("/api/") and request.path != "/api/auth/me":
+        if not ok and request.path.startswith("/api/") and request.path not in {"/api/auth/me", "/api/bootstrap"}:
             return jsonify({"error": err_msg or "Session expired or revoked. Please sign in again."}), 401
         return None
 
@@ -385,7 +399,57 @@ def create_app(test_config: dict | None = None) -> Flask:
             "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self';",
         )
         if request.path.startswith("/static/"):
-            resp.headers["Cache-Control"] = "public, max-age=86400"
+            if "v" in request.args:
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                resp.headers["Cache-Control"] = "public, max-age=86400"
+            if resp.mimetype in {
+                "text/css",
+                "text/javascript",
+                "application/javascript",
+                "application/json",
+                "image/svg+xml",
+                "text/plain",
+            }:
+                try:
+                    clen = int(resp.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    clen = 0
+                if clen < 5_000_000:
+                    resp.direct_passthrough = False
+                    resp.set_data(resp.get_data())
+        if request.path.startswith("/api/") or request.path == "/health":
+            start = getattr(g, "_req_start", None)
+            if start is not None:
+                dur_ms = (time.perf_counter() - start) * 1000.0
+                metric = f"app;dur={dur_ms:.2f}"
+                existing_st = resp.headers.get("Server-Timing")
+                resp.headers["Server-Timing"] = f"{existing_st}, {metric}" if existing_st else metric
+            if (
+                request.method == "GET"
+                and request.path.startswith("/api/")
+                and resp.status_code == 200
+                and resp.mimetype == "application/json"
+            ):
+                if "no-store" not in (resp.headers.get("Cache-Control") or ""):
+                    resp.headers.setdefault("Cache-Control", "private, no-cache")
+                if not resp.headers.get("ETag"):
+                    payload = resp.get_data()
+                    tag = hashlib.sha256(payload).hexdigest()[:20]
+                    resp.set_etag(tag)
+                inm = (request.headers.get("If-None-Match") or "").strip()
+                if inm:
+                    cur_tag = (resp.get_etag()[0] or "").strip('"')
+                    candidates = [c.strip() for c in inm.split(",")]
+                    matched = any(
+                        c == "*"
+                        or c.lstrip("W/").strip('"').removesuffix("-gzip").removesuffix(";gzip") == cur_tag
+                        for c in candidates
+                    )
+                    if matched:
+                        resp.status_code = 304
+                        resp.set_data(b"")
+                        resp.headers.pop("Content-Length", None)
         return resp
 
     @app.errorhandler(ValidationError)
@@ -453,13 +517,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         resp.headers["Cache-Control"] = "private, max-age=3600"
         return resp
 
-    from services.importers.pdf_importer import _ocr_available, get_installed_ocr_languages
-
     @app.get("/api/config")
     def public_config():
+        from services.importers.pdf_importer import _ocr_available, get_installed_ocr_languages
+
+        ocr_ok = _ocr_available()
         return jsonify({
-            "ocr_available": _ocr_available(),
-            "ocr_languages": get_installed_ocr_languages(),
+            "ocr_available": ocr_ok,
+            "ocr_languages": get_installed_ocr_languages() if ocr_ok else [],
             "version": APP_VERSION,
             "markdown_import_enabled": bool(app.config.get("MARKDOWN_IMPORT", False) or os.getenv("MARKDOWN_IMPORT", "0").strip() == "1"),
         })

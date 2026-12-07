@@ -9,7 +9,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 
 from models import Asset, Exam, ParseJob, Question, compute_asset_key, db, utcnow
 from schemas import AckAssetsSchema
-from services.importers.pdf_importer import validate_user_upload_path
+from services.importers.core import validate_user_upload_path
 from services.job_manager import compute_sha256, recompute_user_storage
 from flask_login import current_user, login_required
 

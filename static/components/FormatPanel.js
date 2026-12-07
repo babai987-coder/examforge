@@ -188,7 +188,7 @@ const FormatPanel = (() => {
                   {{ iss.message }}
                 </button>
               </div>
-              <p v-else class="text-success-emphasis mb-0"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>No syntax warnings detected.</p>
+              <p v-else class="text-success mb-0"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>No syntax warnings detected.</p>
             </div>
             <p v-else class="small text-muted mb-0">Start typing or paste Markdown to inspect syntax and line warnings.</p>
           </div>
@@ -270,7 +270,7 @@ const FormatPanel = (() => {
           await navigator.clipboard?.writeText(promptText.value || "");
           copiedMsg.value = "Prompt copied!";
           setTimeout(() => { copiedMsg.value = ""; }, 2000);
-        } catch (_) {}
+        } catch (_) { }
       }
 
       async function downloadGuide() {
@@ -278,7 +278,7 @@ const FormatPanel = (() => {
           await navigator.clipboard?.writeText(guideMd.value || "");
           copiedMsg.value = "Spec copied!";
           setTimeout(() => { copiedMsg.value = ""; }, 2000);
-        } catch (_) {}
+        } catch (_) { }
       }
 
       watch(() => props.markdownText, () => {
@@ -314,3 +314,4 @@ const FormatPanel = (() => {
     },
   };
 })();
+if (typeof window !== "undefined") window.FormatPanel = FormatPanel;

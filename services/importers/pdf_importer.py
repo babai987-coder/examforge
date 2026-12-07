@@ -10,16 +10,16 @@ import shutil
 import uuid
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-import pymupdf
-import pytesseract
-from PIL import Image
+if TYPE_CHECKING:
+    import pymupdf
 
 from models import compute_asset_key
 from services.importers.base import BaseImporter, QuestionDict
 from services.importers.core import (
     CHOICE_QTYPES,
+    MAX_PDF_PAGES,
     OPTION_LETTERS,
     PASSAGE_HEADER_RE,
     PASSAGE_RANGE_RE,
@@ -42,6 +42,7 @@ from services.importers.core import (
     detect_content_format,
     normalize_text,
     parse_v1_structured_lines,
+    validate_user_upload_path,
 )
 from services.importers.pdf_stem import (
     attach_captions_to_diagrams,
@@ -67,7 +68,6 @@ logger = logging.getLogger("examforge.pdf_importer")
 
 PARSER_VERSION = "3.1"
 MAX_PDF_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
-MAX_PDF_PAGES = 200
 MAX_PIXMAP_PIXELS = 40_000_000  # ~40 MP cap to prevent OOM
 
 # ---------------------------------------------------------------------------
@@ -145,6 +145,8 @@ def get_installed_ocr_languages() -> list[dict[str, str]]:
         "ara": "Arabic (ara)",
     }
     try:
+        import pytesseract
+
         langs = set(pytesseract.get_languages(config="")) - {"osd"}
     except Exception:
         langs = {"eng"}
@@ -277,6 +279,8 @@ def is_garbled_text(text: str) -> bool:
 
 def _safe_get_pixmap(page: pymupdf.Page, dpi: int = 200, clip: pymupdf.Rect | None = None) -> pymupdf.Pixmap:
     """Render page or clip at requested DPI, capping total pixels at MAX_PIXMAP_PIXELS (~40 MP)."""
+    import pymupdf
+
     rect = clip if clip is not None else page.rect
     w_pts = max(1.0, rect.width)
     h_pts = max(1.0, rect.height)
@@ -289,28 +293,9 @@ def _safe_get_pixmap(page: pymupdf.Page, dpi: int = 200, clip: pymupdf.Rect | No
     return page.get_pixmap(matrix=mat, clip=clip)
 
 
-def validate_user_upload_path(upload_root: str | Path, user_id: int, rel_path: str | None) -> Path | None:
-    """Validate rel_path is relative, has no '..', and resolves inside upload_root/<user_id>/."""
-    if not rel_path:
-        return None
-    raw = str(rel_path).strip()
-    if not raw:
-        return None
-    if raw.startswith(("/", "\\")) or ".." in Path(raw).parts or "\\" in raw:
-        raise ValueError("Invalid file path.")
-    user_root = (Path(upload_root) / str(user_id)).resolve()
-    candidate = Path(upload_root) / raw
-    if candidate.is_symlink():
-        raise ValueError("Invalid file path.")
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(user_root)
-    except ValueError as exc:
-        raise ValueError("Access denied: file path outside your upload directory.") from exc
-    return resolved
-
-
 def validate_pdf_file(pdf_path: str | Path, max_pages: int = MAX_PDF_PAGES) -> Path:
+    import pymupdf
+
     path = Path(pdf_path)
     if not path.exists() or not path.is_file():
         raise ValueError("Uploaded PDF file was not found on disk.")
@@ -341,6 +326,8 @@ def crop_page_region(
     upload_dir: str | Path, user_id: int, page_image_rel: str, x: float, y: float, w: float, h: float
 ) -> str:
     """Crop a normalized (0..1) rectangle from a user's rendered page image."""
+    from PIL import Image
+
     src = validate_user_upload_path(upload_dir, user_id, page_image_rel)
     if not src or not src.exists():
         raise ValueError("Source page image not found.")
@@ -433,6 +420,8 @@ def _cluster_vector_diagrams(
     page: pymupdf.Page, min_size: float = 24.0, gap: float = 26.0
 ) -> list[pymupdf.Rect]:
     """Cluster nearby vector drawings into diagram bounding boxes, ignoring page borders/lines."""
+    import pymupdf
+
     try:
         drawings = page.get_drawings()
     except Exception:
@@ -660,6 +649,9 @@ class PdfImporter(BaseImporter):
 
         if force_mode == "ocr" or (len(raw_joined.strip()) < 30 and _ocr_available()):
             try:
+                import pytesseract
+                from PIL import Image
+
                 pix = _safe_get_pixmap(page, dpi=220)
                 img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
                 ocr_txt = normalize_text(pytesseract.image_to_string(img) or "")
@@ -765,6 +757,8 @@ class PdfImporter(BaseImporter):
         return cleaned
 
     def _save_page_images(self, doc: pymupdf.Document) -> tuple[list[str], list[str]]:
+        from PIL import Image
+
         page_images: list[str] = []
         page_thumbs: list[str] = []
         for idx, page in enumerate(doc):
@@ -784,6 +778,9 @@ class PdfImporter(BaseImporter):
 
     def _extract_page_diagrams(self, doc: pymupdf.Document) -> dict[int, list[dict[str, Any]]]:
         """Extract raster images (converted to PNG/WEBP) and vector diagram clusters per page."""
+        import pymupdf
+        from PIL import Image
+
         diagrams_by_page: dict[int, list[dict[str, Any]]] = {}
         for idx, page in enumerate(doc):
             pnum = idx + 1
@@ -858,6 +855,9 @@ class PdfImporter(BaseImporter):
         self, page: pymupdf.Page, q_recs: list[dict[str, Any]], q_num: int, page_num: int
     ) -> str:
         """Render a 200 DPI crop of the question's own column-aware bounding box (never whole page)."""
+        import pymupdf
+        from PIL import Image
+
         pw, ph = page.rect.width, page.rect.height
         if q_recs:
             x0 = max(0.0, min(r["x0"] for r in q_recs) - 10.0)
@@ -1310,6 +1310,8 @@ class PdfImporter(BaseImporter):
                         conf = min(conf, 0.60)
                         warnings.append("Table structure uncertain; verify cropped table image.")
                         if not image_path:
+                            import pymupdf
+
                             trect = pymupdf.Rect(max(0.0, tbl["x0"] - 4), max(0.0, tbl["y0"] - 4), tbl["x1"] + 4, tbl["y1"] + 4)
                             pix = _safe_get_pixmap(page_obj, dpi=200, clip=trect)
                             tname = f"tbl_p{pnum}_q{q['number']}.png"
@@ -1576,6 +1578,8 @@ class PdfImporter(BaseImporter):
 
     def parse(self, source: str | Path, max_pages: int = MAX_PDF_PAGES) -> list[QuestionDict]:
         """Parse a PDF into normalized QuestionDicts and populate self.last_metadata."""
+        import pymupdf
+
         path = validate_pdf_file(source, max_pages=max_pages)
         doc = pymupdf.open(str(path))
         try:
@@ -1661,6 +1665,9 @@ class PdfImporter(BaseImporter):
 
     def parse_single_page(self, pdf_path: str | Path, page_number: int, mode: str = "1col") -> list[QuestionDict]:
         """Re-parse a single page of a PDF using explicit '1col', '2col', or 'ocr' mode."""
+        import pymupdf
+        from PIL import Image
+
         path = validate_pdf_file(pdf_path)
         doc = pymupdf.open(str(path))
         try:
@@ -1690,6 +1697,10 @@ class PdfImporter(BaseImporter):
         pdf_path: str | Path, expected_count: int | None = None
     ) -> list[dict[str, Any]]:
         """Parse an Answer Key PDF into ordered entries preserving order and gaps."""
+        import pymupdf
+        import pytesseract
+        from PIL import Image
+
         path = validate_pdf_file(pdf_path)
         doc = pymupdf.open(str(path))
         full_lines: list[str] = []
@@ -1742,6 +1753,10 @@ class PdfImporter(BaseImporter):
         pdf_path: str | Path, upload_dir: str | Path | None = None, job_id: str | None = None, user_id: int | None = None
     ) -> dict[str, Any]:
         """Parse a Solutions PDF (supports Format V1 and B6 guarded solution splitting)."""
+        import pymupdf
+        import pytesseract
+        from PIL import Image
+
         path = validate_pdf_file(pdf_path)
         job = job_id or f"sol_{uuid.uuid4().hex[:10]}"
         rel_prefix = f"{user_id}/{job}" if user_id is not None else job

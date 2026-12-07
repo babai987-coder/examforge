@@ -74,6 +74,16 @@ const api = {
           err.code = data.code || null;
           throw err;
         }
+        if (
+          method !== "GET" &&
+          !isAutosave &&
+          typeof store !== "undefined" &&
+          store.user?.id &&
+          typeof localDb !== "undefined" &&
+          typeof localDb.clearSwrCache === "function"
+        ) {
+          localDb.clearSwrCache(store.user.id).catch(() => {});
+        }
         return data;
       } catch (err) {
         if (timer) clearTimeout(timer);
@@ -175,17 +185,28 @@ function sanitizeText(str) {
 }
 
 function renderMathIn(el) {
-  if (!el || typeof window.renderMathInElement !== "function") return;
-  try {
-    window.renderMathInElement(el, {
-      delimiters: [
-        { left: "$$", right: "$$", display: true },
-        { left: "$", right: "$", display: false },
-        { left: "\\(", right: "\\)", display: false },
-        { left: "\\[", right: "\\]", display: true },
-      ],
-      throwOnError: false,
-    });
-  } catch (_) {}
+  if (!el) return;
+  const run = () => {
+    if (typeof window.renderMathInElement !== "function") return;
+    try {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true },
+        ],
+        throwOnError: false,
+      });
+    } catch (_) {}
+  };
+  if (typeof window.renderMathInElement === "function") {
+    run();
+    return;
+  }
+  const txt = el.textContent || "";
+  if (/\$\$|\\\(|\\\[|\$[^\s$][^$]*\$/.test(txt) && window.EfVendor?.ensureKatex) {
+    window.EfVendor.ensureKatex().then(run).catch(() => {});
+  }
 }
 

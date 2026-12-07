@@ -325,7 +325,21 @@ const ErrorNotebookView = {
     const unresolvedCount = computed(() => errors.value.filter((e) => e.status !== "Mastered").length);
 
     async function loadErrors() {
-      loading.value = true;
+      const uid = store.user?.id;
+      const isDefaultFilter = !filterSubject.value && !filterTag.value && !filterStatus.value &&
+        !filterTopicPath.value.trim() && !filterQTag.value.trim() && !String(filterYear.value || "").trim() &&
+        !filterSource.value.trim() && !searchText.value.trim() && !dueTodayOnly.value;
+      const cacheKey = `errors:default:${activeType.value}`;
+      let usedSwr = false;
+      if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
+        const cached = await localDb.getSwrCache(uid, cacheKey);
+        if (cached && Array.isArray(cached.errors)) {
+          errors.value = cached.errors;
+          loading.value = false;
+          usedSwr = true;
+        }
+      }
+      if (!usedSwr) loading.value = true;
       try {
         const params = new URLSearchParams({ type: activeType.value });
         if (filterSubject.value) params.set("subject", filterSubject.value);
@@ -341,10 +355,13 @@ const ErrorNotebookView = {
         const res = await api.get(`/api/errors?${params.toString()}`);
         errors.value = res.errors || [];
         loading.value = false;
+        if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
+          localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
+        }
         await nextTick();
         renderMathIn(errListRef.value);
       } catch (err) {
-        store.toast(err.message, "error");
+        if (!usedSwr) store.toast(err.message, "error");
         loading.value = false;
       }
     }
@@ -411,4 +428,5 @@ const ErrorNotebookView = {
     };
   },
 };
+if (typeof window !== "undefined") window.ErrorNotebookView = ErrorNotebookView;
 
