@@ -3,13 +3,25 @@
 const HelpView = {
   template: `
     <div>
-      <div class="mb-4">
-        <h1 class="h2 mb-1">How to Use ExamForge</h1>
-        <p class="text-muted mb-0">A simple 4-step guide to turning any question PDF into a timed mock test.</p>
+      <ef-page-header
+        title="How to Use ExamForge"
+        description="A calm 4-step guide from PDF or Markdown upload to mastering every mistake."
+        help-tip="Use the search bar below to jump straight to Format V1.1/V1.2, My Arena, or Notes -> PDF tips."
+      />
+
+      <div class="mb-3">
+        <label for="helpSearchInput" class="visually-hidden">Search help topics</label>
+        <input
+          id="helpSearchInput"
+          type="search"
+          v-model.trim="helpQuery"
+          class="form-control ef-touch-target"
+          placeholder="Search help topics (e.g. LaTeX, My Arena, Notes, Format V1.1)..."
+        />
       </div>
 
-      <div class="row g-3">
-        <div class="col-md-6">
+      <div class="row g-3" v-if="matchesHelp('upload pdf take test timed mock solutions answers errors mistakes retry')">
+        <div class="col-md-6" v-if="matchesHelp('upload pdf take test markdown 1 hour 2 hour 3 hour')">
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">1</span>
@@ -21,7 +33,7 @@ const HelpView = {
           </div>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-md-6" v-if="matchesHelp('take timed test timer review autosave')">
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">2</span>
@@ -33,7 +45,7 @@ const HelpView = {
           </div>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-md-6" v-if="matchesHelp('check answers solutions key pdf manual grid')">
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">3</span>
@@ -45,20 +57,20 @@ const HelpView = {
           </div>
         </div>
 
-        <div class="col-md-6">
+        <div class="col-md-6" v-if="matchesHelp('master mistakes error analysis retry mode spaced repetition')">
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">4</span>
               <h2 class="h5 mb-0">Master Your Mistakes</h2>
             </div>
             <p class="small text-muted mb-0">
-              Every wrong or skipped question goes automatically into <strong>Error Analysis</strong>. Tag why you missed it, use <strong>Retry Mode</strong> to practice only your mistakes, or export a clean printable PDF.
+              Every wrong or skipped question goes automatically into <strong>Error Analysis</strong>. Tag why you missed it, use <strong>Practice mistakes (Retry Mode)</strong>, or export a clean printable PDF.
             </p>
           </div>
         </div>
       </div>
 
-      <div class="ef-card mt-4" id="formatTemplateHelpCard">
+      <div class="ef-card mt-4" id="formatTemplateHelpCard" v-if="matchesHelp('structured pdf template ai prompt format v1.1 v1.2 mcq msq tita numerical')">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
           <div>
             <h2 class="h5 mb-1"><i class="bi bi-file-earmark-richtext me-2" aria-hidden="true"></i>Structured PDF Template &amp; AI Prompt (Format V1.1)</h2>
@@ -99,7 +111,7 @@ const HelpView = {
         </div>
       </div>
 
-      <div class="ef-card mt-4" id="notesPdfHelpCard">
+      <div class="ef-card mt-4" id="notesPdfHelpCard" v-if="matchesHelp('notes pdf markdown katex mermaid callouts drafts')">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
           <div>
             <h2 class="h5 mb-1"><i class="bi bi-file-earmark-pdf me-2 text-danger" aria-hidden="true"></i>Notes -&gt; PDF Studio</h2>
@@ -122,6 +134,13 @@ const HelpView = {
   setup() {
     const { ref } = Vue;
     const copying = ref(false);
+    const helpQuery = ref("");
+
+    function matchesHelp(keywords) {
+      const q = (helpQuery.value || "").toLowerCase().trim();
+      if (!q) return true;
+      return String(keywords || "").toLowerCase().includes(q);
+    }
 
     async function copyAiPrompt() {
       copying.value = true;
@@ -140,7 +159,7 @@ const HelpView = {
       }
     }
 
-    return { copying, copyAiPrompt };
+    return { copying, copyAiPrompt, helpQuery, matchesHelp };
   },
 };
 if (typeof window !== "undefined") window.HelpView = HelpView;

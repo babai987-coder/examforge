@@ -3,21 +3,20 @@
 const DashboardView = {
   template: `
     <div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-          <h1 class="h2 mb-1">Dashboard &amp; Performance</h1>
-          <p class="text-muted mb-0">Track your mock-test scores, pacing, and daily study streak.</p>
-        </div>
-        <div class="btn-group" role="group" aria-label="Filter by exam duration">
-          <button
-            v-for="opt in [{k:'all', l:'All'}, {k:'1h', l:'1 Hour'}, {k:'2h', l:'2 Hour'}, {k:'3h', l:'3 Hour'}]"
-            :key="opt.k"
-            class="btn btn-sm"
-            :class="filterType === opt.k ? 'btn-ef-primary' : 'btn-outline-secondary'"
-            @click="setFilter(opt.k)"
-          >{{ opt.l }}</button>
-        </div>
-      </div>
+      <ef-page-header
+        title="Your Study Dashboard"
+        description="Track your mock-test scores, pacing, and daily study streak."
+        help-tip="Switch duration filters (1 Hour / 2 Hour / 3 Hour) to compare test formats, or open My Arena for daily planning."
+      >
+        <template #actions>
+          <ef-segmented
+            :options="filterOptions"
+            :model-value="filterType"
+            aria-label="Filter by exam duration"
+            @update:modelValue="setFilter"
+          />
+        </template>
+      </ef-page-header>
 
       <!-- Admin-Only Hosting & Backups Card (Top of Dashboard) -->
       <section
@@ -202,6 +201,29 @@ const DashboardView = {
         </div>
       </section>
 
+      <!-- First-Run 4-Step Checklist Card (auto-ticked from real state) -->
+      <section v-if="showChecklist" id="dashboardChecklistCard" class="ef-card mb-4" aria-label="Getting started checklist">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <div>
+            <h2 class="ef-h3 mb-0">Start in 4 calm steps ({{ checklistDoneCount }}/4 done)</h2>
+            <p class="ef-text-secondary mb-0">Your first loop from paper upload to mastery tracking.</p>
+          </div>
+          <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="hideChecklist">Hide guide</button>
+        </div>
+        <div class="row g-2">
+          <div v-for="step in checklistSteps" :key="step.id" class="col-12 col-sm-6 col-xl-3">
+            <router-link
+              :to="step.to"
+              class="d-flex align-items-center gap-2 p-2 rounded-3 border text-decoration-none h-100"
+              :style="step.done ? 'background: var(--ef-success-soft); border-color: var(--ef-success); color: var(--ef-text);' : 'background: var(--ef-bg-raised); color: var(--ef-text);'"
+            >
+              <i class="bi fs-5" :class="step.done ? 'bi-check-circle-fill text-success' : 'bi-circle text-muted'" aria-hidden="true"></i>
+              <span class="small fw-semibold">{{ step.label }}</span>
+            </router-link>
+          </div>
+        </div>
+      </section>
+
       <!-- Loading Skeleton -->
       <div v-if="loading" class="row g-3 mb-4">
         <div class="col-6 col-md-4 col-xl-2" v-for="i in 5" :key="i">
@@ -214,35 +236,35 @@ const DashboardView = {
         <div class="row g-3 mb-4">
           <div class="col-6 col-md-4 col-xl">
             <div class="ef-card h-100">
-              <div class="text-muted small mb-1"><i class="bi bi-journal-check me-1"></i>Tests Taken</div>
-              <div class="fs-3 fw-bold ef-heading">{{ summary.hero.tests_taken }}</div>
+              <div class="ef-text-secondary mb-1"><i class="bi bi-journal-check me-1" aria-hidden="true"></i>Tests Taken</div>
+              <div class="fs-3 fw-bold ef-heading ef-tabular">{{ summary.hero.tests_taken }}</div>
             </div>
           </div>
           <div class="col-6 col-md-4 col-xl">
             <div class="ef-card h-100">
-              <div class="text-muted small mb-1"><i class="bi bi-graph-up-arrow me-1"></i>Avg Score</div>
-              <div class="fs-3 fw-bold ef-heading">{{ summary.hero.avg_score_pct }}%</div>
+              <div class="ef-text-secondary mb-1"><i class="bi bi-graph-up-arrow me-1" aria-hidden="true"></i>Avg Score</div>
+              <div class="fs-3 fw-bold ef-heading ef-tabular">{{ summary.hero.avg_score_pct }}%</div>
             </div>
           </div>
           <div class="col-6 col-md-4 col-xl">
             <div class="ef-card h-100">
-              <div class="text-muted small mb-1"><i class="bi bi-bullseye me-1"></i>Accuracy</div>
-              <div class="fs-3 fw-bold ef-heading">{{ summary.hero.accuracy_pct }}%</div>
+              <div class="ef-text-secondary mb-1"><i class="bi bi-bullseye me-1" aria-hidden="true"></i>Accuracy</div>
+              <div class="fs-3 fw-bold ef-heading ef-tabular">{{ summary.hero.accuracy_pct }}%</div>
             </div>
           </div>
           <div class="col-6 col-md-6 col-xl">
             <div class="ef-card h-100">
-              <div class="text-muted small mb-1"><i class="bi bi-clock-history me-1"></i>Study Time</div>
-              <div class="fs-3 fw-bold ef-heading">{{ formatDuration(summary.hero.total_study_time_sec) }}</div>
+              <div class="ef-text-secondary mb-1"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Study Time</div>
+              <div class="fs-3 fw-bold ef-heading ef-tabular">{{ formatDuration(summary.hero.total_study_time_sec) }}</div>
             </div>
           </div>
           <div class="col-12 col-md-6 col-xl">
             <div class="ef-card h-100">
               <div class="d-flex justify-content-between align-items-center mb-1">
-                <span class="text-muted small"><i class="bi bi-fire text-warning me-1"></i>Streak &amp; Goal</span>
-                <span class="badge ef-badge-accent">{{ summary.hero.streak_days }}d streak</span>
+                <span class="ef-text-secondary"><i class="bi bi-fire text-warning me-1" aria-hidden="true"></i>Streak &amp; Goal</span>
+                <span class="badge ef-badge-accent ef-tabular">{{ summary.hero.streak_days }}d streak</span>
               </div>
-              <div class="small fw-semibold mb-1">{{ summary.hero.today_questions }} / {{ summary.hero.daily_goal_questions }} Qs today</div>
+              <div class="small fw-semibold ef-tabular mb-1">{{ summary.hero.today_questions }} / {{ summary.hero.daily_goal_questions }} Qs today</div>
               <div class="progress" style="height: 6px;">
                 <div class="progress-bar" :style="{ width: goalPct + '%', background: 'var(--ef-accent)' }"></div>
               </div>
@@ -269,25 +291,25 @@ const DashboardView = {
         <div class="row g-3 mb-4" v-if="summary.hero.tests_taken > 0">
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h2 class="h6 mb-3">Score Trend (%)</h2>
+              <h2 class="ef-h3 mb-3">Your score over time</h2>
               <div style="height: 240px;"><canvas ref="trendCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h2 class="h6 mb-3">Accuracy by Subject (%)</h2>
+              <h2 class="ef-h3 mb-3">Accuracy by subject</h2>
               <div style="height: 240px;"><canvas ref="subjectCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h2 class="h6 mb-3">Time per Question vs Ideal (sec)</h2>
+              <h2 class="ef-h3 mb-3">Pacing per question</h2>
               <div style="height: 220px;"><canvas ref="timeCanvas"></canvas></div>
             </div>
           </div>
           <div class="col-lg-6">
             <div class="ef-card h-100">
-              <h2 class="h6 mb-3">Response Breakdown</h2>
+              <h2 class="ef-h3 mb-3">How you answered</h2>
               <div style="height: 220px;"><canvas ref="donutCanvas"></canvas></div>
             </div>
           </div>
@@ -314,11 +336,14 @@ const DashboardView = {
         </div>
 
         <!-- Empty State if no tests taken -->
-        <div v-else class="ef-card text-center py-5 mb-4">
-          <i class="bi bi-bar-chart-line fs-1 text-muted d-block mb-2"></i>
-          <h2 class="h5">No Completed Tests Yet</h2>
-          <p class="text-muted mb-3">Take your first mock test to see score trends, subject accuracy, and pacing insights.</p>
-          <router-link to="/take-test" class="btn btn-ef-primary">Go to Take Test</router-link>
+        <div v-else class="ef-card mb-4">
+          <ef-empty-state
+            kind="exams"
+            title="No completed tests yet"
+            description="Take your first mock test to unlock score trends, subject accuracy, and pacing insights."
+            primary-label="Go to Take Test"
+            @primary="$router.push('/take-test')"
+          />
         </div>
 
         <!-- Study Activity Heatmap + Recent Attempts -->
@@ -529,6 +554,15 @@ const DashboardView = {
   setup() {
     const { ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
     const filterType = ref("all");
+    const filterOptions = [
+      { id: "all", label: "All" },
+      { id: "1h", label: "1 Hour" },
+      { id: "2h", label: "2 Hour" },
+      { id: "3h", label: "3 Hour" },
+    ];
+    const checklistHidden = ref((() => {
+      try { return localStorage.getItem("ef_dash_checklist_hidden") === "1"; } catch (_) { return false; }
+    })());
     const loading = ref(true);
     const summary = ref(null);
     const deepAnalysis = ref(null);
@@ -538,6 +572,25 @@ const DashboardView = {
     const extendedModalDate = ref("");
     const weakestFirst = ref(false);
     const expandedTopics = reactive({});
+
+    const checklistSteps = computed(() => {
+      const hero = summary.value?.hero || {};
+      const testsTaken = Number(hero.tests_taken || 0);
+      const recentLen = (summary.value?.recent_attempts || []).length;
+      const arenaTot = Number(store.arenaSummary?.today_total || 0) + Number(store.arenaSummary?.today_done || 0);
+      return [
+        { id: "upload", label: "1. Upload a paper", to: "/take-test", done: testsTaken > 0 || recentLen > 0 || Boolean(summary.value?.resume_attempt) },
+        { id: "test", label: "2. Take a test", to: "/take-test", done: testsTaken > 0 },
+        { id: "errors", label: "3. Review mistakes", to: "/errors", done: testsTaken > 0 },
+        { id: "arena", label: "4. Plan in My Arena", to: "/arena", done: arenaTot > 0 || Number(store.arenaSummary?.streak || 0) > 0 },
+      ];
+    });
+    const checklistDoneCount = computed(() => checklistSteps.value.filter((s) => s.done).length);
+    const showChecklist = computed(() => Boolean(summary.value && !checklistHidden.value && checklistDoneCount.value < 4));
+    function hideChecklist() {
+      checklistHidden.value = true;
+      try { localStorage.setItem("ef_dash_checklist_hidden", "1"); } catch (_) {}
+    }
 
     function toggleTopicBranch(path) {
       expandedTopics[path] = !expandedTopics[path];
@@ -879,6 +932,11 @@ const DashboardView = {
     return {
       store,
       filterType,
+      filterOptions,
+      checklistSteps,
+      checklistDoneCount,
+      showChecklist,
+      hideChecklist,
       loading,
       summary,
       deepAnalysis,

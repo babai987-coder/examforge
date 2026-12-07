@@ -3,27 +3,27 @@
 const SettingsView = {
   template: `
     <div>
-      <div class="mb-4">
-        <h1 class="h2 mb-1">Settings &amp; Data</h1>
-        <p class="text-muted mb-0">Customize your study environment, view storage usage, and manage local backups.</p>
-      </div>
+      <ef-page-header
+        title="Settings & Data"
+        description="Customize your study theme, scoring defaults, device storage, and local backups."
+        help-tip="Theme, accent, and scoring preferences sync with your account, while offline images and backups stay privately on this device."
+      />
 
       <div class="row g-4">
-        <div class="col-lg-7">
-          <div class="ef-card">
-            <h2 class="h5 mb-3">Preferences</h2>
+        <div class="col-lg-7 d-flex flex-column gap-3">
+          <ef-section-card title="Appearance & Environment" description="Choose your glare-free theme, accent palette, and local timezone.">
             <div class="row g-3">
-              <div class="col-md-6">
+              <div class="col-md-4">
                 <label for="setTheme" class="form-label small fw-semibold">Theme</label>
-                <select id="setTheme" class="form-select" v-model="form.theme" @change="store.setTheme(form.theme)">
+                <select id="setTheme" class="form-select ef-touch-target" v-model="form.theme" @change="store.setTheme(form.theme)">
                   <option value="system">System Preference</option>
                   <option value="light">Light Mode</option>
                   <option value="dark">Low-Glare Dark Mode</option>
                 </select>
               </div>
-              <div class="col-md-6">
+              <div class="col-md-4">
                 <label for="setAccent" class="form-label small fw-semibold">Accent Palette</label>
-                <select id="setAccent" class="form-select" v-model="form.accent" @change="store.setAccent(form.accent)">
+                <select id="setAccent" class="form-select ef-touch-target" v-model="form.accent" @change="store.setAccent(form.accent)">
                   <option value="indigo">Indigo</option>
                   <option value="emerald">Emerald</option>
                   <option value="purple">Purple</option>
@@ -31,74 +31,80 @@ const SettingsView = {
                 </select>
               </div>
               <div class="col-md-4">
-                <label for="setMarksPos" class="form-label small fw-semibold">Default Marks (+)</label>
-                <input id="setMarksPos" type="number" step="0.5" class="form-control" v-model="form.marks_correct" />
-              </div>
-              <div class="col-md-4">
-                <label for="setMarksNeg" class="form-label small fw-semibold">Default Negative (-)</label>
-                <input id="setMarksNeg" type="number" step="0.25" class="form-control" v-model="form.marks_negative" />
-              </div>
-              <div class="col-md-4">
-                <label for="setDailyGoal" class="form-label small fw-semibold">Daily Goal (Questions)</label>
-                <input id="setDailyGoal" type="number" class="form-control" v-model="form.daily_goal_questions" />
-              </div>
-              <div class="col-md-6">
-                <label for="setSubmitUnlock" class="form-label small fw-semibold">Default Submit Unlock Window (min)</label>
-                <input id="setSubmitUnlock" type="number" min="0" max="600" class="form-control" v-model="form.default_submit_unlock_minutes" />
-                <div class="form-text">Minutes before timer end when Submit unlocks (0 = always unlocked).</div>
-              </div>
-              <div class="col-md-6">
                 <label for="setTimezone" class="form-label small fw-semibold">Timezone</label>
-                <select id="setTimezone" class="form-select" v-model="form.timezone">
+                <select id="setTimezone" class="form-select ef-touch-target" v-model="form.timezone">
                   <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
                 </select>
               </div>
-              <div class="col-12">
-                <div class="p-2 rounded border bg-body-tertiary">
-                  <div class="small fw-semibold mb-2">Default Marks by Question Type (Optional)</div>
-                  <div class="row g-2 align-items-center small">
-                    <div class="col-6 col-md-3">
-                      <label for="setTitaPos" class="form-label mb-1">TITA (+)</label>
-                      <input id="setTitaPos" type="number" step="0.5" min="0" class="form-control form-control-sm" v-model="typeMarks.tita.correct" placeholder="Default" />
-                    </div>
-                    <div class="col-6 col-md-3">
-                      <label for="setTitaNeg" class="form-label mb-1">TITA (-)</label>
-                      <input id="setTitaNeg" type="number" step="0.25" min="0" class="form-control form-control-sm" v-model="typeMarks.tita.negative" placeholder="0" />
-                    </div>
-                    <div class="col-6 col-md-3">
-                      <label for="setFillPos" class="form-label mb-1">Fill Blank (+)</label>
-                      <input id="setFillPos" type="number" step="0.5" min="0" class="form-control form-control-sm" v-model="typeMarks.fill_blank.correct" placeholder="Default" />
-                    </div>
-                    <div class="col-6 col-md-3">
-                      <label for="setFillNeg" class="form-label mb-1">Fill Blank (-)</label>
-                      <input id="setFillNeg" type="number" step="0.25" min="0" class="form-control form-control-sm" v-model="typeMarks.fill_blank.negative" placeholder="0" />
-                    </div>
-                  </div>
+            </div>
+          </ef-section-card>
+
+          <ef-section-card title="Scoring & Goal Defaults" description="Default marking scheme and daily question goal for new papers.">
+            <div class="row g-3">
+              <div class="col-md-4">
+                <label for="setMarksPos" class="form-label small fw-semibold">Default Marks (+)</label>
+                <input id="setMarksPos" type="number" step="0.5" class="form-control ef-touch-target" v-model="form.marks_correct" />
+              </div>
+              <div class="col-md-4">
+                <label for="setMarksNeg" class="form-label small fw-semibold">Default Negative (-)</label>
+                <input id="setMarksNeg" type="number" step="0.25" class="form-control ef-touch-target" v-model="form.marks_negative" />
+              </div>
+              <div class="col-md-4">
+                <label for="setDailyGoal" class="form-label small fw-semibold">Daily Goal (Questions)</label>
+                <input id="setDailyGoal" type="number" class="form-control ef-touch-target" v-model="form.daily_goal_questions" />
+              </div>
+              <div class="col-md-6">
+                <label for="setSubmitUnlock" class="form-label small fw-semibold">Default Submit Unlock Window (min)</label>
+                <input id="setSubmitUnlock" type="number" min="0" max="600" class="form-control ef-touch-target" v-model="form.default_submit_unlock_minutes" />
+                <div class="form-text">Minutes before timer end when Submit unlocks (0 = always unlocked).</div>
+              </div>
+            </div>
+          </ef-section-card>
+
+          <ef-section-card title="Per-Type Marks & Study Options" description="Optional overrides for typed questions plus audio & shuffling.">
+            <div class="p-3 rounded-3 border bg-body-tertiary mb-3">
+              <div class="small fw-semibold mb-2">Default Marks by Question Type (Optional)</div>
+              <div class="row g-2 align-items-center small">
+                <div class="col-6 col-md-3">
+                  <label for="setTitaPos" class="form-label mb-1">TITA (+)</label>
+                  <input id="setTitaPos" type="number" step="0.5" min="0" class="form-control form-control-sm ef-touch-target" v-model="typeMarks.tita.correct" placeholder="Default" />
+                </div>
+                <div class="col-6 col-md-3">
+                  <label for="setTitaNeg" class="form-label mb-1">TITA (-)</label>
+                  <input id="setTitaNeg" type="number" step="0.25" min="0" class="form-control form-control-sm ef-touch-target" v-model="typeMarks.tita.negative" placeholder="0" />
+                </div>
+                <div class="col-6 col-md-3">
+                  <label for="setFillPos" class="form-label mb-1">Fill Blank (+)</label>
+                  <input id="setFillPos" type="number" step="0.5" min="0" class="form-control form-control-sm ef-touch-target" v-model="typeMarks.fill_blank.correct" placeholder="Default" />
+                </div>
+                <div class="col-6 col-md-3">
+                  <label for="setFillNeg" class="form-label mb-1">Fill Blank (-)</label>
+                  <input id="setFillNeg" type="number" step="0.25" min="0" class="form-control form-control-sm ef-touch-target" v-model="typeMarks.fill_blank.negative" placeholder="0" />
                 </div>
               </div>
-              <div class="col-12 d-flex flex-wrap gap-4 pt-2">
-                <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="sndSwitch" v-model="timerSoundBool" />
-                  <label class="form-check-label" for="sndSwitch">Timer Sound</label>
-                </div>
-                <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="shufQSet" v-model="shuffleQBool" />
-                  <label class="form-check-label" for="shufQSet">Shuffle Questions by Default</label>
-                </div>
-                <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="shufOSet" v-model="shuffleOBool" />
-                  <label class="form-check-label" for="shufOSet">Shuffle Options by Default</label>
-                </div>
-                <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="partialBlanksSet" v-model="partialBlanksBool" />
-                  <label class="form-check-label" for="partialBlanksSet">Award Partial Marks on Multi-Blank Questions</label>
-                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-4 pt-1">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="sndSwitch" v-model="timerSoundBool" />
+                <label class="form-check-label" for="sndSwitch">Timer Sound</label>
+              </div>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="shufQSet" v-model="shuffleQBool" />
+                <label class="form-check-label" for="shufQSet">Shuffle Questions by Default</label>
+              </div>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="shufOSet" v-model="shuffleOBool" />
+                <label class="form-check-label" for="shufOSet">Shuffle Options by Default</label>
+              </div>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="partialBlanksSet" v-model="partialBlanksBool" />
+                <label class="form-check-label" for="partialBlanksSet">Award Partial Marks on Multi-Blank Questions</label>
               </div>
             </div>
             <div class="mt-4">
-              <button class="btn btn-ef-primary" @click="saveSettings">Save Settings</button>
+              <button type="button" class="btn btn-ef-primary ef-touch-target" @click="saveSettings">Save Settings</button>
             </div>
-          </div>
+          </ef-section-card>
 
           <!-- Device Storage Card (IndexedDB) -->
           <div id="deviceStorageCard" class="ef-card mt-4" v-if="store.user">

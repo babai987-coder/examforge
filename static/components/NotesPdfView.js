@@ -9,10 +9,26 @@ const NotesPdfView = (function () {
     <header class="ef-notes-topbar ef-card p-2 p-md-3">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
         <div class="d-flex align-items-center gap-2 flex-wrap">
-          <h1 class="h5 mb-0 fw-bold d-flex align-items-center gap-2">
-            <i class="bi bi-file-earmark-pdf text-danger" aria-hidden="true"></i>
-            <span>Notes -&gt; PDF</span>
-          </h1>
+            <h1 class="h5 mb-0 fw-bold d-flex align-items-center gap-2">
+              <i class="bi bi-file-earmark-pdf text-danger" aria-hidden="true"></i>
+              <span>Notes -&gt; PDF</span>
+            </h1>
+            <div class="position-relative d-inline-block">
+              <button
+                type="button"
+                class="btn btn-sm ef-ghost-btn px-2"
+                :aria-expanded="helpTipOpen ? 'true' : 'false'"
+                aria-label="How Notes -> PDF works"
+                title="How Notes -> PDF works"
+                @click="helpTipOpen = !helpTipOpen"
+              ><i class="bi bi-question-circle" aria-hidden="true"></i></button>
+              <div v-if="helpTipOpen" class="ef-popover-card shadow-sm p-3" role="status">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <p class="small mb-0">Write or paste Markdown + KaTeX, pick a paper palette &amp; column layout, and click Export PDF to print cleanly.</p>
+                  <button type="button" class="btn-close" aria-label="Close help tip" @click="helpTipOpen = false"></button>
+                </div>
+              </div>
+            </div>
           <span
             id="notesPdfNameBadge"
             class="badge bg-primary-subtle text-primary-emphasis border fw-semibold text-truncate ef-notes-pdf-badge"
@@ -218,10 +234,10 @@ const NotesPdfView = (function () {
             <i class="bi bi-sliders2 me-1" aria-hidden="true"></i>Page Setup
           </button>
 
-          <button type="button" class="btn btn-primary btn-sm" @click="renderNow(true)" id="notesRenderBtn">
+          <button type="button" class="btn btn-outline-primary btn-sm" @click="renderNow(true)" id="notesRenderBtn">
             <i class="bi bi-lightning-charge me-1" aria-hidden="true"></i>Render
           </button>
-          <button type="button" class="btn btn-success btn-sm fw-semibold" @click="exportPdf" id="notesExportPdfBtn">
+          <button type="button" class="btn btn-ef-primary btn-sm fw-semibold" @click="exportPdf" id="notesExportPdfBtn">
             <i class="bi bi-printer me-1" aria-hidden="true"></i>Export PDF
           </button>
           <button
@@ -237,86 +253,85 @@ const NotesPdfView = (function () {
         </div>
       </div>
 
-      <!-- Page Setup Drawer -->
-      <section
-        v-if="pageSetupOpen"
-        id="notesPageSetupPanel"
-        class="mt-2 pt-2 border-top"
-        aria-label="PDF Page Setup"
-      >
-        <div class="row g-2 align-items-end">
-          <div class="col-6 col-md-2">
-            <label for="psPaperSize" class="form-label small mb-1">Paper size</label>
-            <select id="psPaperSize" class="form-select form-select-sm" v-model="settings.printSettings.paperSize" @change="persistSettings">
-              <option value="A4">A4</option>
-              <option value="Letter">Letter</option>
-            </select>
+      <!-- Page Setup Slide-over Sheet -->
+      <ef-sheet :open="pageSetupOpen" title="PDF Page Setup" subtitle="Choose paper size, margins, typography, and optional headers or table of contents." @close="pageSetupOpen = false">
+        <section id="notesPageSetupPanel" aria-label="PDF Page Setup">
+          <div class="row g-3">
+            <div class="col-6">
+              <label for="psPaperSize" class="form-label small fw-semibold mb-1">Paper size</label>
+              <select id="psPaperSize" class="form-select ef-touch-target" v-model="settings.printSettings.paperSize" @change="persistSettings">
+                <option value="A4">A4</option>
+                <option value="Letter">Letter</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="psOrientation" class="form-label small fw-semibold mb-1">Orientation</label>
+              <select id="psOrientation" class="form-select ef-touch-target" v-model="settings.printSettings.orientation" @change="persistSettings">
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="psMargins" class="form-label small fw-semibold mb-1">Margins</label>
+              <select id="psMargins" class="form-select ef-touch-target" v-model.number="settings.printSettings.marginMm" @change="persistSettings">
+                <option :value="8">8 mm (Tight)</option>
+                <option :value="12">12 mm (Standard)</option>
+                <option :value="18">18 mm (Wide)</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="psCodeTheme" class="form-label small fw-semibold mb-1">Print code theme</label>
+              <select id="psCodeTheme" class="form-select ef-touch-target" v-model="settings.printSettings.printCodeTheme" @change="persistSettings">
+                <option value="dark">Dark code cards</option>
+                <option value="light">Light code cards</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="psBaseFont" class="form-label small fw-semibold mb-1">Base font</label>
+              <select id="psBaseFont" class="form-select ef-touch-target" v-model="settings.printSettings.baseFont" @change="persistSettings">
+                <option value="inter">Inter (Sans)</option>
+                <option value="outfit">Outfit</option>
+                <option value="serif">Serif (Academic)</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="psHeaderText" class="form-label small fw-semibold mb-1">Optional header</label>
+              <input
+                id="psHeaderText"
+                type="text"
+                class="form-control ef-touch-target"
+                placeholder="Empty by default"
+                maxlength="120"
+                v-model="settings.printSettings.headerText"
+                @change="persistSettings"
+              />
+            </div>
           </div>
-          <div class="col-6 col-md-2">
-            <label for="psOrientation" class="form-label small mb-1">Orientation</label>
-            <select id="psOrientation" class="form-select form-select-sm" v-model="settings.printSettings.orientation" @change="persistSettings">
-              <option value="portrait">Portrait</option>
-              <option value="landscape">Landscape</option>
-            </select>
+          <div class="d-flex flex-column gap-2 mt-3 pt-3 border-top small">
+            <label class="form-check form-check-label d-flex align-items-center gap-2 mb-0">
+              <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.showFooter" @change="persistSettings" id="psShowFooter" />
+              <span>Page X of Y footer (Chrome/Edge @page margin)</span>
+            </label>
+            <label class="form-check form-check-label d-flex align-items-center gap-2 mb-0">
+              <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.includeToc" @change="persistSettings" id="psIncludeToc" />
+              <span>Include Table of Contents (h1–h3)</span>
+            </label>
+            <label class="form-check form-check-label d-flex align-items-center gap-2 mb-0">
+              <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.includeTitleBlock" @change="persistSettings" id="psIncludeTitleBlock" />
+              <span>Include title block</span>
+            </label>
+            <label class="form-check form-check-label d-flex align-items-center gap-2 mb-0">
+              <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.printBackgrounds" @change="persistSettings" id="psPrintBackgrounds" />
+              <span>Print backgrounds &amp; callout tints</span>
+            </label>
           </div>
-          <div class="col-6 col-md-2">
-            <label for="psMargins" class="form-label small mb-1">Margins</label>
-            <select id="psMargins" class="form-select form-select-sm" v-model.number="settings.printSettings.marginMm" @change="persistSettings">
-              <option :value="8">8 mm (Tight)</option>
-              <option :value="12">12 mm (Standard)</option>
-              <option :value="18">18 mm (Wide)</option>
-            </select>
+          <div class="mt-3 pt-2 border-top">
+            <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="openPrintInNewTab" id="notesOpenPrintTabTextBtn">
+              <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Open print view in a new tab
+            </button>
           </div>
-          <div class="col-6 col-md-2">
-            <label for="psCodeTheme" class="form-label small mb-1">Print code theme</label>
-            <select id="psCodeTheme" class="form-select form-select-sm" v-model="settings.printSettings.printCodeTheme" @change="persistSettings">
-              <option value="dark">Dark code cards</option>
-              <option value="light">Light code cards</option>
-            </select>
-          </div>
-          <div class="col-6 col-md-2">
-            <label for="psBaseFont" class="form-label small mb-1">Base font</label>
-            <select id="psBaseFont" class="form-select form-select-sm" v-model="settings.printSettings.baseFont" @change="persistSettings">
-              <option value="inter">Inter (Sans)</option>
-              <option value="outfit">Outfit</option>
-              <option value="serif">Serif (Academic)</option>
-            </select>
-          </div>
-          <div class="col-6 col-md-2">
-            <label for="psHeaderText" class="form-label small mb-1">Optional header</label>
-            <input
-              id="psHeaderText"
-              type="text"
-              class="form-control form-control-sm"
-              placeholder="Empty by default"
-              maxlength="120"
-              v-model="settings.printSettings.headerText"
-              @change="persistSettings"
-            />
-          </div>
-        </div>
-        <div class="d-flex flex-wrap align-items-center gap-3 mt-2 pt-1 small">
-          <label class="form-check form-check-label d-flex align-items-center gap-1 mb-0">
-            <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.showFooter" @change="persistSettings" id="psShowFooter" />
-            <span>Page X of Y footer (Chrome/Edge @page margin)</span>
-          </label>
-          <label class="form-check form-check-label d-flex align-items-center gap-1 mb-0">
-            <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.includeToc" @change="persistSettings" id="psIncludeToc" />
-            <span>Include Table of Contents (h1–h3)</span>
-          </label>
-          <label class="form-check form-check-label d-flex align-items-center gap-1 mb-0">
-            <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.includeTitleBlock" @change="persistSettings" id="psIncludeTitleBlock" />
-            <span>Include title block</span>
-          </label>
-          <label class="form-check form-check-label d-flex align-items-center gap-1 mb-0">
-            <input type="checkbox" class="form-check-input mt-0" v-model="settings.printSettings.printBackgrounds" @change="persistSettings" id="psPrintBackgrounds" />
-            <span>Print backgrounds &amp; callout tints</span>
-          </label>
-          <button type="button" class="btn btn-link btn-sm p-0 ms-auto" @click="openPrintInNewTab" id="notesOpenPrintTabTextBtn">
-            Open print view in a new tab
-          </button>
-        </div>
-      </section>
+        </section>
+      </ef-sheet>
 
       <!-- Notices -->
       <div v-if="remoteImagesBlocked" class="alert alert-warning py-1 px-2 mt-2 mb-0 small d-flex align-items-center justify-content-between" role="alert" id="notesRemoteImageNotice">
@@ -600,6 +615,7 @@ const NotesPdfView = (function () {
       const remoteImagesBlocked = ref(false);
       const isDraggingFile = ref(false);
       const mobileTab = ref("edit");
+      const helpTipOpen = ref(false);
       const pageSetupOpen = ref(false);
       const cleanupPopoverOpen = ref(false);
       const backupMenuOpen = ref(false);
@@ -1550,6 +1566,7 @@ const NotesPdfView = (function () {
         remoteImagesBlocked,
         isDraggingFile,
         mobileTab,
+        helpTipOpen,
         pageSetupOpen,
         cleanupPopoverOpen,
         backupMenuOpen,

@@ -3,26 +3,32 @@
 const TakeTestView = {
   template: `
     <div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-          <h1 class="h2 mb-1">Take Test</h1>
-          <p class="text-muted mb-0">Upload a question PDF or paste Markdown, review the questions, and launch a timed mock.</p>
-        </div>
-        <div class="btn-group" role="group" aria-label="Exam duration type">
-          <button
-            v-for="t in examTypes"
-            :key="t.key"
-            class="btn"
-            :class="activeType === t.key ? 'btn-ef-primary' : 'btn-outline-secondary'"
-            @click="switchType(t.key)"
-          >
-            <i class="bi bi-stopwatch me-1"></i>{{ t.label }}
-          </button>
-        </div>
-      </div>
+      <ef-page-header
+        title="Take Test"
+        description="Upload a question paper PDF or Markdown and launch a timed mock."
+        help-tip="Pick a duration, drop a PDF or paste Markdown, fix any flagged questions, and hit Start Test."
+      >
+        <template #actions>
+          <ef-segmented
+            :options="examTypes.map((t) => ({ id: t.key, label: t.label, icon: 'bi-stopwatch' }))"
+            :model-value="activeType"
+            aria-label="Exam duration type"
+            @update:modelValue="switchType"
+          />
+        </template>
+      </ef-page-header>
 
       <!-- Review & Fix Split Screen -->
       <div v-if="reviewDraft" class="ef-card mb-4">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3 pb-2 border-bottom small" aria-label="Import workflow progress">
+          <span class="ef-chip ef-tone-success"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>1. Uploaded</span>
+          <i class="bi bi-chevron-right text-muted" aria-hidden="true"></i>
+          <span class="ef-chip" :class="reviewStage !== 'full' ? 'ef-tone-accent' : 'ef-tone-success'">
+            2. {{ reviewStage === 'triage' ? 'Triage Flagged' : reviewStage === 'align' ? 'Align Key' : 'Review Questions' }}
+          </span>
+          <i class="bi bi-chevron-right text-muted" aria-hidden="true"></i>
+          <span class="ef-chip" :class="reviewStage === 'full' ? 'ef-tone-accent' : 'ef-tone-neutral'">3. Publish Test</span>
+        </div>
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
           <div>
             <h2 class="h4 mb-0">
@@ -848,14 +854,16 @@ const TakeTestView = {
 
       <div v-if="loadingExams" class="row g-3">
         <div class="col-md-6 col-xl-4" v-for="i in 3" :key="i">
-          <div class="ef-card"><div class="ef-skeleton" style="height: 120px;"></div></div>
+          <div class="ef-card"><ef-skeleton :lines="3" height="22px" /></div>
         </div>
       </div>
 
-      <div v-else-if="exams.length === 0" class="ef-card text-center py-5">
-        <i class="bi bi-folder2-open fs-1 text-muted d-block mb-2"></i>
-        <h3 class="h5">No {{ activeTypeLabel }} Tests Yet</h3>
-        <p class="text-muted mb-0">Upload a PDF above to create your first {{ activeTypeLabel }} mock test.</p>
+      <div v-else-if="exams.length === 0" class="ef-card">
+        <ef-empty-state
+          kind="exams"
+          :title="'No ' + activeTypeLabel + ' tests yet'"
+          :description="'Upload a PDF above or paste Markdown to create your first ' + activeTypeLabel + ' mock test.'"
+        />
       </div>
 
       <div v-else class="row g-3">

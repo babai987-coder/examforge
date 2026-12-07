@@ -411,6 +411,8 @@ def test_notes_pdf_part3_isolated_print_and_pymupdf(tmp_path: Path):
             page.fill("#psHeaderText", "Custom Header Exam Notes")
             page.check("#psIncludeToc")
             page.check("#psIncludeTitleBlock")
+            page.get_by_role("button", name="Close panel").click()
+            page.wait_for_timeout(150)
 
             md_base = "\n".join(
                 [

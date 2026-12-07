@@ -2,9 +2,8 @@
 
 const ExamRunnerView = {
   template: `
-    <div v-if="loading" class="p-5 text-center">
-      <div class="spinner-border text-primary" role="status"></div>
-      <div class="mt-2 text-muted">Loading exam...</div>
+    <div v-if="loading" class="p-4">
+      <ef-skeleton :lines="5" height="24px" />
     </div>
 
     <div v-else-if="attempt && exam">
@@ -26,6 +25,22 @@ const ExamRunnerView = {
         </div>
 
         <div class="d-flex align-items-center gap-3">
+          <div class="position-relative d-inline-block">
+            <button
+              type="button"
+              class="btn btn-sm ef-icon-btn ef-touch-target"
+              aria-label="How this test runner works"
+              title="How this test runner works"
+              :aria-expanded="runnerHelpOpen ? 'true' : 'false'"
+              @click="runnerHelpOpen = !runnerHelpOpen"
+            ><i class="bi bi-question-circle" aria-hidden="true"></i></button>
+            <div v-if="runnerHelpOpen" class="ef-popover-card shadow-sm p-3 text-body" style="right: 0; left: auto;" role="status">
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <p class="small mb-0">Answers autosave every few seconds locally and on the server. Use N for next, M to mark, and the question palette to jump anytime.</p>
+                <button type="button" class="btn-close" aria-label="Close runner help" @click="runnerHelpOpen = false"></button>
+              </div>
+            </div>
+          </div>
           <span class="badge" :class="syncStatus === 'Saved' ? 'bg-success-subtle text-success' : 'bg-warning text-dark'">
             <i class="bi" :class="syncStatus === 'Saved' ? 'bi-cloud-check' : 'bi-wifi-off'"></i>
             {{ syncStatus }}
@@ -391,6 +406,7 @@ const ExamRunnerView = {
     const submitPulse = ref(false);
     const submitLiveAnnouncement = ref("");
     const isFullscreen = ref(false);
+    const runnerHelpOpen = ref(false);
     const syncStatus = ref("Saved");
     const lastSavedLabel = ref("Synced");
     const questionCardRef = ref(null);
@@ -1188,6 +1204,7 @@ const ExamRunnerView = {
       openSubmitConfirm,
       confirmSubmitNow,
       isFullscreen,
+      runnerHelpOpen,
       syncStatus,
       lastSavedLabel,
       questionCardRef,

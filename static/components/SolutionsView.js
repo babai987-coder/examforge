@@ -3,23 +3,28 @@
 const SolutionsView = {
   template: `
     <div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-          <h1 class="h2 mb-1">Answers &amp; Solutions</h1>
-          <p class="text-muted mb-0">Upload an answer key or solutions PDF, review your responses, and add study notes.</p>
-        </div>
-        <select aria-label="Select submitted test attempt" class="form-select form-select-sm" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
-          <option v-for="att in attempts" :key="att.id" :value="att.id">
-            {{ att.is_retry ? '[Retry] ' : '' }}{{ att.exam_title }} · {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }} ({{ att.exam_type }})
-          </option>
-        </select>
-      </div>
+      <ef-page-header
+        title="Answers & Solutions"
+        description="Upload an answer key or solutions PDF, review your responses, and add study notes."
+        help-tip="Upload an answer key PDF or fill the Manual Key Grid, inspect wrong/skipped items, or save self-review points for written answers."
+      >
+        <template #actions>
+          <select aria-label="Select submitted test attempt" class="form-select ef-touch-target" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
+            <option v-for="att in attempts" :key="att.id" :value="att.id">
+              {{ att.is_retry ? '[Retry] ' : '' }}{{ att.exam_title }} · {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }} ({{ att.exam_type }})
+            </option>
+          </select>
+        </template>
+      </ef-page-header>
 
-      <div v-if="attempts.length === 0" class="ef-card text-center py-5">
-        <i class="bi bi-check2-square fs-1 text-muted d-block mb-2"></i>
-        <h2 class="h5">No Submitted Attempts Yet</h2>
-        <p class="text-muted mb-3">Complete a mock test first, then return here to upload answer keys and review solutions.</p>
-        <router-link to="/take-test" class="btn btn-ef-primary">Take a Test</router-link>
+      <div v-if="attempts.length === 0" class="ef-card">
+        <ef-empty-state
+          kind="exams"
+          title="No submitted attempts yet"
+          description="Complete a mock test first, then return here to upload answer keys and review solutions."
+          primary-label="Take a Test"
+          @primary="$router.push('/take-test')"
+        />
       </div>
 
       <template v-else-if="detail">
@@ -74,14 +79,12 @@ const SolutionsView = {
         </div>
 
         <!-- Filters -->
-        <div class="d-flex flex-wrap gap-2 mb-3">
-          <button
-            v-for="f in ['All', 'Wrong', 'Skipped', 'Correct', 'Marked', 'Needs Review']"
-            :key="f"
-            class="btn btn-sm"
-            :class="filter === f ? 'btn-ef-primary' : 'btn-outline-secondary'"
-            @click="filter = f"
-          >{{ f }}</button>
+        <div class="mb-3">
+          <ef-segmented
+            :options="['All', 'Wrong', 'Skipped', 'Correct', 'Marked', 'Needs Review'].map((f) => ({ id: f, label: f }))"
+            v-model="filter"
+            aria-label="Filter solutions by result"
+          />
         </div>
 
         <!-- Question Cards -->

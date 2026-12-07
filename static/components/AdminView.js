@@ -28,15 +28,17 @@ const AdminView = {
         </button>
       </div>
 
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-          <h1 class="h2 mb-1"><i class="bi bi-shield-lock me-2" aria-hidden="true"></i>Admin Console</h1>
-          <p class="text-muted mb-0">Manage users, sessions, invite codes, PythonAnywhere hosting reminders, full backups, server storage, and security logs.</p>
-        </div>
-        <router-link to="/settings" class="btn btn-outline-secondary btn-sm">
-          <i class="bi bi-sliders me-1" aria-hidden="true"></i>Back to Settings
-        </router-link>
-      </div>
+      <ef-page-header
+        title="Admin Console"
+        description="Manage users, sessions, invite codes, PythonAnywhere hosting reminders, full backups, server storage, and security logs."
+        help-tip="All actions require Admin PIN unlock and auto-lock after 15 minutes of inactivity. Student My Arena data stays strictly private."
+      >
+        <template #actions>
+          <router-link to="/settings" class="btn btn-outline-secondary btn-sm ef-touch-target">
+            <i class="bi bi-sliders me-1" aria-hidden="true"></i>Back to Settings
+          </router-link>
+        </template>
+      </ef-page-header>
 
       <!-- Accessible Tabs -->
       <div class="btn-group mb-4 flex-wrap" role="tablist" aria-label="Admin sections">
