@@ -67,47 +67,64 @@ def test_arena_part4_manifestation_notes_xss_pdf_privacy_and_axe(app):
             # Lazy-load check: ArenaManifestTab.js should NOT have loaded on Today tab
             assert not any("ArenaManifestTab.js" in u for u in requested_urls)
 
-            # Switch to Manifest & Notes tab
-            page.get_by_role("tab", name="Manifest & Notes").click()
+            # Switch to Manifest tab (separate from Notes in Prompt 21 Part 2)
+            page.get_by_role("tab", name="Manifest").click()
             page.wait_for_selector("#arenaManifestTab", timeout=10000)
             assert any("ArenaManifestTab.js" in u for u in requested_urls)
 
-            # 1. Goals + Milestones
+            # 1. Goals + Milestones (Add Goal sheet + Detail sheet)
+            page.click("#arenaOpenAddGoalBtn")
+            page.wait_for_selector("#arenaGoalTitle", timeout=5000)
             page.fill("#arenaGoalTitle", "Master Dynamic Programming")
+            page.get_by_role("button", name="More options (metric, target, why)").click()
             page.fill("#arenaGoalWhy", "Core topic for high score")
             page.fill("#arenaGoalTarget", "5")
-            page.get_by_role("button", name="Add Goal").click()
+            page.locator("form button[type='submit']:has-text('Add Goal')").click()
             page.wait_for_selector("text=Master Dynamic Programming")
             page.get_by_role("button", name="+1 increment Master Dynamic Programming").click()
-            page.wait_for_selector("text=1/5 (20%)")
+            page.wait_for_selector("text=1/5")
 
-            ms_input = page.get_by_label("Add milestone for Master Dynamic Programming")
-            ms_input.fill("Solve 10 knapsack variants")
+            page.get_by_role("button", name="Open details for Master Dynamic Programming").click()
+            page.wait_for_selector("#arenaMilestoneInput", timeout=5000)
+            page.fill("#arenaMilestoneInput", "Solve 10 knapsack variants")
             page.get_by_role("button", name="Add Step").click()
             page.wait_for_selector("text=Solve 10 knapsack variants")
+            page.get_by_role("button", name="Close panel").click()
 
-            # 2. Affirmation + Repeat
+            # 2. Affirmation Hero + Manage Sheet + Repeat
+            page.click("#arenaManageAffBtn")
+            page.wait_for_selector("#arenaAffInput", timeout=5000)
             page.fill("#arenaAffInput", "I verify recurrence transitions calmly.")
             page.get_by_role("button", name="Save", exact=True).click()
             page.wait_for_selector("text=I verify recurrence transitions calmly.")
-            page.get_by_role("button", name="Repeat Today (0)").click()
-            page.wait_for_selector("text=Repeat Today (1)")
+            page.get_by_role("button", name="Close panel").click()
+            page.locator("button:has-text('Said it 0/10')").click()
+            page.wait_for_selector("text=Said it 1/10")
 
-            # 3. Vision card + Slideshow + Axe on Modal
+            # 3. Vision card Sheet + Slideshow + Axe on Modal
+            page.click("#arenaOpenAddVisionBtn")
+            page.wait_for_selector("#arenaVisionTitle", timeout=5000)
             page.fill("#arenaVisionTitle", "Top 100 All India Rank")
             page.fill("#arenaVisionCaption", "Consistent daily execution")
             page.get_by_role("button", name="Add Card").click()
             page.wait_for_selector("text=Top 100 All India Rank")
 
-            page.get_by_role("button", name="Visualize Slideshow").click()
+            page.get_by_role("button", name="Visualize (5 min)").click()
             page.wait_for_selector("role=dialog[name='Visualization Slideshow']")
             _assert_zero_axe(axe, page, "Arena Part 4 Slideshow Modal Light")
             page.get_by_role("button", name="Done").click()
 
-            # 4. Daily Quick Note: Mood/Energy + Template + XSS test + 1s Debounce Autosave + <ef-rich> preview
+            _assert_zero_axe(axe, page, "Arena Manifest Desktop Light")
+
+            # 4. Notes tab: Compact Composer -> focus expands -> Mood faces & 3-step Energy -> XSS -> 1s Autosave -> <ef-rich>
+            page.get_by_role("tab", name="Notes").click()
+            page.wait_for_selector("#arenaQuickNoteTitle", timeout=8000)
+            page.focus("#arenaQuickNoteTitle")
+            page.wait_for_selector("#arenaNoteBody", timeout=5000)
             page.fill("#arenaQuickNoteTitle", "DP Reflection Session")
-            page.get_by_role("button", name="Mood 5 out of 5").click()
-            page.get_by_role("button", name="Energy 4 out of 5").click()
+            page.locator("button[aria-label^='Mood 5 out of 5']").click()
+            page.get_by_role("button", name="Energy Full").click()
+            page.get_by_role("button", name="Tags, linked mistakes & photos").click()
             page.fill("#arenaNoteTagsInput", "dp, reflection")
             page.fill(
                 "#arenaNoteBody",

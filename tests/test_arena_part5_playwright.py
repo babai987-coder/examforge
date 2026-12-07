@@ -79,8 +79,8 @@ def test_arena_part5_deep_analysis_charts_progress_card_pdf_privacy_and_axe(app)
             assert not any("ArenaAnalysisTab.js" in u for u in requested_urls)
             assert not any("chart.umd.min.js" in u for u in requested_urls)
 
-            # Switch to Analysis tab
-            page.get_by_role("tab", name="Analysis").click()
+            # Switch to Progress tab (formerly Analysis)
+            page.get_by_role("tab", name="Progress").click()
             page.wait_for_selector("#arenaProgressCard", timeout=12000)
             assert any("ArenaAnalysisTab.js" in u for u in requested_urls)
             assert any("chart.umd.min.js" in u for u in requested_urls)

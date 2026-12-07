@@ -20,25 +20,25 @@ const ArenaAnalysisTab = {
               v-for="d in [7, 30, 90]"
               :key="'rng-' + d"
               type="button"
-              class="btn"
+              class="btn ef-touch-target"
               :class="days === d ? 'btn-primary' : 'btn-outline-secondary'"
               @click="changeDays(d)"
             >{{ d }}d</button>
           </div>
-          <button type="button" class="btn btn-outline-secondary btn-sm" @click="toggleAllTables">
+          <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="toggleAllTables">
             <i class="bi bi-table me-1" aria-hidden="true"></i>{{ allTables ? 'Chart View' : 'Accessible Tables' }}
           </button>
-          <button type="button" class="btn btn-outline-primary btn-sm" @click="copyProgressSummary" :disabled="!analytics">
+          <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="copyProgressSummary" :disabled="!analytics">
             <i class="bi bi-clipboard-check me-1" aria-hidden="true"></i>Copy Summary
           </button>
-          <button type="button" class="btn btn-primary btn-sm" @click="downloadProgressReportPdf" :disabled="!analytics">
+          <button type="button" class="btn btn-ef-primary btn-sm ef-touch-target" @click="downloadProgressReportPdf" :disabled="!analytics">
             <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Download Progress Report PDF
           </button>
         </div>
       </div>
 
-      <div v-if="loading" class="ef-card p-4 text-center text-muted">
-        Loading your Arena analytics...
+      <div v-if="loading" class="ef-card p-4">
+        <ef-skeleton :lines="5" height="20px" />
       </div>
 
       <template v-else-if="analytics">
@@ -63,8 +63,8 @@ const ArenaAnalysisTab = {
                   />
                 </svg>
                 <div class="position-absolute text-center">
-                  <div class="h5 fw-bold mb-0 ef-mono">{{ analytics.kpis.completion_pct }}%</div>
-                  <div class="small text-muted" style="font-size: 0.7rem;">Tasks</div>
+                  <div class="h5 fw-bold mb-0 ef-mono ef-tabular">{{ analytics.kpis.completion_pct }}%</div>
+                  <div class="ef-text-secondary">Tasks</div>
                 </div>
               </div>
             </div>

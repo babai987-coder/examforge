@@ -108,7 +108,7 @@ def test_arena_part3_today_subjects_week_offline_mobile_privacy_and_axe(app):
             page.get_by_role("tab", name="Subjects").click()
             page.wait_for_selector("#arenaImportTestsBtn", timeout=5000)
             page.click("#arenaImportTestsBtn")
-            page.wait_for_selector("text=Physics", timeout=8000)
+            page.wait_for_selector("h3:has-text('Physics')", timeout=8000)
             assert "100% test accuracy" in page.locator("#arenaRoot").inner_text()
             page.mouse.move(0, 0)
             page.wait_for_timeout(200)
@@ -126,12 +126,22 @@ def test_arena_part3_today_subjects_week_offline_mobile_privacy_and_axe(app):
             page.wait_for_selector("text=Solve lenses", timeout=8000)
             assert "Est 45m" in page.locator("#arenaTaskList").inner_text()
             assert "High" in page.locator("#arenaTaskList").inner_text()
+            assert "left today" in page.locator("#arenaRoot").inner_text()
+
+            # Progressive disclosure for task metadata
+            page.get_by_role("button", name="More options (subject, time, priority)").click()
+            page.wait_for_selector("#arenaTaskSubj", timeout=3000)
+
+            # Row actions popover (Log +25m focus & Delete)
+            page.locator("button[aria-label='More actions for Solve lenses']").click()
+            page.wait_for_selector("button:has-text('Log +25m focus')", timeout=3000)
+            page.locator("button[aria-label='More actions for Solve lenses']").click()
 
             # Start timer then stop
             page.locator("button[aria-label='Start focus timer for Solve lenses']").click()
             page.wait_for_selector("text=LIVE", timeout=5000)
             page.locator("button[aria-label='Stop focus timer']").click()
-            page.wait_for_selector("text=LIVE", state="detached", timeout=5000)
+            page.wait_for_selector(".badge:has-text('LIVE')", state="detached", timeout=5000)
 
             # Reorder up then check Light + Dark axe
             page.locator("button[aria-label='Move Solve lenses up']").click()

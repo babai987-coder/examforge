@@ -1782,54 +1782,66 @@ code {
   border-radius: 3px;
 }
 
-/* My Arena Workspace */
+/* My Arena Workspace (Prompt 21 Calm Redesign) */
+.ef-arena-tabs-bar {
+  position: sticky;
+  top: 64px;
+  z-index: 90;
+  background: var(--ef-bg-page);
+  padding: 10px 0;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--ef-border);
+}
+.ef-arena-section {
+  scroll-margin-top: 132px;
+}
 .ef-arena-sticky-bar {
   position: sticky;
-  top: 68px;
-  z-index: 80;
-  background: var(--ef-surface, #ffffff);
-  border: 1px solid var(--ef-border, #e2e8f0);
-  border-radius: 12px;
-  padding: 0.6rem 0.9rem;
-  margin-bottom: 1rem;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  top: 64px;
+  z-index: 90;
+  background: var(--ef-bg-card);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-lg);
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  box-shadow: var(--ef-shadow);
 }
-[data-bs-theme="dark"] .ef-arena-sticky-bar {
-  background: var(--ef-surface, #1e293b);
-  border-color: var(--ef-border, #334155);
-}
-.ef-arena-sticky-bar .btn {
+.ef-arena-sticky-bar .btn, .ef-arena-tabs-bar .btn {
   transition: none !important;
 }
-.ef-arena-sticky-bar .btn-outline-secondary {
-  --bs-btn-color: #1e293b;
-  --bs-btn-border-color: #94a3b8;
-  --bs-btn-hover-color: #ffffff;
-  --bs-btn-hover-bg: #334155;
-  --bs-btn-hover-border-color: #334155;
-  color: #1e293b;
-}
-[data-bs-theme="dark"] .ef-arena-sticky-bar .btn-outline-secondary {
-  --bs-btn-color: #e2e8f0;
-  --bs-btn-border-color: #64748b;
-  --bs-btn-hover-color: #0f172a;
-  --bs-btn-hover-bg: #e2e8f0;
-  --bs-btn-hover-border-color: #e2e8f0;
-  color: #e2e8f0;
-}
 .ef-arena-task-row {
-  border: 1px solid var(--ef-border, #e2e8f0);
-  border-radius: 10px;
-  padding: 0.65rem 0.85rem;
-  background: var(--ef-card-bg, #ffffff);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md);
+  padding: 12px 16px;
+  background: var(--ef-bg-card);
+  transition: background-color var(--ef-dur-fast) ease, border-color var(--ef-dur-fast) ease;
 }
-[data-bs-theme="dark"] .ef-arena-task-row {
-  background: rgba(30, 41, 59, 0.72);
-  border-color: var(--ef-border, #334155);
+.ef-arena-task-row:hover {
+  border-color: var(--ef-border-strong);
 }
 .ef-arena-task-row.is-done {
-  opacity: 0.78;
+  background: var(--ef-bg-raised);
+}
+.ef-vision-add-tile {
+  border: 2px dashed var(--ef-border-strong);
+  border-radius: var(--ef-r-lg);
+  background: var(--ef-bg-raised);
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ef-vision-add-tile:hover {
+  border-color: var(--ef-accent);
+  background: var(--ef-accent-tint-12);
+}
+.ef-mood-face-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--ef-r-md);
+  font-size: 1.25rem;
 }
 .ef-arena-jump-chip {
   position: fixed;

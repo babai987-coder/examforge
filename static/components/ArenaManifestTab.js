@@ -1,7 +1,8 @@
-/* My Arena — Part 4: Manifestation (Goals, Milestones, Affirmations, Vision Board & Slideshow) + Daily Quick Note Box */
+/* My Arena — Manifest (Goals, Affirmations, Vision Board & Slideshow) + Notes (Daily Reflection Journal) */
 
 const ArenaManifestTab = {
   props: {
+    mode: { type: String, default: "all" },
     userId: { type: [Number, String], default: null },
     todayIso: { type: String, required: true },
     selectedDate: { type: String, required: true },
@@ -9,495 +10,608 @@ const ArenaManifestTab = {
   emits: ["affirmation-updated", "outbox-changed"],
   template: `
     <div id="arenaManifestTab">
-      <!-- MANIFESTATION SUITE -->
-      <section aria-label="Manifestation suite" class="mb-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <div>
-            <h2 class="h5 fw-bold mb-0"><i class="bi bi-stars text-primary me-2" aria-hidden="true"></i>Manifestation &amp; Goals</h2>
-            <p class="small text-muted mb-0">Clear intentions, measurable targets synced to your real practice, and calm daily visualization.</p>
-          </div>
-          <div class="d-flex flex-wrap gap-2">
-            <button type="button" class="btn btn-outline-primary btn-sm" @click="openSlideshow" :disabled="!slideshowItems.length">
-              <i class="bi bi-play-circle me-1" aria-hidden="true"></i>Visualize Slideshow
+      <!-- MANIFEST TAB -->
+      <section v-if="mode === 'manifest' || mode === 'all'" aria-label="Manifestation suite" class="d-flex flex-column gap-3 mb-4">
+        <!-- 1. GOALS & MILESTONES -->
+        <ef-section-card title="Goals & Milestones" description="Set calm targets, break them into steps, or link them automatically to your test stats.">
+          <template #header-actions>
+            <ef-segmented :options="goalFilters" v-model="goalFilter" />
+            <button type="button" id="arenaOpenAddGoalBtn" class="btn btn-ef-primary btn-sm ef-touch-target" @click="openGoalCreateSheet()">
+              <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Add Goal
             </button>
-          </div>
-        </div>
+          </template>
 
-        <div class="row g-3">
-          <!-- GOALS & MILESTONES -->
-          <div class="col-12 col-xl-7">
-            <div class="ef-card p-3 h-100">
-              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h3 class="h6 fw-bold mb-0">Goals &amp; Milestones</h3>
-                <div class="btn-group btn-group-sm" role="group" aria-label="Filter goals">
+          <ef-empty-state
+            v-if="filteredGoals.length === 0"
+            kind="goals"
+            title="Set your first study goal"
+            description="Track targets manually or sync automatically with your ExamForge tests and study hours."
+            primary-label="Add Goal"
+            :examples="['Finish Algorithms Revision', 'Reach 80% Mock Accuracy']"
+            @primary="openGoalCreateSheet()"
+            @example="(ex) => openGoalCreateSheet(ex)"
+          />
+
+          <div v-else class="row g-3">
+            <div v-for="g in filteredGoals" :key="g.id" class="col-12 col-md-6">
+              <div
+                class="border rounded-3 p-3 h-100 d-flex flex-column justify-content-between"
+                style="background: var(--ef-bg-raised); border-color: var(--ef-border);"
+              >
+                <div class="d-flex align-items-start justify-content-between gap-2">
                   <button
-                    v-for="gf in goalFilters"
-                    :key="gf.id"
                     type="button"
-                    class="btn"
-                    :class="goalFilter === gf.id ? 'btn-primary' : 'btn-outline-secondary'"
-                    @click="goalFilter = gf.id"
-                  >{{ gf.label }}</button>
+                    class="btn btn-link text-body text-start p-0 text-decoration-none flex-grow-1"
+                    @click="openGoalDetail(g)"
+                  >
+                    <div class="fw-semibold">{{ g.title }}</div>
+                    <div class="ef-text-secondary mt-1">{{ metricLabel(g.metric_type) }} &middot; {{ g.effective_value ?? g.current_value ?? 0 }}/{{ g.target_value }}</div>
+                  </button>
+                  <ef-progress-ring :percent="goalProgressPct(g)" :size="52" :stroke="5" :label="goalProgressPct(g) + '%'" />
                 </div>
-              </div>
 
-              <!-- Add Goal Form -->
-              <form @submit.prevent="addGoal" class="border rounded p-2 mb-3 bg-body-tertiary">
-                <div class="row g-2 align-items-end">
-                  <div class="col-12 col-md-5">
-                    <label for="arenaGoalTitle" class="form-label small fw-semibold mb-1">Goal title</label>
-                    <input id="arenaGoalTitle" v-model.trim="goalDraft.title" type="text" class="form-control form-control-sm" maxlength="220" placeholder="e.g., Reach 80% accuracy in Algorithms" required />
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-2 border-top">
+                  <div class="d-flex flex-wrap align-items-center gap-2 ef-text-secondary">
+                    <span v-if="g.target_date" class="ef-filter-chip">{{ daysLeftLabel(g) }}</span>
+                    <span>{{ doneMilestonesCount(g) }}/{{ (g.milestones || []).length }} steps</span>
                   </div>
-                  <div class="col-6 col-md-3">
-                    <label for="arenaGoalMetric" class="form-label small fw-semibold mb-1">Auto metric</label>
-                    <select id="arenaGoalMetric" v-model="goalDraft.metric_type" class="form-select form-select-sm">
-                      <option value="manual">Manual target</option>
-                      <option value="tests_completed">Tests completed</option>
-                      <option value="questions_solved">Questions solved</option>
-                      <option value="study_hours">Study hours</option>
-                      <option value="accuracy_pct">Accuracy %</option>
-                    </select>
-                  </div>
-                  <div class="col-3 col-md-2">
-                    <label for="arenaGoalTarget" class="form-label small fw-semibold mb-1">Target</label>
-                    <input id="arenaGoalTarget" v-model.number="goalDraft.target_value" type="number" min="1" max="100000" step="0.5" class="form-control form-control-sm" />
-                  </div>
-                  <div class="col-3 col-md-2 d-grid">
-                    <button type="submit" class="btn btn-primary btn-sm">Add Goal</button>
-                  </div>
-                  <div class="col-12 col-md-8">
-                    <label for="arenaGoalWhy" class="form-label small mb-1 visually-hidden">Why this matters</label>
-                    <input id="arenaGoalWhy" v-model.trim="goalDraft.why" type="text" class="form-control form-control-sm" maxlength="300" placeholder="Why this matters to you (optional)" />
-                  </div>
-                  <div class="col-12 col-md-4">
-                    <label for="arenaGoalDate" class="form-label small mb-1 visually-hidden">Target date</label>
-                    <input id="arenaGoalDate" v-model="goalDraft.target_date" type="date" class="form-control form-control-sm" aria-label="Target date" />
-                  </div>
-                </div>
-              </form>
-
-              <div v-if="filteredGoals.length === 0" class="text-muted small py-3 text-center border rounded">
-                No goals in this view yet. Add a clear target above.
-              </div>
-
-              <div v-else class="d-flex flex-column gap-2">
-                <div v-for="g in filteredGoals" :key="g.id" class="border rounded p-2">
-                  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                    <div>
-                      <div class="fw-semibold">{{ g.title }}</div>
-                      <div v-if="g.why" class="small text-muted">{{ g.why }}</div>
-                      <div class="d-flex flex-wrap align-items-center gap-2 mt-1 small text-muted">
-                        <span class="badge bg-info-subtle text-body">{{ metricLabel(g.metric_type) }}</span>
-                        <span v-if="g.target_date"><i class="bi bi-calendar-event me-1" aria-hidden="true"></i>{{ g.target_date }}</span>
-                        <span class="ef-mono">{{ g.effective_value ?? g.current_value }}/{{ g.target_value }} ({{ goalProgressPct(g) }}%)</span>
-                      </div>
-                    </div>
-                    <div class="d-flex flex-wrap align-items-center gap-1">
-                      <button
-                        v-if="g.metric_type === 'manual'"
-                        type="button"
-                        class="btn btn-outline-secondary btn-sm py-0 px-2"
-                        @click="stepGoalValue(g, 1)"
-                        :aria-label="'+1 increment ' + g.title"
-                      >+1</button>
-                      <select
-                        class="form-select form-select-sm"
-                        style="width: auto;"
-                        :value="g.status"
-                        :aria-label="'Status for ' + g.title"
-                        @change="updateGoalStatus(g, $event.target.value)"
-                      >
-                        <option value="active">Active</option>
-                        <option value="achieved">Achieved</option>
-                        <option value="parked">Parked</option>
-                      </select>
-                      <button
-                        type="button"
-                        class="btn btn-outline-danger btn-sm py-0 px-2"
-                        @click="deleteGoal(g)"
-                        :aria-label="'Delete goal ' + g.title"
-                      ><i class="bi bi-trash" aria-hidden="true"></i></button>
-                    </div>
-                  </div>
-                  <div class="progress my-2" style="height: 6px;" role="progressbar" :aria-valuenow="goalProgressPct(g)" aria-valuemin="0" aria-valuemax="100" :aria-label="'Progress for ' + g.title">
-                    <div class="progress-bar" :class="g.status === 'achieved' ? 'bg-success' : 'bg-primary'" :style="{ width: goalProgressPct(g) + '%' }"></div>
-                  </div>
-
-                  <!-- Milestones -->
-                  <div class="ps-2 border-start">
-                    <div v-for="m in (g.milestones || [])" :key="m.id" class="d-flex align-items-center justify-content-between gap-2 py-1 small">
-                      <label class="d-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
-                        <input type="checkbox" class="form-check-input mt-0" :checked="m.done" @change="toggleMilestone(m)" />
-                        <span :class="{ 'text-decoration-line-through text-muted': m.done }">{{ m.title }}</span>
-                      </label>
-                      <button type="button" class="btn btn-link btn-sm text-danger p-0" @click="deleteMilestone(m)" :aria-label="'Delete milestone ' + m.title">
-                        <i class="bi bi-x-lg" aria-hidden="true"></i>
-                      </button>
-                    </div>
-                    <form @submit.prevent="addMilestone(g)" class="d-flex gap-1 mt-1">
-                      <input
-                        v-model.trim="milestoneDrafts[g.id]"
-                        type="text"
-                        class="form-control form-control-sm"
-                        maxlength="200"
-                        placeholder="Add milestone step..."
-                        :aria-label="'Add milestone for ' + g.title"
-                      />
-                      <button type="submit" class="btn btn-outline-secondary btn-sm text-nowrap">Add Step</button>
-                    </form>
+                  <div class="d-flex align-items-center gap-1">
+                    <button
+                      v-if="g.metric_type === 'manual' && g.status === 'active'"
+                      type="button"
+                      class="btn btn-outline-primary btn-sm ef-touch-target"
+                      @click="stepGoalValue(g, 1)"
+                      :aria-label="'+1 increment ' + g.title"
+                    >+1</button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm ef-touch-target"
+                      @click="openGoalDetail(g)"
+                      :aria-label="'Open details for ' + g.title"
+                    >Details</button>
                   </div>
                 </div>
               </div>
             </div>
           </div>
+        </ef-section-card>
 
-          <!-- AFFIRMATIONS + VISION BOARD -->
-          <div class="col-12 col-xl-5 d-flex flex-column gap-3">
-            <!-- Affirmations -->
-            <div class="ef-card p-3">
-              <div class="d-flex justify-content-between align-items-center mb-2">
-                <h3 class="h6 fw-bold mb-0">Daily Affirmations</h3>
-                <span class="badge bg-secondary-subtle text-body">{{ affirmations.length }} saved</span>
-              </div>
-              <form @submit.prevent="addAffirmation" class="row g-2 mb-3">
-                <div class="col-12 col-sm-9">
-                  <label for="arenaAffInput" class="visually-hidden">New affirmation</label>
-                  <input id="arenaAffInput" v-model.trim="affDraft.text" type="text" class="form-control form-control-sm" maxlength="280" placeholder="e.g., I verify edge cases calmly under exam pressure." required />
-                </div>
-                <div class="col-12 col-sm-3 d-grid">
-                  <button type="submit" class="btn btn-primary btn-sm">Save</button>
-                </div>
-              </form>
+        <!-- 2. TODAY'S AFFIRMATION HERO -->
+        <ef-section-card title="Today's Affirmation" description="Quiet daily reminders to keep your focus steady before studying.">
+          <template #header-actions>
+            <button type="button" id="arenaManageAffBtn" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="affSheetOpen = true">
+              <i class="bi bi-sliders me-1" aria-hidden="true"></i>Manage ({{ affirmations.length }})
+            </button>
+          </template>
 
-              <div v-if="affirmations.length === 0" class="text-muted small py-2 text-center border rounded">
-                Add an affirmation to anchor your study mindset.
-              </div>
-              <div v-else class="d-flex flex-column gap-2" style="max-height: 260px; overflow-y: auto;">
-                <div v-for="a in affirmations" :key="a.id" class="border rounded p-2 d-flex flex-column gap-1">
-                  <div class="d-flex justify-content-between align-items-start gap-2">
-                    <span class="small fw-medium">{{ a.text }}</span>
-                    <div class="d-flex gap-1 flex-shrink-0">
-                      <button
-                        type="button"
-                        class="btn btn-sm py-0 px-1"
-                        :class="a.pinned ? 'btn-warning' : 'btn-outline-secondary'"
-                        @click="toggleAffirmationPin(a)"
-                        :aria-label="(a.pinned ? 'Unpin ' : 'Pin ') + a.text"
-                      ><i class="bi bi-pin-angle" aria-hidden="true"></i></button>
-                      <button
-                        type="button"
-                        class="btn btn-outline-danger btn-sm py-0 px-1"
-                        @click="deleteAffirmation(a)"
-                        :aria-label="'Delete affirmation ' + a.text"
-                      ><i class="bi bi-trash" aria-hidden="true"></i></button>
-                    </div>
-                  </div>
-                  <div class="d-flex justify-content-between align-items-center small">
-                    <span class="badge bg-secondary-subtle text-body">{{ a.repeat_count || 0 }} repeats</span>
-                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" @click="repeatAffirmation(a)">
-                      <i class="bi bi-heart-fill me-1" aria-hidden="true"></i>Repeat Today ({{ a.today_count || 0 }})
-                    </button>
-                  </div>
-                </div>
-              </div>
+          <div v-if="!displayedAffirmation" class="text-center py-3">
+            <p class="ef-text-secondary mb-2">Write a short phrase you want to see before every focused study block.</p>
+            <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="affSheetOpen = true">Add Affirmation</button>
+          </div>
+          <div v-else class="p-3 rounded-3 border" style="background: var(--ef-accent-tint-08); border-color: var(--ef-border);">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+              <span class="ef-chip ef-chip--accent text-uppercase">{{ displayedAffirmation.category || 'focus' }}</span>
+              <span class="ef-text-secondary" v-if="activeAffirmations.length > 1">{{ (affIndex % activeAffirmations.length) + 1 }} of {{ activeAffirmations.length }}</span>
             </div>
-
-            <!-- Vision Board -->
-            <div class="ef-card p-3">
-              <div class="d-flex justify-content-between align-items-center mb-2">
-                <h3 class="h6 fw-bold mb-0">Vision Board</h3>
-                <span class="small text-muted">Photos stored privately on this device</span>
+            <blockquote class="ef-h2 mb-3" style="line-height: 1.4;">"{{ displayedAffirmation.text }}"</blockquote>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="d-flex gap-2">
+                <button
+                  v-if="activeAffirmations.length > 1"
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm ef-touch-target"
+                  @click="prevAffirmation"
+                  aria-label="Previous affirmation"
+                ><i class="bi bi-chevron-left" aria-hidden="true"></i> Prev</button>
+                <button
+                  v-if="activeAffirmations.length > 1"
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm ef-touch-target"
+                  @click="nextAffirmation"
+                  aria-label="Next affirmation"
+                >Next <i class="bi bi-chevron-right" aria-hidden="true"></i></button>
               </div>
-              <form @submit.prevent="addVisionItem" class="row g-2 mb-3">
-                <div class="col-12 col-sm-6">
-                  <label for="arenaVisionTitle" class="visually-hidden">Vision title</label>
-                  <input id="arenaVisionTitle" v-model.trim="visionDraft.title" type="text" class="form-control form-control-sm" maxlength="160" placeholder="Target milestone / dream rank" required />
-                </div>
-                <div class="col-12 col-sm-6">
-                  <label for="arenaVisionCaption" class="visually-hidden">Vision caption</label>
-                  <input id="arenaVisionCaption" v-model.trim="visionDraft.caption" type="text" class="form-control form-control-sm" maxlength="280" placeholder="Short cue or date..." />
-                </div>
-                <div class="col-8">
-                  <label for="arenaVisionFile" class="visually-hidden">Optional local photo</label>
-                  <input id="arenaVisionFile" ref="visionFileInput" type="file" accept="image/*" class="form-control form-control-sm" @change="onVisionFileSelected" />
-                </div>
-                <div class="col-4 d-grid">
-                  <button type="submit" class="btn btn-primary btn-sm">Add Card</button>
-                </div>
-              </form>
-
-              <div v-if="visionItems.length === 0" class="text-muted small py-2 text-center border rounded">
-                Add vision cards and launch Visualize Slideshow for a calm pre-study reset.
-              </div>
-              <div v-else class="row g-2">
-                <div v-for="v in visionItems" :key="v.id" class="col-6">
-                  <div class="border rounded p-2 h-100 d-flex flex-column justify-content-between">
-                    <div>
-                      <img v-if="visionImageUrls[v.id]" :src="visionImageUrls[v.id]" :alt="v.title" class="w-100 rounded mb-1" style="max-height: 92px; object-fit: cover;" />
-                      <div class="fw-semibold small">{{ v.title }}</div>
-                      <div v-if="v.caption" class="small text-muted">{{ v.caption }}</div>
-                    </div>
-                    <div class="text-end mt-1">
-                      <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1" @click="deleteVisionItem(v)" :aria-label="'Delete vision card ' + v.title">
-                        <i class="bi bi-trash" aria-hidden="true"></i>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <button
+                type="button"
+                class="btn btn-ef-primary btn-sm ef-touch-target"
+                @click="repeatAffirmation(displayedAffirmation)"
+              >
+                <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Said it {{ displayedAffirmation.repeat_count || 0 }}/10
+              </button>
             </div>
           </div>
-        </div>
+        </ef-section-card>
+
+        <!-- 3. VISION BOARD -->
+        <ef-section-card title="Vision Board" description="Visual cues saved privately on this device, plus a calm breathing slideshow.">
+          <template #header-actions>
+            <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="openSlideshow" :disabled="!slideshowItems.length">
+              <i class="bi bi-play-circle me-1" aria-hidden="true"></i>Visualize (5 min)
+            </button>
+          </template>
+
+          <div class="row g-3">
+            <div v-for="v in visionItems" :key="v.id" class="col-6 col-md-4 col-lg-3">
+              <div class="border rounded-3 p-2 h-100 d-flex flex-column justify-content-between" style="background: var(--ef-bg-raised);">
+                <div>
+                  <img v-if="visionImageUrls[v.id]" :src="visionImageUrls[v.id]" :alt="v.title" class="w-100 rounded mb-2" style="height: 112px; object-fit: cover;" />
+                  <div class="fw-semibold small">{{ v.title }}</div>
+                  <div v-if="v.caption" class="ef-text-secondary mt-1">{{ v.caption }}</div>
+                </div>
+                <div class="text-end mt-2">
+                  <button
+                    type="button"
+                    class="btn btn-outline-danger btn-sm ef-touch-target"
+                    @click="deleteVisionItem(v)"
+                    :aria-label="'Delete vision card ' + v.title"
+                  ><i class="bi bi-trash" aria-hidden="true"></i></button>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-lg-3">
+              <button
+                type="button"
+                id="arenaOpenAddVisionBtn"
+                class="ef-vision-add-tile w-100 h-100 p-3 text-body"
+                @click="visionSheetOpen = true"
+              >
+                <i class="bi bi-plus-lg fs-4 mb-1" aria-hidden="true"></i>
+                <span class="fw-semibold small">Add Vision Card</span>
+              </button>
+            </div>
+          </div>
+        </ef-section-card>
       </section>
 
-      <!-- DAILY QUICK NOTE BOX -->
-      <section aria-label="Daily Quick Note Box">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-          <div>
-            <h2 class="h5 fw-bold mb-0"><i class="bi bi-journal-text text-primary me-2" aria-hidden="true"></i>Daily Quick Note</h2>
-            <p class="small text-muted mb-0">Markdown &amp; LaTeX reflection journal with Error Notebook links, voice dictation, and 1s autosave.</p>
+      <!-- NOTES TAB (DAILY QUICK NOTE BOX) -->
+      <section v-if="mode === 'notes' || mode === 'all'" aria-label="Daily Quick Note Box" class="d-flex flex-column gap-3">
+        <!-- Summary Strip -->
+        <div class="row g-2">
+          <div class="col-4">
+            <ef-stat-chip label="Entries" :value="notes.length" icon="bi-journal-text" tone="accent" />
           </div>
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <span class="badge bg-secondary-subtle text-body">{{ saveStateLabel }}</span>
-            <button type="button" class="btn btn-outline-primary btn-sm" @click="startNewNote">
-              <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>New Note
-            </button>
+          <div class="col-4">
+            <ef-stat-chip label="Avg Mood" :value="weeklyNoteStats.avgMood" icon="bi-emoji-smile" />
+          </div>
+          <div class="col-4">
+            <ef-stat-chip label="Avg Energy" :value="weeklyNoteStats.avgEnergy" icon="bi-battery-charging" tone="success" />
           </div>
         </div>
 
-        <div class="row g-3">
-          <!-- Left: Filters, On This Day, Notes History -->
-          <div class="col-12 col-lg-4 d-flex flex-column gap-3">
-            <div class="ef-card p-3">
-              <div class="row g-2 mb-2">
-                <div class="col-6">
-                  <label for="arenaNoteSearch" class="form-label small fw-semibold mb-1">Search notes</label>
-                  <input id="arenaNoteSearch" v-model.trim="noteSearch" type="search" class="form-control form-control-sm" placeholder="Search title or body..." @keyup.enter="loadNotes" />
-                </div>
-                <div class="col-6">
-                  <label for="arenaNoteTagFilter" class="form-label small fw-semibold mb-1">Tag filter</label>
-                  <input id="arenaNoteTagFilter" v-model.trim="noteTagFilter" type="text" class="form-control form-control-sm" placeholder="e.g., mock, dp" @keyup.enter="loadNotes" />
-                </div>
-                <div class="col-8">
-                  <label for="arenaNoteDateFilter" class="form-label small fw-semibold mb-1">Filter date (optional)</label>
-                  <input id="arenaNoteDateFilter" v-model="noteDateFilter" type="date" class="form-control form-control-sm" />
-                </div>
-                <div class="col-4 d-flex align-items-end gap-1">
-                  <button type="button" class="btn btn-primary btn-sm w-100" @click="loadNotes">Go</button>
-                </div>
-              </div>
+        <!-- On This Day -->
+        <div v-if="onThisDay.length > 0" class="ef-card p-3" style="border-left: 4px solid var(--ef-accent);">
+          <div class="fw-semibold small mb-1"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>On This Day</div>
+          <div class="d-flex flex-wrap gap-2">
+            <button
+              v-for="mem in onThisDay"
+              :key="'mem-' + mem.id"
+              type="button"
+              class="btn btn-sm btn-outline-secondary ef-touch-target"
+              @click="selectNote(mem)"
+            >{{ mem.local_date }} — {{ mem.title || 'Untitled Note' }}</button>
+          </div>
+        </div>
 
-              <!-- Weekly Reflection Summary -->
-              <div class="p-2 rounded border bg-body-tertiary small mb-2">
-                <div class="fw-semibold mb-1">Journal Summary ({{ notes.length }} entries)</div>
-                <div class="d-flex justify-content-between text-muted">
-                  <span>Avg Mood: <strong class="text-body">{{ weeklyNoteStats.avgMood }}</strong></span>
-                  <span>Avg Energy: <strong class="text-body">{{ weeklyNoteStats.avgEnergy }}</strong></span>
-                </div>
-              </div>
+        <!-- Compact Composer -->
+        <ef-section-card title="Daily Reflection" description="Capture quick thoughts, formulas, or post-mock lessons. Autosaves quietly.">
+          <template #header-actions>
+            <span class="ef-filter-chip">{{ saveStateLabel }}</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="startNewNote">
+              <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>New Note
+            </button>
+          </template>
 
-              <!-- On This Day memories -->
-              <div v-if="onThisDay.length > 0" class="p-2 rounded border border-info bg-info-subtle small mb-2">
-                <div class="fw-bold mb-1"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>On This Day</div>
-                <button
-                  v-for="mem in onThisDay"
-                  :key="'mem-' + mem.id"
-                  type="button"
-                  class="btn btn-sm btn-link text-body text-start p-0 d-block text-decoration-none"
-                  @click="selectNote(mem)"
-                >{{ mem.local_date }} — {{ mem.title || 'Untitled Note' }}</button>
-              </div>
+          <div class="row g-2 align-items-center mb-2">
+            <div class="col-12 col-md-7">
+              <label for="arenaQuickNoteTitle" class="visually-hidden">Note title or daily prompt</label>
+              <input
+                id="arenaQuickNoteTitle"
+                v-model="noteDraft.title"
+                type="text"
+                class="form-control ef-touch-target"
+                maxlength="200"
+                placeholder="How did your study day go?"
+                @focus="composerExpanded = true"
+                @input="scheduleNoteAutosave"
+              />
+            </div>
+            <div class="col-12 col-md-5 d-flex justify-content-md-end">
+              <ef-date-pick v-model="noteDraft.local_date" label="Note date" input-id="arenaQuickNoteDate" @update:modelValue="scheduleNoteAutosave" />
+            </div>
+          </div>
 
-              <!-- Notes list -->
-              <div v-if="notes.length === 0" class="text-muted small py-3 text-center">No notes match this filter yet.</div>
-              <div v-else class="d-flex flex-column gap-2" style="max-height: 440px; overflow-y: auto;">
-                <div
-                  v-for="n in visibleNotes"
-                  :key="n.id"
-                  class="border rounded p-2"
-                  :class="noteDraft.id === n.id ? 'border-primary border-2' : ''"
-                >
-                  <div class="d-flex justify-content-between align-items-start gap-2">
-                    <button type="button" class="btn btn-link text-body text-start p-0 text-decoration-none fw-semibold flex-grow-1" @click="selectNote(n)">
-                      {{ n.title || 'Untitled Reflection' }}
-                    </button>
-                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1" @click="deleteNote(n)" :aria-label="'Delete note ' + (n.title || n.local_date)">
-                      <i class="bi bi-trash" aria-hidden="true"></i>
-                    </button>
-                  </div>
-                  <div class="small text-muted d-flex flex-wrap gap-2 mt-1">
-                    <span>{{ n.local_date }}</span>
-                    <span v-if="n.mood">Mood {{ n.mood }}/5</span>
-                    <span v-if="n.energy">Energy {{ n.energy }}/5</span>
-                  </div>
-                  <div v-if="(n.tags || []).length" class="d-flex flex-wrap gap-1 mt-1">
-                    <span v-for="tg in n.tags" :key="tg" class="badge bg-secondary-subtle text-body">#{{ tg }}</span>
-                  </div>
+          <div v-if="isComposerOpen" class="pt-2">
+            <!-- Mood Faces & 3-Step Energy Battery + Prompt Templates -->
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 p-2 rounded-3 border" style="background: var(--ef-bg-raised);">
+              <div class="d-flex flex-wrap align-items-center gap-3">
+                <div class="d-flex align-items-center gap-1" role="group" aria-label="Mood rating">
+                  <span class="ef-text-secondary fw-semibold me-1">Mood</span>
+                  <button
+                    v-for="m in moodOptions"
+                    :key="'mood-' + m.val"
+                    type="button"
+                    class="btn ef-mood-face-btn border"
+                    :class="noteDraft.mood === m.val ? 'btn-ef-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="noteDraft.mood === m.val ? 'true' : 'false'"
+                    :aria-label="'Mood ' + m.val + ' out of 5 (' + m.label + ')'"
+                    :title="m.val + '/5 ' + m.label"
+                    @click="setMood(m.val)"
+                  >{{ m.face }}</button>
                 </div>
-                <div v-if="notes.length > noteVisibleLimit" class="text-center pt-1">
-                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="noteVisibleLimit += 30">
-                    Show more notes ({{ notes.length - noteVisibleLimit }} remaining)
+
+                <div class="d-flex align-items-center gap-1" role="group" aria-label="Energy battery level">
+                  <span class="ef-text-secondary fw-semibold me-1">Energy</span>
+                  <button
+                    v-for="eb in energySteps"
+                    :key="'energy-' + eb.val"
+                    type="button"
+                    class="btn btn-sm ef-touch-target"
+                    :class="energyStepActive === eb.val ? 'btn-ef-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="energyStepActive === eb.val ? 'true' : 'false'"
+                    :aria-label="'Energy ' + eb.label"
+                    @click="setEnergy(eb.val)"
+                  >
+                    <i class="bi me-1" :class="eb.icon" aria-hidden="true"></i>{{ eb.label }}
                   </button>
                 </div>
               </div>
+
+              <div class="d-flex flex-wrap gap-1">
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyPromptTemplate('morning')">Morning</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyPromptTemplate('mock')">Post-Mock</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyPromptTemplate('evening')">Evening</button>
+              </div>
             </div>
-          </div>
 
-          <!-- Right: Composer + Live <ef-rich> Preview -->
-          <div class="col-12 col-lg-8">
-            <div class="ef-card p-3">
-              <div class="row g-2 mb-2">
-                <div class="col-12 col-md-8">
-                  <label for="arenaQuickNoteTitle" class="form-label small fw-semibold mb-1">Note title</label>
-                  <input id="arenaQuickNoteTitle" v-model="noteDraft.title" type="text" class="form-control form-control-sm" maxlength="200" placeholder="Daily reflection, revision takeaways, or error post-mortem" @input="scheduleNoteAutosave" />
-                </div>
-                <div class="col-12 col-md-4">
-                  <label for="arenaQuickNoteDate" class="form-label small fw-semibold mb-1">Date</label>
-                  <input id="arenaQuickNoteDate" v-model="noteDraft.local_date" type="date" class="form-control form-control-sm" @change="scheduleNoteAutosave" />
-                </div>
-              </div>
+            <!-- Clean Markdown & Emoji Toolbar -->
+            <div class="d-flex flex-wrap align-items-center gap-1 p-2 rounded border mb-2" style="background: var(--ef-bg-raised);">
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyToolbarFormat('bold')" aria-label="Bold text" title="Bold"><strong>B</strong></button>
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyToolbarFormat('italic')" aria-label="Italic text" title="Italic"><em>I</em></button>
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyToolbarFormat('code')" aria-label="Code inline snippet" title="Code">Code</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyToolbarFormat('math')" aria-label="$x$ math inline formula" title="Math">$x$</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="applyToolbarFormat('list')" aria-label="Bullet list item" title="Bullet list">List</button>
+              <span class="vr mx-1"></span>
+              <button
+                v-for="em in quickEmojis"
+                :key="em"
+                type="button"
+                class="btn btn-outline-secondary btn-sm ef-touch-target"
+                @click="insertMarkdownSnippet(em + ' ', '')"
+                :aria-label="'Insert emoji ' + em"
+              >{{ em }}</button>
+              <button
+                v-if="speechSupported"
+                type="button"
+                class="btn btn-sm ef-touch-target ms-auto"
+                :class="dictating ? 'btn-danger' : 'btn-outline-secondary'"
+                @click="toggleDictation"
+              >
+                <i class="bi bi-mic me-1" aria-hidden="true"></i>{{ dictating ? 'Stop Mic' : 'Dictate' }}
+              </button>
+            </div>
 
-              <!-- Mood & Energy + Prompt Templates -->
-              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                <div class="d-flex flex-wrap align-items-center gap-3">
-                  <div class="d-flex align-items-center gap-1" role="group" aria-label="Mood rating 1 to 5">
-                    <span class="small fw-semibold me-1">Mood:</span>
-                    <button
-                      v-for="m in [1,2,3,4,5]"
-                      :key="'mood-' + m"
-                      type="button"
-                      class="btn btn-sm py-0 px-2"
-                      :class="noteDraft.mood === m ? 'btn-primary' : 'btn-outline-secondary'"
-                      :aria-pressed="noteDraft.mood === m ? 'true' : 'false'"
-                      :aria-label="'Mood ' + m + ' out of 5'"
-                      @click="setMood(m)"
-                    >{{ m }}</button>
-                  </div>
-                  <div class="d-flex align-items-center gap-1" role="group" aria-label="Energy rating 1 to 5">
-                    <span class="small fw-semibold me-1">Energy:</span>
-                    <button
-                      v-for="e in [1,2,3,4,5]"
-                      :key="'energy-' + e"
-                      type="button"
-                      class="btn btn-sm py-0 px-2"
-                      :class="noteDraft.energy === e ? 'btn-success' : 'btn-outline-secondary'"
-                      :aria-pressed="noteDraft.energy === e ? 'true' : 'false'"
-                      :aria-label="'Energy ' + e + ' out of 5'"
-                      @click="setEnergy(e)"
-                    >{{ e }}</button>
-                  </div>
-                </div>
-                <div class="d-flex flex-wrap gap-1">
-                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyPromptTemplate('morning')">Morning Intention</button>
-                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyPromptTemplate('mock')">Post-Mock Review</button>
-                  <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyPromptTemplate('evening')">Evening Shutdown</button>
-                </div>
-              </div>
+            <label for="arenaNoteBody" class="visually-hidden">Note Markdown content</label>
+            <textarea
+              id="arenaNoteBody"
+              ref="noteTextareaRef"
+              v-model="noteDraft.content_md"
+              rows="5"
+              maxlength="20000"
+              class="form-control ef-mono small mb-2"
+              placeholder="Write Markdown notes, $$E = mc^2$$ formulas, or checklists..."
+              @input="scheduleNoteAutosave"
+            ></textarea>
 
-              <!-- Mini Markdown & Emoji Toolbar -->
-              <div class="d-flex flex-wrap align-items-center gap-1 p-2 rounded border bg-body-tertiary mb-2">
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyToolbarFormat('bold')" aria-label="B bold text"><strong>B</strong></button>
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyToolbarFormat('italic')" aria-label="I italic text"><em>I</em></button>
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyToolbarFormat('code')" aria-label="Code inline snippet">Code</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyToolbarFormat('math')" aria-label="$x$ inline math">$x$</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="applyToolbarFormat('list')" aria-label="List bullet item">List</button>
-                <span class="vr mx-1"></span>
-                <button
-                  v-for="em in quickEmojis"
-                  :key="em"
-                  type="button"
-                  class="btn btn-outline-secondary btn-sm py-0 px-1"
-                  @click="insertMarkdownSnippet(em + ' ', '')"
-                  :aria-label="'Insert emoji ' + em"
-                >{{ em }}</button>
-                <span v-if="speechSupported" class="vr mx-1"></span>
-                <button
-                  v-if="speechSupported"
-                  type="button"
-                  class="btn btn-sm py-0 px-2"
-                  :class="dictating ? 'btn-danger' : 'btn-outline-secondary'"
-                  @click="toggleDictation"
-                >
-                  <i class="bi bi-mic me-1" aria-hidden="true"></i>{{ dictating ? 'Stop Mic' : 'Dictate' }}
+            <!-- Linked Errors & Attached Images Chips -->
+            <div v-if="noteDraft.linked_error_ids.length || noteDraft.attachments.length" class="d-flex flex-wrap gap-2 mb-2">
+              <span v-for="eid in noteDraft.linked_error_ids" :key="'el-' + eid" class="ef-chip ef-chip--warning">
+                Error #{{ eid }}
+                <button type="button" class="btn-close ms-1" style="font-size: 0.65rem;" :aria-label="'Unlink error ' + eid" @click="unlinkError(eid)"></button>
+              </span>
+              <div v-for="att in noteDraft.attachments" :key="att.asset_key" class="border rounded p-1 d-inline-flex align-items-center gap-2 small">
+                <img v-if="noteAttachmentUrls[att.asset_key]" :src="noteAttachmentUrls[att.asset_key]" :alt="att.name || 'Attached study photo'" style="height: 36px; width: 36px; object-fit: cover;" class="rounded" />
+                <span>{{ att.name || 'Attachment' }}</span>
+                <button type="button" class="btn btn-link btn-sm text-danger p-0" :aria-label="'Remove attachment ' + (att.name || att.asset_key)" @click="removeAttachment(att.asset_key)">
+                  <i class="bi bi-x" aria-hidden="true"></i>
                 </button>
               </div>
+            </div>
 
-              <label for="arenaNoteBody" class="visually-hidden">Note Markdown content</label>
-              <textarea
-                id="arenaNoteBody"
-                ref="noteTextareaRef"
-                v-model="noteDraft.content_md"
-                rows="6"
-                maxlength="20000"
-                class="form-control ef-mono small mb-2"
-                placeholder="Write Markdown notes, $$E = mc^2$$ formulas, or checklists..."
-                @input="scheduleNoteAutosave"
-              ></textarea>
-
-              <!-- Tags + Linked Errors + Local Photo Attachment -->
-              <div class="row g-2 mb-2">
+            <ef-disclosure label="Tags, linked mistakes & photos">
+              <div class="row g-2 align-items-end">
                 <div class="col-12 col-md-5">
                   <label for="arenaNoteTagsInput" class="form-label small fw-semibold mb-1">Tags (comma separated)</label>
-                  <input id="arenaNoteTagsInput" v-model="noteTagsText" type="text" class="form-control form-control-sm" placeholder="revision, graphs, mock-1" @input="onTagsTextChanged" />
+                  <input id="arenaNoteTagsInput" v-model="noteTagsText" type="text" class="form-control form-control-sm ef-touch-target" placeholder="revision, graphs, mock-1" @input="onTagsTextChanged" />
                 </div>
                 <div class="col-12 col-md-4">
                   <label for="arenaErrorLinkSelect" class="form-label small fw-semibold mb-1">Link Error Notebook item</label>
-                  <select id="arenaErrorLinkSelect" class="form-select form-select-sm" @focus="ensureErrorsLoaded" @change="linkSelectedError($event)">
+                  <select id="arenaErrorLinkSelect" class="form-select form-select-sm ef-touch-target" @focus="ensureErrorsLoaded" @change="linkSelectedError($event)">
                     <option value="">Select error to link...</option>
                     <option v-for="err in availableErrors" :key="err.id" :value="err.id">#{{ err.id }} — {{ err.subject || err.exam_type }} ({{ err.status }})</option>
                   </select>
                 </div>
                 <div class="col-12 col-md-3">
-                  <label for="arenaNotePhotoInput" class="form-label small fw-semibold mb-1">Attach photo</label>
-                  <input id="arenaNotePhotoInput" type="file" accept="image/*" class="form-control form-control-sm" @change="attachNotePhoto" />
+                  <ef-file-pick compact input-id="arenaNotePhotoInput" accept="image/*" label="Attach photo" @files="onNotePhotoFiles" />
                 </div>
               </div>
+            </ef-disclosure>
 
-              <!-- Linked Errors & Attached Images Chips -->
-              <div v-if="noteDraft.linked_error_ids.length || noteDraft.attachments.length" class="d-flex flex-wrap gap-2 mb-2">
-                <span v-for="eid in noteDraft.linked_error_ids" :key="'el-' + eid" class="badge bg-warning-subtle text-body d-inline-flex align-items-center gap-1">
-                  Error #{{ eid }}
-                  <button type="button" class="btn-close" style="font-size: 0.6rem;" :aria-label="'Unlink error ' + eid" @click="unlinkError(eid)"></button>
-                </span>
-                <div v-for="att in noteDraft.attachments" :key="att.asset_key" class="border rounded p-1 d-inline-flex align-items-center gap-2 small">
-                  <img v-if="noteAttachmentUrls[att.asset_key]" :src="noteAttachmentUrls[att.asset_key]" :alt="att.name || 'Attached study photo'" style="height: 36px; width: 36px; object-fit: cover;" class="rounded" />
-                  <span>{{ att.name || 'Attachment' }}</span>
-                  <button type="button" class="btn btn-link btn-sm text-danger p-0" :aria-label="'Remove attachment ' + (att.name || att.asset_key)" @click="removeAttachment(att.asset_key)">
-                    <i class="bi bi-x" aria-hidden="true"></i>
-                  </button>
-                </div>
+            <!-- Actions Bar -->
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top pt-3 mt-3 mb-3">
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-ef-primary btn-sm ef-touch-target" @click="saveNoteNow">
+                  <i class="bi bi-save me-1" aria-hidden="true"></i>Save Note
+                </button>
+                <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="sendToNotesPdf">
+                  <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Send to Notes -&gt; PDF
+                </button>
               </div>
-
-              <!-- Actions Bar -->
-              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top pt-2 mb-3">
+              <ef-disclosure label="Export & print options">
                 <div class="d-flex flex-wrap gap-2">
-                  <button type="button" class="btn btn-primary btn-sm" @click="saveNoteNow">
-                    <i class="bi bi-save me-1" aria-hidden="true"></i>Save Note
+                  <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="downloadNoteMarkdown">
+                    <i class="bi bi-download me-1" aria-hidden="true"></i>Download .md
                   </button>
-                  <button type="button" class="btn btn-outline-primary btn-sm" @click="sendToNotesPdf">
-                    <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Send to Notes -&gt; PDF
-                  </button>
-                </div>
-                <div class="d-flex flex-wrap gap-2">
-                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="downloadNoteMarkdown">
-                    <i class="bi bi-download me-1" aria-hidden="true"></i>.md
-                  </button>
-                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="printNotePdf">
+                  <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="printNotePdf">
                     <i class="bi bi-printer me-1" aria-hidden="true"></i>Print PDF
                   </button>
                 </div>
-              </div>
+              </ef-disclosure>
+            </div>
 
-              <!-- Live Sanitized Preview via <ef-rich> -->
-              <div class="border rounded p-3 bg-body-tertiary">
-                <div class="small fw-semibold text-muted mb-2">Live Preview (sanitized Markdown &amp; KaTeX)</div>
-                <ef-rich v-if="noteDraft.content_md" :content="noteDraft.content_md" content-format="md" :question-id="previewCacheKey" scope="arena_note" />
-                <div v-else class="small text-muted">Start writing above to see live formatted Markdown and math here.</div>
+            <!-- Live Sanitized Preview -->
+            <div v-if="noteDraft.content_md" class="border rounded-3 p-3" style="background: var(--ef-bg-raised);">
+              <div class="ef-text-secondary fw-semibold mb-2">Live Preview</div>
+              <ef-rich :content="noteDraft.content_md" content-format="md" :question-id="previewCacheKey" scope="arena_note" />
+            </div>
+          </div>
+        </ef-section-card>
+
+        <!-- Notes History with Search + Filters Sheet -->
+        <ef-section-card title="Saved Notes" :description="notes.length + ' total journal entries'">
+          <template #header-actions>
+            <button type="button" id="arenaNotesFilterBtn" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="notesFilterSheetOpen = true">
+              <i class="bi bi-funnel me-1" aria-hidden="true"></i>Filters<span v-if="activeNotesFilterCount"> ({{ activeNotesFilterCount }})</span>
+            </button>
+          </template>
+
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <div class="flex-grow-1" style="min-width: 220px;">
+              <label for="arenaNoteSearch" class="visually-hidden">Search notes</label>
+              <input id="arenaNoteSearch" v-model.trim="noteSearch" type="search" class="form-control ef-touch-target" placeholder="Search notes by title or keyword..." @keyup.enter="loadNotes" />
+            </div>
+            <button type="button" class="btn btn-outline-primary ef-touch-target" @click="loadNotes">Search</button>
+          </div>
+
+          <div v-if="noteTagFilter || noteDateFilter" class="d-flex flex-wrap gap-2 mb-3">
+            <ef-filter-chip v-if="noteTagFilter" :label="'Tag: ' + noteTagFilter" :active="true" :removable="true" @remove="noteTagFilter = ''; loadNotes()" />
+            <ef-filter-chip v-if="noteDateFilter" :label="'Date: ' + noteDateFilter" :active="true" :removable="true" @remove="noteDateFilter = ''; loadNotes()" />
+          </div>
+
+          <ef-empty-state
+            v-if="notes.length === 0"
+            kind="notes"
+            title="No study notes yet"
+            description="Write a brief takeaway after a study session or practice mock to track your clarity over time."
+            primary-label="Start Today's Note"
+            :examples="['Key formula takeaway', 'Error post-mortem']"
+            @primary="composerExpanded = true"
+            @example="(ex) => { composerExpanded = true; noteDraft.title = ex; }"
+          />
+
+          <div v-else class="d-flex flex-column gap-2">
+            <div
+              v-for="n in visibleNotes"
+              :key="n.id"
+              class="border rounded-3 p-3"
+              :style="noteDraft.id === n.id ? 'border-color: var(--ef-accent); border-width: 2px;' : ''"
+            >
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <button type="button" class="btn btn-link text-body text-start p-0 text-decoration-none fw-semibold flex-grow-1" @click="selectNote(n)">
+                  {{ n.title || 'Untitled Reflection' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-outline-danger btn-sm ef-touch-target"
+                  @click="deleteNote(n)"
+                  :aria-label="'Delete note ' + (n.title || n.local_date)"
+                ><i class="bi bi-trash" aria-hidden="true"></i></button>
               </div>
+              <div class="ef-text-secondary d-flex flex-wrap gap-2 mt-1">
+                <span>{{ n.local_date }}</span>
+                <span v-if="n.mood">Mood {{ moodFace(n.mood) }} {{ n.mood }}/5</span>
+                <span v-if="n.energy">Energy {{ energyText(n.energy) }}</span>
+              </div>
+              <div v-if="(n.tags || []).length" class="d-flex flex-wrap gap-1 mt-2">
+                <span v-for="tg in n.tags" :key="tg" class="ef-filter-chip">#{{ tg }}</span>
+              </div>
+            </div>
+            <div v-if="notes.length > noteVisibleLimit" class="text-center pt-1">
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="noteVisibleLimit += 30">
+                Show more notes ({{ notes.length - noteVisibleLimit }} remaining)
+              </button>
+            </div>
+          </div>
+        </ef-section-card>
+      </section>
+
+      <!-- GOAL CREATE SHEET -->
+      <ef-sheet :open="goalCreateSheetOpen" title="New Study Goal" subtitle="Start with a title and target date. Customize metrics if needed." @close="goalCreateSheetOpen = false">
+        <form @submit.prevent="addGoal" class="d-flex flex-column gap-3">
+          <div>
+            <label for="arenaGoalTitle" class="form-label small fw-semibold mb-1">Goal title</label>
+            <input id="arenaGoalTitle" v-model.trim="goalDraft.title" type="text" class="form-control ef-touch-target" maxlength="220" placeholder="e.g., Reach 80% accuracy in Algorithms" required />
+          </div>
+          <div>
+            <div class="form-label small fw-semibold mb-1">Target date (optional)</div>
+            <ef-date-pick v-model="goalDraft.target_date" label="Target date" input-id="arenaGoalDate" />
+          </div>
+          <ef-disclosure label="More options (metric, target, why)">
+            <div class="d-flex flex-column gap-2">
+              <div class="row g-2">
+                <div class="col-7">
+                  <label for="arenaGoalMetric" class="form-label small fw-semibold mb-1">Progress metric</label>
+                  <select id="arenaGoalMetric" v-model="goalDraft.metric_type" class="form-select form-select-sm ef-touch-target">
+                    <option value="manual">Manual target</option>
+                    <option value="tests_completed">Tests completed</option>
+                    <option value="questions_solved">Questions solved</option>
+                    <option value="study_hours">Study hours</option>
+                    <option value="accuracy_pct">Accuracy %</option>
+                  </select>
+                </div>
+                <div class="col-5">
+                  <label for="arenaGoalTarget" class="form-label small fw-semibold mb-1">Target</label>
+                  <input id="arenaGoalTarget" v-model.number="goalDraft.target_value" type="number" min="1" max="100000" step="0.5" class="form-control form-control-sm ef-touch-target" />
+                </div>
+              </div>
+              <div>
+                <label for="arenaGoalWhy" class="form-label small fw-semibold mb-1">Why this matters</label>
+                <input id="arenaGoalWhy" v-model.trim="goalDraft.why" type="text" class="form-control form-control-sm ef-touch-target" maxlength="300" placeholder="Personal motivation (optional)" />
+              </div>
+            </div>
+          </ef-disclosure>
+          <button type="submit" class="btn btn-ef-primary ef-touch-target">Add Goal</button>
+        </form>
+      </ef-sheet>
+
+      <!-- GOAL DETAIL SHEET -->
+      <ef-sheet :open="Boolean(selectedGoal)" :title="selectedGoal ? selectedGoal.title : ''" subtitle="Track steps, update status, or adjust progress." @close="selectedGoalId = null">
+        <div v-if="selectedGoal" class="d-flex flex-column gap-3">
+          <div class="d-flex align-items-center justify-content-between gap-2 p-3 rounded-3 border" style="background: var(--ef-bg-raised);">
+            <div>
+              <div class="fw-semibold">{{ selectedGoal.effective_value ?? selectedGoal.current_value ?? 0 }} / {{ selectedGoal.target_value }}</div>
+              <div class="ef-text-secondary">{{ metricLabel(selectedGoal.metric_type) }}<span v-if="selectedGoal.target_date"> &middot; {{ daysLeftLabel(selectedGoal) }}</span></div>
+            </div>
+            <ef-progress-ring :percent="goalProgressPct(selectedGoal)" :size="60" :stroke="5" :label="goalProgressPct(selectedGoal) + '%'" />
+          </div>
+
+          <p v-if="selectedGoal.why" class="ef-text-secondary mb-0">Why: {{ selectedGoal.why }}</p>
+
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <ef-segmented :options="goalStatuses" :model-value="selectedGoal.status" @update:modelValue="(st) => updateGoalStatus(selectedGoal, st)" />
+            <div class="d-flex gap-2">
+              <button
+                v-if="selectedGoal.metric_type === 'manual'"
+                type="button"
+                class="btn btn-ef-primary btn-sm ef-touch-target"
+                @click="stepGoalValue(selectedGoal, 1)"
+              >+1 Step</button>
+              <button
+                type="button"
+                class="btn btn-outline-danger btn-sm ef-touch-target"
+                :aria-label="'Delete goal ' + selectedGoal.title"
+                @click="deleteGoal(selectedGoal)"
+              ><i class="bi bi-trash me-1" aria-hidden="true"></i>Delete</button>
+            </div>
+          </div>
+
+          <div class="border-top pt-3">
+            <h3 class="ef-h3 mb-2">Milestones</h3>
+            <div v-if="(selectedGoal.milestones || []).length === 0" class="ef-text-secondary mb-2">No steps added yet.</div>
+            <div v-else class="d-flex flex-column gap-2 mb-3">
+              <div v-for="m in selectedGoal.milestones" :key="m.id" class="d-flex align-items-center justify-content-between gap-2 border rounded p-2">
+                <div class="form-check mb-0">
+                  <input :id="'ms-' + m.id" class="form-check-input" type="checkbox" :checked="m.done" @change="toggleMilestone(m)" />
+                  <label :for="'ms-' + m.id" class="form-check-label" :class="m.done ? 'text-decoration-line-through text-muted' : ''">{{ m.title }}</label>
+                </div>
+                <button type="button" class="btn btn-outline-danger btn-sm ef-touch-target" @click="deleteMilestone(m)" :aria-label="'Delete milestone ' + m.title">
+                  <i class="bi bi-trash" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+
+            <form @submit.prevent="addMilestone(selectedGoal)" class="input-group">
+              <label for="arenaMilestoneInput" class="visually-hidden">Add milestone step</label>
+              <input
+                id="arenaMilestoneInput"
+                v-model.trim="milestoneDrafts[selectedGoal.id]"
+                type="text"
+                class="form-control ef-touch-target"
+                placeholder="Add a milestone step..."
+                :aria-label="'Add milestone for ' + selectedGoal.title"
+              />
+              <button type="submit" class="btn btn-outline-primary ef-touch-target">Add Step</button>
+            </form>
+          </div>
+        </div>
+      </ef-sheet>
+
+      <!-- MANAGE AFFIRMATIONS SHEET -->
+      <ef-sheet :open="affSheetOpen" title="Manage Affirmations" subtitle="Pin your favorite line or repeat affirmations to reinforce calm focus." @close="affSheetOpen = false">
+        <form @submit.prevent="addAffirmation" class="d-flex flex-column gap-2 mb-3">
+          <div>
+            <label for="arenaAffInput" class="form-label small fw-semibold mb-1">New affirmation</label>
+            <input id="arenaAffInput" v-model.trim="affDraft.text" type="text" class="form-control ef-touch-target" maxlength="280" placeholder="e.g., I stay steady under time pressure." required />
+          </div>
+          <div class="d-flex gap-2">
+            <select id="arenaAffCategory" v-model="affDraft.category" class="form-select ef-touch-target" aria-label="Affirmation category">
+              <option value="focus">Focus</option>
+              <option value="calm">Calm</option>
+              <option value="clarity">Clarity</option>
+              <option value="confidence">Confidence</option>
+            </select>
+            <button type="submit" class="btn btn-ef-primary ef-touch-target">Save</button>
+          </div>
+        </form>
+
+        <div v-if="affirmations.length === 0" class="ef-text-secondary">No affirmations yet.</div>
+        <div v-else class="d-flex flex-column gap-2">
+          <div v-for="a in affirmations" :key="a.id" class="border rounded-3 p-2 d-flex justify-content-between align-items-center gap-2">
+            <div>
+              <div class="fw-semibold small">{{ a.text }}</div>
+              <div class="ef-text-secondary">{{ a.category }} &middot; Repeated {{ a.repeat_count || 0 }}/10</div>
+            </div>
+            <div class="d-flex gap-1">
+              <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="toggleAffirmationPin(a)" :aria-label="(a.pinned ? 'Unpin ' : 'Pin ') + a.text">
+                <i class="bi" :class="a.pinned ? 'bi-pin-angle-fill text-primary' : 'bi-pin-angle'" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="btn btn-outline-danger btn-sm ef-touch-target" @click="deleteAffirmation(a)" :aria-label="'Delete affirmation ' + a.text">
+                <i class="bi bi-trash" aria-hidden="true"></i>
+              </button>
             </div>
           </div>
         </div>
-      </section>
+      </ef-sheet>
+
+      <!-- ADD VISION CARD SHEET -->
+      <ef-sheet :open="visionSheetOpen" title="Add Vision Card" subtitle="Photos stay locally in your browser's storage." @close="visionSheetOpen = false">
+        <form @submit.prevent="addVisionItem" class="d-flex flex-column gap-3">
+          <div>
+            <label for="arenaVisionTitle" class="form-label small fw-semibold mb-1">Vision headline</label>
+            <input id="arenaVisionTitle" v-model.trim="visionDraft.title" type="text" class="form-control ef-touch-target" maxlength="160" placeholder="e.g., Top 100 All India Rank" required />
+          </div>
+          <div>
+            <label for="arenaVisionCaption" class="form-label small fw-semibold mb-1">Short caption (optional)</label>
+            <input id="arenaVisionCaption" v-model.trim="visionDraft.caption" type="text" class="form-control ef-touch-target" maxlength="220" placeholder="Consistent daily execution" />
+          </div>
+          <div>
+            <ef-file-pick
+              input-id="arenaVisionFile"
+              accept="image/*"
+              :label="visionDraft.pendingFile ? ('Selected: ' + visionDraft.pendingFile.name) : 'Choose local photo (optional)'"
+              @files="onVisionFilesSelected"
+            />
+          </div>
+          <button type="submit" class="btn btn-ef-primary ef-touch-target">Add Card</button>
+        </form>
+      </ef-sheet>
+
+      <!-- NOTES FILTERS SHEET -->
+      <ef-sheet :open="notesFilterSheetOpen" title="Filter Notes" subtitle="Narrow your journal history by tag or date." @close="notesFilterSheetOpen = false">
+        <div class="d-flex flex-column gap-3">
+          <div>
+            <label for="arenaNoteTagFilter" class="form-label small fw-semibold mb-1">Tag</label>
+            <input id="arenaNoteTagFilter" v-model.trim="noteTagFilter" type="text" class="form-control ef-touch-target" placeholder="e.g., mock, dp" />
+          </div>
+          <div>
+            <div class="form-label small fw-semibold mb-1">Date</div>
+            <ef-date-pick v-model="noteDateFilter" label="Filter date" input-id="arenaNoteDateFilter" />
+          </div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-ef-primary ef-touch-target" @click="notesFilterSheetOpen = false; loadNotes()">Apply Filters</button>
+            <button type="button" class="btn btn-outline-secondary ef-touch-target" @click="noteTagFilter = ''; noteDateFilter = ''; notesFilterSheetOpen = false; loadNotes()">Clear</button>
+          </div>
+        </div>
+      </ef-sheet>
 
       <!-- VISUALIZE SLIDESHOW MODAL -->
       <div
@@ -520,30 +634,30 @@ const ArenaManifestTab = {
                   {{ breatheLabel }}
                 </div>
                 <div class="text-start">
-                  <div class="small text-muted">Session timer</div>
-                  <div class="h4 ef-mono mb-0">{{ formatTimer(slideshowRemainingSec) }}</div>
+                  <div class="ef-text-secondary">Session timer</div>
+                  <div class="h4 ef-mono ef-tabular mb-0">{{ formatTimer(slideshowRemainingSec) }}</div>
                   <div class="btn-group btn-group-sm mt-1" role="group" aria-label="Slideshow duration">
-                    <button type="button" class="btn" :class="slideshowDuration === 60 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(60)">1m</button>
-                    <button type="button" class="btn" :class="slideshowDuration === 120 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(120)">2m</button>
-                    <button type="button" class="btn" :class="slideshowDuration === 300 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(300)">5m</button>
+                    <button type="button" class="btn ef-touch-target" :class="slideshowDuration === 60 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(60)">1m</button>
+                    <button type="button" class="btn ef-touch-target" :class="slideshowDuration === 120 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(120)">2m</button>
+                    <button type="button" class="btn ef-touch-target" :class="slideshowDuration === 300 ? 'btn-primary' : 'btn-outline-secondary'" @click="setSlideshowDuration(300)">5m</button>
                   </div>
                 </div>
               </div>
 
               <div v-if="currentSlide" class="p-4 border rounded bg-body-tertiary">
                 <img v-if="currentSlide.imageUrl" :src="currentSlide.imageUrl" :alt="currentSlide.title" class="rounded mb-3" style="max-height: 220px; max-width: 100%; object-fit: contain;" />
-                <div class="badge bg-primary-subtle text-body mb-2">{{ currentSlide.kind }}</div>
+                <div class="ef-chip ef-chip--accent mb-2">{{ currentSlide.kind }}</div>
                 <h3 class="h4 fw-bold mb-1">{{ currentSlide.title }}</h3>
                 <p v-if="currentSlide.caption" class="text-muted mb-0">{{ currentSlide.caption }}</p>
               </div>
             </div>
             <div class="modal-footer justify-content-between">
               <div class="d-flex gap-2">
-                <button type="button" class="btn btn-outline-secondary btn-sm" @click="prevSlide">Previous</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" @click="nextSlide">Next</button>
-                <button type="button" class="btn btn-outline-primary btn-sm" @click="slideshowPaused = !slideshowPaused">{{ slideshowPaused ? 'Resume' : 'Pause' }}</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="prevSlide">Previous</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="nextSlide">Next</button>
+                <button type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="slideshowPaused = !slideshowPaused">{{ slideshowPaused ? 'Resume' : 'Pause' }}</button>
               </div>
-              <button type="button" class="btn btn-primary btn-sm" @click="closeSlideshow">Done</button>
+              <button type="button" class="btn btn-ef-primary btn-sm ef-touch-target" @click="closeSlideshow">Done</button>
             </div>
           </div>
         </div>
@@ -562,6 +676,14 @@ const ArenaManifestTab = {
       { id: "achieved", label: "Achieved" },
       { id: "parked", label: "Parked" },
     ];
+    const goalStatuses = [
+      { id: "active", label: "Active" },
+      { id: "achieved", label: "Achieved" },
+      { id: "parked", label: "Parked" },
+    ];
+    const goalCreateSheetOpen = ref(false);
+    const selectedGoalId = ref(null);
+    const selectedGoal = computed(() => goals.value.find((g) => g.id === selectedGoalId.value) || null);
     const goalDraft = reactive({
       title: "",
       why: "",
@@ -573,17 +695,19 @@ const ArenaManifestTab = {
 
     const affirmations = ref([]);
     const affDraft = reactive({ text: "", category: "focus" });
+    const affIndex = ref(0);
+    const affSheetOpen = ref(false);
 
     const visionItems = ref([]);
     const visionDraft = reactive({ title: "", caption: "", pendingFile: null });
-    const visionFileInput = ref(null);
     const visionImageUrls = reactive({});
+    const visionSheetOpen = ref(false);
 
     // Slideshow state
     const showSlideshow = ref(false);
     const slideshowPaused = ref(false);
-    const slideshowDuration = ref(120);
-    const slideshowRemainingSec = ref(120);
+    const slideshowDuration = ref(300);
+    const slideshowRemainingSec = ref(300);
     const slideIdx = ref(0);
     const breatheTick = ref(0);
     let slideshowIv = null;
@@ -594,6 +718,8 @@ const ArenaManifestTab = {
     const noteSearch = ref("");
     const noteTagFilter = ref("");
     const noteDateFilter = ref("");
+    const notesFilterSheetOpen = ref(false);
+    const composerExpanded = ref(false);
     const availableErrors = ref([]);
     let errorsLoaded = false;
     const saveStateLabel = ref("Saved");
@@ -602,6 +728,18 @@ const ArenaManifestTab = {
     const noteVisibleLimit = ref(30);
     const visibleNotes = computed(() => notes.value.slice(0, noteVisibleLimit.value));
     const quickEmojis = ["🔥", "💡", "✅", "🧠", "💪"];
+    const moodOptions = [
+      { val: 1, face: "😫", label: "Drained" },
+      { val: 2, face: "😕", label: "Low" },
+      { val: 3, face: "😐", label: "Steady" },
+      { val: 4, face: "🙂", label: "Good" },
+      { val: 5, face: "🤩", label: "Great" },
+    ];
+    const energySteps = [
+      { val: 1, label: "Low", icon: "bi-battery" },
+      { val: 3, label: "Medium", icon: "bi-battery-half" },
+      { val: 5, label: "Full", icon: "bi-battery-full" },
+    ];
 
     const noteDraft = reactive({
       id: null,
@@ -609,7 +747,7 @@ const ArenaManifestTab = {
       title: "",
       content_md: "",
       mood: 4,
-      energy: 4,
+      energy: 3,
       tags: [],
       linked_error_ids: [],
       attachments: [],
@@ -617,7 +755,6 @@ const ArenaManifestTab = {
     const noteTagsText = ref("");
     let autosaveTimer = null;
 
-    // Speech recognition (only exposed when supported)
     const SpeechRecCtor = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
     const speechSupported = Boolean(SpeechRecCtor);
     const dictating = ref(false);
@@ -630,6 +767,36 @@ const ArenaManifestTab = {
     const filteredGoals = computed(() => {
       if (goalFilter.value === "all") return goals.value;
       return goals.value.filter((g) => g.status === goalFilter.value);
+    });
+
+    const activeAffirmations = computed(() => {
+      const list = affirmations.value.filter((x) => x.active !== false);
+      const pinned = list.filter((x) => x.pinned);
+      const rest = list.filter((x) => !x.pinned);
+      return pinned.concat(rest);
+    });
+
+    const displayedAffirmation = computed(() => {
+      if (!activeAffirmations.value.length) return null;
+      return activeAffirmations.value[affIndex.value % activeAffirmations.value.length];
+    });
+
+    const isComposerOpen = computed(() => {
+      return Boolean(composerExpanded.value || noteDraft.id || noteDraft.title || noteDraft.content_md);
+    });
+
+    const activeNotesFilterCount = computed(() => {
+      let c = 0;
+      if (noteTagFilter.value) c += 1;
+      if (noteDateFilter.value) c += 1;
+      return c;
+    });
+
+    const energyStepActive = computed(() => {
+      const e = Number(noteDraft.energy || 3);
+      if (e <= 2) return 1;
+      if (e >= 4) return 5;
+      return 3;
     });
 
     const weeklyNoteStats = computed(() => {
@@ -689,6 +856,20 @@ const ArenaManifestTab = {
       return Math.min(100, Math.max(0, Math.round((cur / tgt) * 100)));
     }
 
+    function doneMilestonesCount(g) {
+      return (g?.milestones || []).filter((m) => m.done).length;
+    }
+
+    function daysLeftLabel(g) {
+      if (!g?.target_date) return "";
+      const tgt = new Date(`${g.target_date}T00:00:00`);
+      const base = new Date(`${props.todayIso}T00:00:00`);
+      const diff = Math.round((tgt.getTime() - base.getTime()) / 86400000);
+      if (diff < 0) return `${Math.abs(diff)}d overdue`;
+      if (diff === 0) return "Due today";
+      return `${diff}d left`;
+    }
+
     function metricLabel(mt) {
       const map = {
         manual: "Manual",
@@ -700,11 +881,32 @@ const ArenaManifestTab = {
       return map[mt] || mt;
     }
 
+    function moodFace(val) {
+      const m = moodOptions.find((x) => x.val === Number(val));
+      return m ? m.face : "🙂";
+    }
+
+    function energyText(val) {
+      const n = Number(val || 3);
+      if (n <= 2) return "Low";
+      if (n >= 4) return "Full";
+      return "Medium";
+    }
+
     function formatTimer(sec) {
       const s = Math.max(0, Number(sec || 0));
       const m = Math.floor(s / 60);
       const r = s % 60;
       return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    function openGoalCreateSheet(presetTitle) {
+      if (typeof presetTitle === "string" && presetTitle) goalDraft.title = presetTitle;
+      goalCreateSheetOpen.value = true;
+    }
+
+    function openGoalDetail(g) {
+      selectedGoalId.value = g.id;
     }
 
     async function loadManifestData() {
@@ -745,6 +947,7 @@ const ArenaManifestTab = {
         goalDraft.title = "";
         goalDraft.why = "";
         goalDraft.target_date = "";
+        goalCreateSheetOpen.value = false;
       } catch (e) {
         store.toast(e.message || "Could not add goal", "danger");
       }
@@ -773,6 +976,7 @@ const ArenaManifestTab = {
       try {
         await api.del(`/api/arena/goals/${goal.id}`);
         goals.value = goals.value.filter((g) => g.id !== goal.id);
+        if (selectedGoalId.value === goal.id) selectedGoalId.value = null;
       } catch (e) {
         store.toast(e.message || "Could not delete goal", "danger");
       }
@@ -813,6 +1017,16 @@ const ArenaManifestTab = {
       }
     }
 
+    function prevAffirmation() {
+      if (!activeAffirmations.value.length) return;
+      affIndex.value = (affIndex.value - 1 + activeAffirmations.value.length) % activeAffirmations.value.length;
+    }
+
+    function nextAffirmation() {
+      if (!activeAffirmations.value.length) return;
+      affIndex.value = (affIndex.value + 1) % activeAffirmations.value.length;
+    }
+
     async function addAffirmation() {
       if (!affDraft.text) return;
       try {
@@ -822,6 +1036,7 @@ const ArenaManifestTab = {
         });
         affirmations.value.unshift(res.affirmation);
         affDraft.text = "";
+        affIndex.value = 0;
         emit("affirmation-updated");
       } catch (e) {
         store.toast(e.message || "Could not save affirmation", "danger");
@@ -858,9 +1073,8 @@ const ArenaManifestTab = {
       }
     }
 
-    function onVisionFileSelected(ev) {
-      const f = ev.target?.files?.[0] || null;
-      visionDraft.pendingFile = f;
+    function onVisionFilesSelected(files) {
+      visionDraft.pendingFile = files && files[0] ? files[0] : null;
     }
 
     async function addVisionItem() {
@@ -890,7 +1104,7 @@ const ArenaManifestTab = {
         visionDraft.title = "";
         visionDraft.caption = "";
         visionDraft.pendingFile = null;
-        if (visionFileInput.value) visionFileInput.value.value = "";
+        visionSheetOpen.value = false;
       } catch (e) {
         store.toast(e.message || "Could not add vision card", "danger");
       }
@@ -953,7 +1167,6 @@ const ArenaManifestTab = {
       }
     }
 
-    // Daily Quick Note methods
     async function loadNotes() {
       try {
         const params = new URLSearchParams();
@@ -981,12 +1194,13 @@ const ArenaManifestTab = {
     }
 
     function selectNote(n) {
+      composerExpanded.value = true;
       noteDraft.id = n.id;
       noteDraft.local_date = n.local_date || props.todayIso;
       noteDraft.title = n.title || "";
       noteDraft.content_md = n.content_md || "";
       noteDraft.mood = n.mood ?? 4;
-      noteDraft.energy = n.energy ?? 4;
+      noteDraft.energy = n.energy ?? 3;
       noteDraft.tags = Array.isArray(n.tags) ? n.tags.slice() : [];
       noteDraft.linked_error_ids = Array.isArray(n.linked_error_ids) ? n.linked_error_ids.slice() : [];
       noteDraft.attachments = Array.isArray(n.attachments) ? n.attachments.slice() : [];
@@ -997,12 +1211,13 @@ const ArenaManifestTab = {
 
     function startNewNote() {
       if (autosaveTimer) clearTimeout(autosaveTimer);
+      composerExpanded.value = true;
       noteDraft.id = null;
       noteDraft.local_date = props.selectedDate || props.todayIso;
       noteDraft.title = "";
       noteDraft.content_md = "";
       noteDraft.mood = 4;
-      noteDraft.energy = 4;
+      noteDraft.energy = 3;
       noteDraft.tags = [];
       noteDraft.linked_error_ids = [];
       noteDraft.attachments = [];
@@ -1011,7 +1226,8 @@ const ArenaManifestTab = {
     }
 
     function scheduleNoteAutosave() {
-      saveStateLabel.value = "Unsaved changes...";
+      composerExpanded.value = true;
+      saveStateLabel.value = "Saving...";
       if (autosaveTimer) clearTimeout(autosaveTimer);
       autosaveTimer = setTimeout(() => {
         saveNoteNow();
@@ -1098,8 +1314,8 @@ const ArenaManifestTab = {
       scheduleNoteAutosave();
     }
 
-    async function attachNotePhoto(ev) {
-      const file = ev.target?.files?.[0];
+    async function onNotePhotoFiles(files) {
+      const file = files && files[0];
       if (!file) return;
       const uid = effectiveUserId();
       if (!uid || typeof localDb === "undefined" || !localDb.saveNotesImage) {
@@ -1115,8 +1331,6 @@ const ArenaManifestTab = {
         scheduleNoteAutosave();
       } catch (e) {
         store.toast(e.message || "Could not attach photo", "danger");
-      } finally {
-        ev.target.value = "";
       }
     }
 
@@ -1146,12 +1360,8 @@ const ArenaManifestTab = {
             scheduleNoteAutosave();
           }
         };
-        speechRec.onend = () => {
-          dictating.value = false;
-        };
-        speechRec.onerror = () => {
-          dictating.value = false;
-        };
+        speechRec.onend = () => { dictating.value = false; };
+        speechRec.onerror = () => { dictating.value = false; };
         speechRec.start();
         dictating.value = true;
       } catch (_) {
@@ -1226,7 +1436,7 @@ const ArenaManifestTab = {
       const title = noteDraft.title || `Study Note (${noteDraft.local_date})`;
       const metaParts = [`Date: ${noteDraft.local_date}`];
       if (noteDraft.mood) metaParts.push(`Mood: ${noteDraft.mood}/5`);
-      if (noteDraft.energy) metaParts.push(`Energy: ${noteDraft.energy}/5`);
+      if (noteDraft.energy) metaParts.push(`Energy: ${energyText(noteDraft.energy)}`);
       if (noteDraft.tags.length) metaParts.push(`Tags: ${noteDraft.tags.map((t) => "#" + t).join(" ")}`);
       return `# ${title}\n\n_${metaParts.join(" | ")}_\n\n${noteDraft.content_md || ""}\n`;
     }
@@ -1304,10 +1514,7 @@ const ArenaManifestTab = {
         };
         iframe.addEventListener("load", () => {
           const win = iframe.contentWindow;
-          if (!win) {
-            cleanup();
-            return;
-          }
+          if (!win) { cleanup(); return; }
           win.addEventListener("afterprint", cleanup, { once: true });
           try {
             win.focus();
@@ -1324,7 +1531,10 @@ const ArenaManifestTab = {
     }
 
     onMounted(async () => {
-      await Promise.all([loadManifestData(), loadNotes()]);
+      const jobs = [];
+      if (props.mode !== "notes") jobs.push(loadManifestData());
+      if (props.mode !== "manifest") jobs.push(loadNotes());
+      await Promise.all(jobs);
     });
 
     onUnmounted(() => {
@@ -1339,8 +1549,16 @@ const ArenaManifestTab = {
       goals,
       goalFilter,
       goalFilters,
+      goalStatuses,
       filteredGoals,
       goalDraft,
+      goalCreateSheetOpen,
+      selectedGoalId,
+      selectedGoal,
+      openGoalCreateSheet,
+      openGoalDetail,
+      doneMilestonesCount,
+      daysLeftLabel,
       milestoneDrafts,
       goalProgressPct,
       metricLabel,
@@ -1352,16 +1570,22 @@ const ArenaManifestTab = {
       toggleMilestone,
       deleteMilestone,
       affirmations,
+      activeAffirmations,
+      displayedAffirmation,
+      affIndex,
+      affSheetOpen,
       affDraft,
+      prevAffirmation,
+      nextAffirmation,
       addAffirmation,
       toggleAffirmationPin,
       repeatAffirmation,
       deleteAffirmation,
       visionItems,
       visionDraft,
-      visionFileInput,
+      visionSheetOpen,
       visionImageUrls,
-      onVisionFileSelected,
+      onVisionFilesSelected,
       addVisionItem,
       deleteVisionItem,
       showSlideshow,
@@ -1384,6 +1608,10 @@ const ArenaManifestTab = {
       noteSearch,
       noteTagFilter,
       noteDateFilter,
+      notesFilterSheetOpen,
+      activeNotesFilterCount,
+      composerExpanded,
+      isComposerOpen,
       weeklyNoteStats,
       saveStateLabel,
       noteDraft,
@@ -1392,6 +1620,11 @@ const ArenaManifestTab = {
       noteAttachmentUrls,
       availableErrors,
       quickEmojis,
+      moodOptions,
+      energySteps,
+      energyStepActive,
+      moodFace,
+      energyText,
       previewCacheKey,
       speechSupported,
       dictating,
@@ -1408,7 +1641,7 @@ const ArenaManifestTab = {
       ensureErrorsLoaded,
       linkSelectedError,
       unlinkError,
-      attachNotePhoto,
+      onNotePhotoFiles,
       removeAttachment,
       toggleDictation,
       saveNoteNow,
@@ -1420,4 +1653,3 @@ const ArenaManifestTab = {
   },
 };
 if (typeof window !== "undefined") window.ArenaManifestTab = ArenaManifestTab;
-
