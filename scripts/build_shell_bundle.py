@@ -12,6 +12,7 @@ SHELL_FILES = [
     "static/components/EfModal.js",
     "static/components/EfPinModal.js",
     "static/components/EfAsset.js",
+    "static/components/EfUi.js",
     "static/components/NotFoundView.js",
     "static/js/router.js",
     "static/js/app.js",

@@ -118,9 +118,20 @@
     <!-- Sticky Header -->
     <header class="ef-header sticky-top" v-if="!isExamFocusMode">
       <div class="container-fluid px-3 px-lg-4 d-flex align-items-center justify-content-between gap-3">
-        <div class="d-flex align-items-center gap-3">
+        <div class="d-flex align-items-center gap-2">
+          <button
+            id="sidebarCollapseBtn"
+            type="button"
+            class="btn btn-sm ef-icon-btn d-none d-lg-inline-flex"
+            @click="toggleSidebar"
+            :aria-expanded="sidebarCollapsed ? 'false' : 'true'"
+            aria-label="Toggle navigation sidebar"
+            title="Collapse or expand sidebar"
+          >
+            <i class="bi" :class="sidebarCollapsed ? 'bi-layout-sidebar' : 'bi-layout-sidebar-inset'" aria-hidden="true"></i>
+          </button>
           <router-link to="/" class="ef-brand text-decoration-none d-flex align-items-center gap-2">
-            <span class="ef-brand-icon"><i class="bi bi-mortarboard-fill"></i></span>
+            <span class="ef-brand-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span>
             <span>ExamForge</span>
           </router-link>
         </div>
@@ -163,141 +174,173 @@
           </div>
         </div>
 
-        <!-- Header Controls: Pomodoro, Accent Palette, Theme Toggle, Shortcuts -->
+        <!-- Clean Header Right: Pomodoro Popover + Account Menu (Initials Avatar) -->
         <div class="d-flex align-items-center gap-2">
-          <!-- Pomodoro Widget -->
-          <div class="ef-pomodoro d-none d-lg-flex align-items-center gap-2" title="Study Pomodoro Timer">
+          <!-- Pomodoro Popover Trigger -->
+          <div class="position-relative">
             <button
-              class="btn btn-sm ef-icon-btn"
-              @click="store.togglePomodoro()"
-              :aria-label="store.pomodoro.running ? 'Pause Pomodoro' : 'Start Pomodoro'"
-            >
-              <i class="bi" :class="store.pomodoro.running ? 'bi-pause-fill text-warning' : 'bi-stopwatch'"></i>
-            </button>
-            <span class="ef-mono small fw-semibold">{{ store.pomodoroFormatted }}</span>
-            <button
-              v-if="store.pomodoro.running || store.pomodoro.secondsLeft !== store.pomodoro.totalSeconds"
-              class="btn btn-sm ef-icon-btn"
-              @click="store.resetPomodoro()"
-              title="Reset Pomodoro"
-            >
-              <i class="bi bi-arrow-counterclockwise"></i>
-            </button>
-          </div>
-
-          <!-- Accent Palette Selector -->
-          <div class="dropdown">
-            <button
-              class="btn btn-sm ef-icon-btn dropdown-toggle"
+              id="pomodoroPopoverBtn"
               type="button"
-              data-bs-toggle="dropdown"
-              aria-label="Select accent color"
-              title="Accent Palette"
+              class="btn btn-sm ef-icon-btn position-relative"
+              @click="pomodoroOpen = !pomodoroOpen; accountMenuOpen = false"
+              :aria-expanded="pomodoroOpen ? 'true' : 'false'"
+              aria-label="Pomodoro timer"
+              title="Study Pomodoro Timer"
             >
-              <span class="ef-palette-dot" :data-palette="store.accent"></span>
+              <i class="bi" :class="store.pomodoro.running ? 'bi-pause-circle text-warning' : 'bi-stopwatch'" aria-hidden="true"></i>
+              <span v-if="store.pomodoro.running" class="position-absolute top-0 start-100 translate-middle p-1 bg-warning border border-dark rounded-circle"></span>
             </button>
-            <ul class="dropdown-menu dropdown-menu-end ef-dropdown-menu">
-              <li class="dropdown-header small">Accent Palette</li>
-              <li v-for="pal in ['indigo', 'emerald', 'purple', 'amber']" :key="pal">
-                <button
-                  class="dropdown-item d-flex align-items-center gap-2 text-capitalize"
-                  :class="{ active: store.accent === pal }"
-                  @click="store.setAccent(pal)"
-                >
-                  <span class="ef-palette-dot" :data-palette="pal"></span>
-                  <span>{{ pal }}</span>
-                </button>
-              </li>
-            </ul>
+            <div v-if="pomodoroOpen" id="pomodoroPopover" class="ef-popover-card" role="dialog" aria-label="Study Pomodoro timer">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="fw-semibold small">Study Pomodoro</span>
+                <button type="button" class="btn-close" aria-label="Close Pomodoro" @click="pomodoroOpen = false"></button>
+              </div>
+              <div class="text-center py-2">
+                <div class="ef-h1 ef-mono mb-2">{{ store.pomodoroFormatted }}</div>
+                <div class="d-flex justify-content-center gap-2">
+                  <button type="button" class="btn btn-ef-primary btn-sm" @click="store.togglePomodoro()">
+                    {{ store.pomodoro.running ? 'Pause' : 'Start 25m' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    @click="store.resetPomodoro()"
+                  >Reset</button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <!-- Theme Toggle -->
-          <button
-            class="btn btn-sm ef-icon-btn"
-            @click="store.toggleTheme()"
-            :aria-label="store.effectiveTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
-            title="Toggle Light / Dark Theme"
-          >
-            <i class="bi" :class="store.effectiveTheme === 'dark' ? 'bi-sun-fill text-warning' : 'bi-moon-stars-fill'"></i>
-          </button>
-
-          <!-- Install App (PWA) -->
-          <button
-            v-if="store.installPrompt"
-            class="btn btn-sm ef-icon-btn"
-            @click="installPwa"
-            title="Install on Home Screen"
-          >
-            <i class="bi bi-phone me-1"></i><span class="d-none d-md-inline">Install</span>
-          </button>
-
-          <!-- Keyboard Shortcuts Modal Trigger -->
-          <button
-            class="btn btn-sm ef-icon-btn d-none d-sm-inline-flex"
-            @click="shortcutsModalOpen = true"
-            aria-label="Keyboard shortcuts"
-            title="Keyboard Shortcuts (?)"
-          >
-            <i class="bi bi-keyboard"></i>
-          </button>
-
-          <!-- Sign Out -->
-          <button class="btn btn-sm ef-icon-btn" @click="store.logout()" title="Sign Out">
-            <i class="bi bi-box-arrow-right"></i>
-          </button>
+          <!-- Account Menu (Theme, Accent, Install, Shortcuts, Sign Out) -->
+          <div class="position-relative">
+            <button
+              id="accountMenuBtn"
+              type="button"
+              class="ef-avatar-btn"
+              @click="accountMenuOpen = !accountMenuOpen; pomodoroOpen = false"
+              :aria-expanded="accountMenuOpen ? 'true' : 'false'"
+              :aria-label="userInitials + ' account and appearance menu'"
+              title="Account, Theme & Shortcuts"
+            >
+              <span>{{ userInitials }}</span>
+            </button>
+            <div v-if="accountMenuOpen" id="accountMenuPopover" class="ef-menu-popover" role="dialog" aria-label="Account menu">
+              <div class="px-3 py-2 border-bottom mb-1">
+                <div class="fw-semibold small">{{ store.user ? store.user.username : 'Student' }}</div>
+                <div class="ef-text-secondary">{{ store.user && store.user.is_admin ? 'Administrator' : 'Student Account' }}</div>
+              </div>
+              <button
+                type="button"
+                class="ef-menu-item justify-content-between"
+                @click="store.toggleTheme()"
+              >
+                <span><i class="bi me-2" :class="store.effectiveTheme === 'dark' ? 'bi-sun-fill text-warning' : 'bi-moon-stars-fill'" aria-hidden="true"></i>Theme</span>
+                <span class="badge bg-secondary-subtle text-body">{{ store.effectiveTheme === 'dark' ? 'Dark' : 'Light' }}</span>
+              </button>
+              <div class="px-3 py-2">
+                <div class="ef-text-secondary mb-1">Accent colour</div>
+                <div class="d-flex gap-2">
+                  <button
+                    v-for="pal in ['indigo', 'emerald', 'purple', 'amber']"
+                    :key="pal"
+                    type="button"
+                    class="btn btn-sm p-1 border rounded-circle d-inline-flex align-items-center justify-content-center"
+                    :class="store.accent === pal ? 'border-primary border-2' : 'border-secondary-subtle'"
+                    style="width: 30px; height: 30px;"
+                    :aria-label="'Accent ' + pal"
+                    @click="store.setAccent(pal)"
+                  >
+                    <span class="ef-palette-dot" :data-palette="pal"></span>
+                  </button>
+                </div>
+              </div>
+              <button
+                v-if="store.installPrompt"
+                type="button"
+                class="ef-menu-item"
+                @click="accountMenuOpen = false; installPwa()"
+              >
+                <i class="bi bi-phone me-2" aria-hidden="true"></i>Install App
+              </button>
+              <button
+                type="button"
+                class="ef-menu-item"
+                @click="accountMenuOpen = false; shortcutsModalOpen = true"
+              >
+                <i class="bi bi-keyboard me-2" aria-hidden="true"></i>Keyboard Shortcuts (?)
+              </button>
+              <div class="border-top mt-1 pt-1">
+                <button
+                  type="button"
+                  class="ef-menu-item text-danger"
+                  title="Sign Out"
+                  data-testid="signout-btn"
+                  @click="accountMenuOpen = false; store.logout()"
+                >
+                  <i class="bi bi-box-arrow-right me-2" aria-hidden="true"></i>Sign Out
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </header>
 
-    <!-- Main Layout: Sidebar + Content -->
+    <!-- Main Layout: Grouped Collapsible Sidebar + Centered Content -->
     <div class="ef-shell" :class="{ 'ef-shell-focus': isExamFocusMode }">
       <!-- Desktop Sidebar -->
-      <aside class="ef-sidebar d-none d-lg-flex flex-column justify-content-between" v-if="!isExamFocusMode">
+      <aside class="ef-sidebar d-none d-lg-flex flex-column justify-content-between" :class="{ 'is-collapsed': sidebarCollapsed }" v-if="!isExamFocusMode">
         <nav class="ef-nav-list" aria-label="Main navigation">
-          <router-link to="/" class="ef-nav-item" exact-active-class="active">
-            <i class="bi bi-grid-1x2-fill"></i>
-            <span>Dashboard</span>
+          <div v-if="!sidebarCollapsed" class="ef-nav-group-label">Learn</div>
+          <router-link to="/" class="ef-nav-item" exact-active-class="active" :title="sidebarCollapsed ? 'Dashboard' : undefined">
+            <i class="bi bi-grid-1x2-fill" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Dashboard</span>
           </router-link>
-          <router-link to="/take-test" class="ef-nav-item" active-class="active">
-            <i class="bi bi-file-earmark-arrow-up-fill"></i>
-            <span>Take Test</span>
+          <router-link to="/take-test" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Take Test' : undefined">
+            <i class="bi bi-file-earmark-arrow-up-fill" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Take Test</span>
           </router-link>
-          <router-link to="/solutions" class="ef-nav-item" active-class="active">
-            <i class="bi bi-check2-square"></i>
-            <span>Answers &amp; Solutions</span>
+          <router-link to="/solutions" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Answers & Solutions' : undefined">
+            <i class="bi bi-check2-square" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Answers &amp; Solutions</span>
           </router-link>
-          <router-link to="/errors" class="ef-nav-item" active-class="active">
-            <i class="bi bi-journal-x"></i>
-            <span>Error Analysis</span>
+          <router-link to="/errors" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Error Analysis' : undefined">
+            <i class="bi bi-journal-x" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Error Analysis</span>
           </router-link>
-          <router-link to="/arena" class="ef-nav-item" active-class="active">
-            <i class="bi bi-bullseye"></i>
-            <span>My Arena</span>
+
+          <div v-if="!sidebarCollapsed" class="ef-nav-group-label mt-2">Grow</div>
+          <router-link to="/arena" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'My Arena' : undefined">
+            <i class="bi bi-bullseye" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">My Arena</span>
           </router-link>
-          <router-link to="/notes-pdf" class="ef-nav-item" active-class="active">
-            <i class="bi bi-file-earmark-pdf"></i>
-            <span>Notes -&gt; PDF</span>
+          <router-link to="/notes-pdf" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Notes -> PDF' : undefined">
+            <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Notes -&gt; PDF</span>
           </router-link>
-          <router-link to="/help" class="ef-nav-item" active-class="active">
-            <i class="bi bi-question-circle"></i>
-            <span>How to Use</span>
+
+          <div v-if="!sidebarCollapsed" class="ef-nav-group-label mt-2">More</div>
+          <router-link to="/help" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'How to Use' : undefined">
+            <i class="bi bi-question-circle" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">How to Use</span>
           </router-link>
-          <router-link to="/settings" class="ef-nav-item" active-class="active">
-            <i class="bi bi-sliders"></i>
-            <span>Settings</span>
+          <router-link to="/settings" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Settings' : undefined">
+            <i class="bi bi-sliders" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Settings</span>
           </router-link>
           <router-link
             v-if="store.user && store.user.is_admin"
             to="/admin"
             class="ef-nav-item justify-content-between"
             active-class="active"
+            :title="sidebarCollapsed ? 'Admin' : undefined"
           >
             <span class="d-flex align-items-center gap-2">
               <i class="bi" :class="store.adminPin.unlocked ? 'bi-unlock-fill text-success' : 'bi-lock-fill'" aria-hidden="true"></i>
-              <span>Admin</span>
+              <span v-if="!sidebarCollapsed" class="ef-nav-label">Admin</span>
             </span>
             <span
-              v-if="store.adminReminderActive"
+              v-if="store.adminReminderActive && !sidebarCollapsed"
               class="ef-nav-dot"
               aria-label="Action needed"
               title="Hosting or backup reminder active"
@@ -306,7 +349,7 @@
         </nav>
 
         <!-- Sidebar Study Streak Mini Card -->
-        <div class="ef-sidebar-footer">
+        <div v-if="!sidebarCollapsed" class="ef-sidebar-footer">
           <div class="ef-mini-goal-card">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <span class="small fw-semibold"><i class="bi bi-fire text-warning me-1"></i>Study Streak</span>

@@ -270,6 +270,7 @@ def test_swr_cache_isolation_and_mobile_vitals(app):
             assert got_u1 == {"secret": "u1-only"}
             assert got_u2 is None
 
+            page.locator("#accountMenuBtn").click()
             page.locator("button[title='Sign Out']").click()
             page.wait_for_selector("#authUsername", timeout=10000)
             page.wait_for_timeout(150)

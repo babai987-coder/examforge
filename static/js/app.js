@@ -13,6 +13,21 @@ const app = Vue.createApp({
     const searchInputRef = ref(null);
     const shortcutsModalOpen = ref(false);
     const mobileMoreOpen = ref(false);
+    const pomodoroOpen = ref(false);
+    const accountMenuOpen = ref(false);
+    const sidebarCollapsed = ref(localStorage.getItem("ef_sidebar_collapsed") === "1");
+
+    const userInitials = computed(() => {
+      const u = String(store.user?.username || "S").trim();
+      const parts = u.split(/[\s._-]+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return u.slice(0, 2).toUpperCase();
+    });
+
+    function toggleSidebar() {
+      sidebarCollapsed.value = !sidebarCollapsed.value;
+      try { localStorage.setItem("ef_sidebar_collapsed", sidebarCollapsed.value ? "1" : "0"); } catch (_) {}
+    }
 
     // Auth form state
     const authMode = ref("login");
@@ -41,6 +56,8 @@ const app = Vue.createApp({
       () => route.fullPath,
       () => {
         mobileMoreOpen.value = false;
+        pomodoroOpen.value = false;
+        accountMenuOpen.value = false;
       }
     );
 
@@ -167,6 +184,8 @@ const app = Vue.createApp({
           shortcutsModalOpen.value = false;
           searchOpen.value = false;
           mobileMoreOpen.value = false;
+          pomodoroOpen.value = false;
+          accountMenuOpen.value = false;
         }
       });
     });
@@ -194,6 +213,11 @@ const app = Vue.createApp({
       searchInputRef,
       shortcutsModalOpen,
       mobileMoreOpen,
+      pomodoroOpen,
+      accountMenuOpen,
+      sidebarCollapsed,
+      userInitials,
+      toggleSidebar,
       isMoreRouteActive,
       onSearchInput,
       openSearchResult,
@@ -205,6 +229,23 @@ app.component("ef-modal", EfModal);
 app.component("ef-pin-modal", EfPinModal);
 app.component("ef-asset", EfAsset);
 app.component("ef-rich", EfRich);
+if (typeof EfUi !== "undefined") {
+  app.component("ef-page-header", EfUi.EfPageHeader);
+  app.component("ef-section-card", EfUi.EfSectionCard);
+  app.component("ef-stat-chip", EfUi.EfStatChip);
+  app.component("ef-segmented", EfUi.EfSegmented);
+  app.component("ef-filter-chip", EfUi.EfFilterChip);
+  app.component("ef-chip", EfUi.EfChip);
+  app.component("ef-empty-state", EfUi.EfEmptyState);
+  app.component("ef-disclosure", EfUi.EfDisclosure);
+  app.component("ef-sheet", EfUi.EfSheet);
+  app.component("ef-progress-ring", EfUi.EfProgressRing);
+  app.component("ef-tabs", EfUi.EfTabs);
+  app.component("ef-date-pick", EfUi.EfDatePick);
+  app.component("ef-file-pick", EfUi.EfFilePick);
+  app.component("ef-icon-btn", EfUi.EfIconButton);
+  app.component("ef-skeleton", EfUi.EfSkeleton);
+}
 app.component("format-panel", Vue.defineAsyncComponent(() => EfVendor.ensureComponent("/static/components/FormatPanel.js", "FormatPanel")));
 app.component("not-found-view", NotFoundView);
 app.use(router);
