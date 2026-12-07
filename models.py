@@ -972,3 +972,411 @@ class LoginEvent(db.Model):
             "ip_hash_prefix": (self.ip_hash or "")[:12],
             "device_label": self.device_label or "Unknown device",
         }
+
+
+# ---------------------------------------------------------------------------
+# My Arena Models (Strictly Owner-Only — NEVER Exposed in Admin APIs/Exports)
+# ---------------------------------------------------------------------------
+
+
+class ArenaSubject(db.Model):
+    __tablename__ = "arena_subjects"
+    __table_args__ = (Index("ix_arena_subjects_user_arch", "user_id", "archived"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    name = db.Column(db.String(100), nullable=False)
+    color = db.Column(db.String(24), nullable=False, default="#4f46e5")
+    icon = db.Column(db.String(40), nullable=False, default="bi-journal-bookmark")
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    archived = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    topics = db.relationship("ArenaTopic", backref="subject", cascade="all, delete-orphan", lazy=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "name": self.name,
+            "color": self.color,
+            "icon": self.icon,
+            "sort_order": int(self.sort_order or 0),
+            "archived": bool(self.archived),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ArenaTopic(db.Model):
+    __tablename__ = "arena_topics"
+    __table_args__ = (Index("ix_arena_topics_user_subj", "user_id", "subject_id"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    subject_id = db.Column(db.Integer, db.ForeignKey("arena_subjects.id", ondelete="CASCADE"), nullable=False, index=True)
+    parent_id = db.Column(db.Integer, nullable=True, index=True)
+    name = db.Column(db.String(160), nullable=False)
+    status = db.Column(db.String(24), nullable=False, default="not_started")
+    confidence = db.Column(db.Integer, nullable=False, default=3)
+    est_minutes = db.Column(db.Integer, nullable=True)
+    notes = db.Column(db.Text, nullable=False, default="")
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "subject_id": self.subject_id,
+            "parent_id": self.parent_id,
+            "name": self.name,
+            "status": self.status,
+            "confidence": int(self.confidence or 3),
+            "est_minutes": self.est_minutes,
+            "notes": self.notes or "",
+            "sort_order": int(self.sort_order or 0),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ArenaRoutine(db.Model):
+    __tablename__ = "arena_routines"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    title = db.Column(db.String(200), nullable=False)
+    subject_id = db.Column(db.Integer, db.ForeignKey("arena_subjects.id", ondelete="SET NULL"), nullable=True)
+    topic_id = db.Column(db.Integer, db.ForeignKey("arena_topics.id", ondelete="SET NULL"), nullable=True)
+    recurrence = db.Column(db.String(24), nullable=False, default="daily")
+    days_mask = db.Column(db.String(32), nullable=False, default="0,1,2,3,4,5,6")
+    est_minutes = db.Column(db.Integer, nullable=False, default=30)
+    priority = db.Column(db.Integer, nullable=False, default=2)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "title": self.title,
+            "subject_id": self.subject_id,
+            "topic_id": self.topic_id,
+            "recurrence": self.recurrence,
+            "days_mask": self.days_mask,
+            "est_minutes": int(self.est_minutes or 30),
+            "priority": int(self.priority or 2),
+            "active": bool(self.active),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ArenaTask(db.Model):
+    __tablename__ = "arena_tasks"
+    __table_args__ = (
+        db.UniqueConstraint("routine_id", "date", name="uq_arena_tasks_routine_date"),
+        Index("ix_arena_tasks_user_date", "user_id", "date", "status"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    routine_id = db.Column(db.Integer, db.ForeignKey("arena_routines.id", ondelete="SET NULL"), nullable=True)
+    subject_id = db.Column(db.Integer, db.ForeignKey("arena_subjects.id", ondelete="SET NULL"), nullable=True)
+    topic_id = db.Column(db.Integer, db.ForeignKey("arena_topics.id", ondelete="SET NULL"), nullable=True)
+    title = db.Column(db.String(240), nullable=False)
+    date = db.Column(db.String(10), nullable=False)
+    due_at = db.Column(db.String(32), nullable=True)
+    est_minutes = db.Column(db.Integer, nullable=True)
+    actual_minutes = db.Column(db.Integer, nullable=False, default=0)
+    priority = db.Column(db.Integer, nullable=False, default=2)
+    status = db.Column(db.String(20), nullable=False, default="todo")
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    done_at = db.Column(db.DateTime, nullable=True)
+    carry_over_count = db.Column(db.Integer, nullable=False, default=0)
+    notes = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "routine_id": self.routine_id,
+            "subject_id": self.subject_id,
+            "topic_id": self.topic_id,
+            "title": self.title,
+            "date": self.date,
+            "due_at": self.due_at,
+            "est_minutes": self.est_minutes,
+            "actual_minutes": int(self.actual_minutes or 0),
+            "priority": int(self.priority or 2),
+            "status": self.status,
+            "sort_order": int(self.sort_order or 0),
+            "done_at": self.done_at.isoformat() if self.done_at else None,
+            "carry_over_count": int(self.carry_over_count or 0),
+            "notes": self.notes or "",
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ArenaTimeLog(db.Model):
+    __tablename__ = "arena_time_logs"
+    __table_args__ = (Index("ix_arena_timelogs_user_date", "user_id", "local_date"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    task_id = db.Column(db.Integer, db.ForeignKey("arena_tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    subject_id = db.Column(db.Integer, db.ForeignKey("arena_subjects.id", ondelete="SET NULL"), nullable=True, index=True)
+    topic_id = db.Column(db.Integer, db.ForeignKey("arena_topics.id", ondelete="SET NULL"), nullable=True)
+    source = db.Column(db.String(24), nullable=False, default="manual")
+    started_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    ended_at = db.Column(db.DateTime, nullable=True)
+    duration_sec = db.Column(db.Integer, nullable=False, default=0)
+    active = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    note = db.Column(db.String(300), nullable=False, default="")
+    local_date = db.Column(db.String(10), nullable=False, index=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "task_id": self.task_id,
+            "subject_id": self.subject_id,
+            "topic_id": self.topic_id,
+            "source": self.source,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "ended_at": self.ended_at.isoformat() if self.ended_at else None,
+            "duration_sec": int(self.duration_sec or 0),
+            "active": bool(self.active),
+            "note": self.note or "",
+            "local_date": self.local_date,
+        }
+
+
+class ArenaGoal(db.Model):
+    __tablename__ = "arena_goals"
+    __table_args__ = (Index("ix_arena_goals_user_status", "user_id", "status"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    title = db.Column(db.String(200), nullable=False)
+    why = db.Column(db.String(400), nullable=False, default="")
+    category = db.Column(db.String(40), nullable=False, default="Exam")
+    target_date = db.Column(db.String(10), nullable=True)
+    metric_type = db.Column(db.String(40), nullable=False, default="manual")
+    target_value = db.Column(db.Float, nullable=False, default=100.0)
+    current_value = db.Column(db.Float, nullable=False, default=0.0)
+    status = db.Column(db.String(24), nullable=False, default="active")
+    achieved_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    milestones = db.relationship("ArenaMilestone", backref="goal", cascade="all, delete-orphan", order_by="ArenaMilestone.sort_order, ArenaMilestone.id", lazy="selectin")
+
+    def to_dict(self) -> dict:
+        ms = [m.to_dict() for m in (self.milestones or [])]
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "title": self.title,
+            "why": self.why or "",
+            "category": self.category,
+            "target_date": self.target_date,
+            "metric_type": self.metric_type,
+            "target_value": float(self.target_value or 100.0),
+            "current_value": float(self.current_value or 0.0),
+            "status": self.status,
+            "achieved_at": self.achieved_at.isoformat() if self.achieved_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "milestones": ms,
+        }
+
+
+class ArenaMilestone(db.Model):
+    __tablename__ = "arena_milestones"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    goal_id = db.Column(db.Integer, db.ForeignKey("arena_goals.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = db.Column(db.String(200), nullable=False)
+    done = db.Column(db.Boolean, nullable=False, default=False)
+    done_at = db.Column(db.DateTime, nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "goal_id": self.goal_id,
+            "title": self.title,
+            "done": bool(self.done),
+            "done_at": self.done_at.isoformat() if self.done_at else None,
+            "sort_order": int(self.sort_order or 0),
+        }
+
+
+class ArenaAffirmation(db.Model):
+    __tablename__ = "arena_affirmations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    text = db.Column(db.String(400), nullable=False)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    repeat_count = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "text": self.text,
+            "pinned": bool(self.pinned),
+            "active": bool(self.active),
+            "repeat_count": int(self.repeat_count or 0),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ArenaAffirmationLog(db.Model):
+    __tablename__ = "arena_affirmation_logs"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "affirmation_id", "local_date", name="uq_arena_afflog_user_aff_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    affirmation_id = db.Column(db.Integer, db.ForeignKey("arena_affirmations.id", ondelete="CASCADE"), nullable=False, index=True)
+    local_date = db.Column(db.String(10), nullable=False, index=True)
+    count = db.Column(db.Integer, nullable=False, default=1)
+    logged_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "affirmation_id": self.affirmation_id,
+            "local_date": self.local_date,
+            "count": int(self.count or 1),
+            "logged_at": self.logged_at.isoformat() if self.logged_at else None,
+        }
+
+
+class ArenaVisionItem(db.Model):
+    __tablename__ = "arena_vision_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    title = db.Column(db.String(160), nullable=False)
+    caption = db.Column(db.String(300), nullable=False, default="")
+    image_key = db.Column(db.String(120), nullable=True)
+    image_url = db.Column(db.String(300), nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "title": self.title,
+            "caption": self.caption or "",
+            "image_key": self.image_key,
+            "image_url": self.image_url,
+            "sort_order": int(self.sort_order or 0),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ArenaDailyNote(db.Model):
+    __tablename__ = "arena_daily_notes"
+    __table_args__ = (Index("ix_arena_daily_notes_user_date", "user_id", "local_date"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    local_date = db.Column(db.String(10), nullable=False, index=True)
+    title = db.Column(db.String(160), nullable=False, default="")
+    content_md = db.Column(db.Text, nullable=False, default="")
+    mood = db.Column(db.Integer, nullable=True)
+    energy = db.Column(db.Integer, nullable=True)
+    tags_json = db.Column(db.Text, nullable=False, default="[]")
+    linked_error_ids_json = db.Column(db.Text, nullable=False, default="[]")
+    attachments_json = db.Column(db.Text, nullable=False, default="[]")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    @property
+    def tags(self) -> list[str]:
+        try:
+            v = json.loads(self.tags_json or "[]")
+            return [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
+        except Exception:
+            return []
+
+    @tags.setter
+    def tags(self, val: list[str] | None) -> None:
+        self.tags_json = json.dumps([str(x).strip()[:40] for x in (val or []) if str(x).strip()][:20])
+
+    @property
+    def linked_error_ids(self) -> list[int]:
+        try:
+            v = json.loads(self.linked_error_ids_json or "[]")
+            return [int(x) for x in v] if isinstance(v, list) else []
+        except Exception:
+            return []
+
+    @linked_error_ids.setter
+    def linked_error_ids(self, val: list[int] | None) -> None:
+        self.linked_error_ids_json = json.dumps([int(x) for x in (val or [])][:50])
+
+    @property
+    def attachments(self) -> list[dict]:
+        try:
+            v = json.loads(self.attachments_json or "[]")
+            return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+        except Exception:
+            return []
+
+    @attachments.setter
+    def attachments(self, val: list[dict] | None) -> None:
+        self.attachments_json = json.dumps((val or [])[:20])
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "local_date": self.local_date,
+            "title": self.title or "",
+            "content_md": self.content_md or "",
+            "mood": self.mood,
+            "energy": self.energy,
+            "tags": self.tags,
+            "linked_error_ids": self.linked_error_ids,
+            "attachments": self.attachments,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ArenaAchievement(db.Model):
+    __tablename__ = "arena_achievements"
+    __table_args__ = (db.UniqueConstraint("user_id", "code", name="uq_arena_ach_user_code"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    code = db.Column(db.String(64), nullable=False)
+    title = db.Column(db.String(120), nullable=False)
+    description = db.Column(db.String(240), nullable=False, default="")
+    earned_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "code": self.code,
+            "title": self.title,
+            "description": self.description or "",
+            "earned_at": self.earned_at.isoformat() if self.earned_at else None,
+        }

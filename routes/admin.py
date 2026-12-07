@@ -14,6 +14,18 @@ from flask_login import current_user
 from models import (
     AdminAudit,
     AdminPinAttempt,
+    ArenaAchievement,
+    ArenaAffirmation,
+    ArenaAffirmationLog,
+    ArenaDailyNote,
+    ArenaGoal,
+    ArenaMilestone,
+    ArenaRoutine,
+    ArenaSubject,
+    ArenaTask,
+    ArenaTimeLog,
+    ArenaTopic,
+    ArenaVisionItem,
     Asset,
     Attempt,
     ErrorEntry,
@@ -240,6 +252,21 @@ def admin_delete_user(uid: int):
     UserSession.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     LoginEvent.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     AdminPinAttempt.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    for arena_cls in (
+        ArenaAchievement,
+        ArenaDailyNote,
+        ArenaVisionItem,
+        ArenaAffirmationLog,
+        ArenaAffirmation,
+        ArenaMilestone,
+        ArenaGoal,
+        ArenaTimeLog,
+        ArenaTask,
+        ArenaRoutine,
+        ArenaTopic,
+        ArenaSubject,
+    ):
+        arena_cls.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     revoke_unlock(user_id=u.id)
     db.session.delete(u)
     db.session.commit()

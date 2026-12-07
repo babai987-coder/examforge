@@ -222,6 +222,10 @@ def app_bootstrap():
             "backup_age_days": h.get("backup_age_days"),
         }
 
+    from services.arena import get_arena_bootstrap_summary
+
+    arena_summary = get_arena_bootstrap_summary(current_user.id, current_user.timezone)
+
     return jsonify({
         "authenticated": True,
         "csrf_token": csrf,
@@ -235,12 +239,7 @@ def app_bootstrap():
             "attempts": attempts_cnt,
             "unresolved_errors": unresolved_errors_cnt,
         },
-        "arena": {
-            "today_done": 0,
-            "today_total": 0,
-            "streak": 0,
-            "active_timer": None,
-        },
+        "arena": arena_summary,
         "config": config_payload,
     })
 

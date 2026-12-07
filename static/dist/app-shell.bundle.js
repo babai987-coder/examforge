@@ -218,7 +218,7 @@ function renderMathIn(el) {
 
 const localDb = (function () {
   const DB_NAME = "examforge_local_v1";
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   let _dbPromise = null;
   const _blobUrlCache = new Map();
 
@@ -258,6 +258,10 @@ const localDb = (function () {
         }
         if (!db.objectStoreNames.contains("swr_cache")) {
           const st = db.createObjectStore("swr_cache", { keyPath: ["userId", "cacheKey"] });
+          st.createIndex("byUser", "userId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("arena_outbox")) {
+          const st = db.createObjectStore("arena_outbox", { keyPath: ["userId", "opId"] });
           st.createIndex("byUser", "userId", { unique: false });
         }
       };
@@ -462,7 +466,7 @@ const localDb = (function () {
   async function clearUserData(userId) {
     if (!isAvailable() || userId == null) return;
     const uid = Number(userId);
-    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs", "notes_drafts", "swr_cache"]) {
+    for (const storeName of ["assets", "attempt_mirrors", "outbox", "prefs", "notes_drafts", "swr_cache", "arena_outbox"]) {
       const rows = await _getAllByUser(storeName, uid);
       if (!rows.length) continue;
       await _tx(storeName, "readwrite", (st) => {
@@ -481,6 +485,8 @@ const localDb = (function () {
             st.delete([uid, r.draftId]);
           } else if (storeName === "swr_cache") {
             st.delete([uid, r.cacheKey]);
+          } else if (storeName === "arena_outbox") {
+            st.delete([uid, r.opId]);
           } else {
             st.delete([uid, r.attemptId]);
           }
@@ -523,6 +529,66 @@ const localDb = (function () {
         }
       });
     } catch (_) {}
+  }
+
+  async function enqueueArenaOp(userId, op) {
+    if (!isAvailable() || userId == null || !op) return null;
+    const opId = String(op.op_id || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    const rec = {
+      userId: Number(userId),
+      opId,
+      kind: op.kind,
+      target_id: op.target_id || null,
+      payload: op.payload || {},
+      createdAt: Date.now(),
+    };
+    try {
+      await _tx("arena_outbox", "readwrite", (st) => st.put(rec));
+    } catch (_) {}
+    return opId;
+  }
+
+  async function getArenaOutbox(userId) {
+    if (!isAvailable() || userId == null) return [];
+    try {
+      const rows = await _getAllByUser("arena_outbox", Number(userId));
+      return rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function removeArenaOutbox(userId, opIds) {
+    if (!isAvailable() || userId == null || !opIds?.length) return;
+    const uid = Number(userId);
+    try {
+      await _tx("arena_outbox", "readwrite", (st) => {
+        for (const oid of opIds) {
+          st.delete([uid, String(oid)]);
+        }
+      });
+    } catch (_) {}
+  }
+
+  async function flushArenaOutbox(userId) {
+    const queued = await getArenaOutbox(userId);
+    if (!queued.length) return { flushed: 0, remaining: 0 };
+    try {
+      const ops = queued.map((q) => ({
+        op_id: q.opId,
+        kind: q.kind,
+        target_id: q.target_id || undefined,
+        payload: q.payload || {},
+      }));
+      const res = await api.post("/api/arena/sync", { ops });
+      const applied = Array.isArray(res?.applied) ? res.applied : [];
+      if (applied.length) {
+        await removeArenaOutbox(userId, applied);
+      }
+      return { flushed: applied.length, remaining: Math.max(0, queued.length - applied.length) };
+    } catch (_) {
+      return { flushed: 0, remaining: queued.length };
+    }
   }
 
   async function getPref(userId, key) {
@@ -1093,6 +1159,10 @@ const localDb = (function () {
     getSwrCache,
     setSwrCache,
     clearSwrCache,
+    enqueueArenaOp,
+    getArenaOutbox,
+    removeArenaOutbox,
+    flushArenaOutbox,
     getPref,
     setPref,
     listNotesDrafts,

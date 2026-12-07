@@ -19,7 +19,7 @@ _BACKUP_DATE_RE = re.compile(r"^examforge_(\d{4}-\d{2}-\d{2})\.db$")
 _SCHEDULER_LOCK_FD = None
 
 
-def create_safe_snapshot(db_path: str | Path, dest_path: str | Path) -> bool:
+def create_safe_snapshot(db_path: str | Path, dest_path: str | Path, strip_arena: bool = True) -> bool:
     """Create a consistent SQLite snapshot using sqlite3.Connection.backup() and atomic os.replace()."""
     src = Path(db_path)
     dest = Path(dest_path)
@@ -31,6 +31,21 @@ def create_safe_snapshot(db_path: str | Path, dest_path: str | Path) -> bool:
     dst_conn = sqlite3.connect(str(tmp_dest))
     try:
         src_conn.backup(dst_conn)
+        if strip_arena:
+            # PRIVACY: never include owner-only My Arena rows or freed-page slack in admin DB snapshots/exports
+            cur = dst_conn.cursor()
+            tables = [
+                row[0]
+                for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'arena_%'").fetchall()
+            ]
+            if tables:
+                cur.execute("PRAGMA foreign_keys=OFF")
+                for tbl in tables:
+                    cur.execute(f'DELETE FROM "{tbl}"')
+                    cur.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+                dst_conn.commit()
+                cur.execute("VACUUM")
+                dst_conn.commit()
     finally:
         dst_conn.close()
         src_conn.close()

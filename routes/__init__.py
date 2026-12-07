@@ -2,6 +2,7 @@
 
 from routes.admin import bp as admin_bp
 from routes.analytics import bp as analytics_bp
+from routes.arena import bp as arena_bp
 from routes.assets import bp as assets_bp
 from routes.attempts import bp as attempts_bp
 from routes.auth import bp as auth_bp
@@ -14,6 +15,7 @@ from routes.settings import bp as settings_bp
 ALL_BLUEPRINTS = [
     auth_bp,
     admin_bp,
+    arena_bp,
     assets_bp,
     imports_bp,
     exams_bp,
