@@ -45,8 +45,15 @@ const ArenaTimerPill = {
   },
 };
 
+const ArenaManifestTabLazy = Vue.defineAsyncComponent(() =>
+  EfVendor.ensureComponent("/static/components/ArenaManifestTab.js", "ArenaManifestTab")
+);
+
 const ArenaView = {
-  components: { "arena-timer-pill": ArenaTimerPill },
+  components: {
+    "arena-timer-pill": ArenaTimerPill,
+    "arena-manifest-tab": ArenaManifestTabLazy,
+  },
   template: `
     <div class="container-fluid px-0 pb-5" id="arenaRoot">
       <!-- Top Header -->
@@ -459,12 +466,15 @@ const ArenaView = {
         </div>
       </section>
 
-      <!-- TAB 4: MANIFESTATION & DAILY QUICK NOTE (Part 4 populates full suite) -->
+      <!-- TAB 4: MANIFESTATION & DAILY QUICK NOTE -->
       <section v-else-if="activeTab === 'manifest'" aria-label="Manifestation and Daily Quick Notes">
-        <div class="ef-card p-4 text-center text-muted">
-          <i class="bi bi-journal-richtext fs-2 d-block mb-2" aria-hidden="true"></i>
-          Goals, Affirmations, Vision Board &amp; Daily Quick Notes will render here.
-        </div>
+        <arena-manifest-tab
+          :user-id="store.user ? store.user.id : null"
+          :today-iso="todayIso"
+          :selected-date="selectedDate"
+          @affirmation-updated="loadToday(selectedDate)"
+          @outbox-changed="refreshOutboxCount"
+        />
       </section>
 
       <!-- TAB 5: DEEP ANALYSIS & PROGRESS CARD (Part 5 populates Chart.js suite) -->
@@ -989,6 +999,8 @@ const ArenaView = {
       heatmapLevelClass,
       repeatAffirmation,
       nextAffirmation,
+      refreshOutboxCount,
+      loadToday,
       scrollToTop,
     };
   },
