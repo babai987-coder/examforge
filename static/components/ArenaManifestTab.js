@@ -1268,7 +1268,7 @@ const ArenaManifestTab = {
           EfVendor.ensureMarkdown(),
           EfVendor.ensureKatex(),
         ]);
-        const NP = window.EfNotesPipeline;
+        const NP = window.NotesPipeline || window.EfNotesPipeline;
         if (!NP) throw new Error("Print pipeline unavailable.");
         const md = composeExportMarkdown();
         const rendered = NP.renderMarkdownToCleanHtml(md, {

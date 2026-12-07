@@ -48,11 +48,15 @@ const ArenaTimerPill = {
 const ArenaManifestTabLazy = Vue.defineAsyncComponent(() =>
   EfVendor.ensureComponent("/static/components/ArenaManifestTab.js", "ArenaManifestTab")
 );
+const ArenaAnalysisTabLazy = Vue.defineAsyncComponent(() =>
+  EfVendor.ensureComponent("/static/components/ArenaAnalysisTab.js", "ArenaAnalysisTab")
+);
 
 const ArenaView = {
   components: {
     "arena-timer-pill": ArenaTimerPill,
     "arena-manifest-tab": ArenaManifestTabLazy,
+    "arena-analysis-tab": ArenaAnalysisTabLazy,
   },
   template: `
     <div class="container-fluid px-0 pb-5" id="arenaRoot">
@@ -477,12 +481,9 @@ const ArenaView = {
         />
       </section>
 
-      <!-- TAB 5: DEEP ANALYSIS & PROGRESS CARD (Part 5 populates Chart.js suite) -->
+      <!-- TAB 5: DEEP ANALYSIS & PROGRESS CARD -->
       <section v-else-if="activeTab === 'analysis'" aria-label="Deep Analysis and Progress Card">
-        <div class="ef-card p-4 text-center text-muted">
-          <i class="bi bi-graph-up-arrow fs-2 d-block mb-2" aria-hidden="true"></i>
-          Deep Analysis &amp; Progress Card will render here.
-        </div>
+        <arena-analysis-tab :user-id="store.user ? store.user.id : null" />
       </section>
 
       <!-- Floating Jump Chip -->
