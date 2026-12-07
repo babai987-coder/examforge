@@ -1903,8 +1903,33 @@ code {
   border-color: #4f46e5;
   box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.18);
 }
+.ef-line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ef-mistake-row {
+  background: var(--ef-bg-card);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-lg);
+  transition: border-color var(--ef-dur-fast) ease, box-shadow var(--ef-dur-fast) ease;
+}
+.ef-mistake-row:hover {
+  border-color: var(--ef-border-strong);
+}
+.ef-mistake-row.is-mastered {
+  opacity: 0.85;
+}
+.ef-accordion-btn {
+  background: var(--ef-bg-raised);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md);
+  width: 100%;
+  text-align: left;
+}
 @media (prefers-reduced-motion: reduce) {
-  .ef-arena-task-row, .ef-arena-breathe-circle {
+  .ef-arena-task-row, .ef-arena-breathe-circle, .ef-mistake-row {
     transition: none !important;
     animation: none !important;
   }

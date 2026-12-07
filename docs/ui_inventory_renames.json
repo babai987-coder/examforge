@@ -53,6 +53,18 @@
     {"stage": "arena_manifest", "old_name": "List bullet item", "new_name": "Bullet list item", "reason": "Clear plain-language accessible label"},
     {"stage": "arena_manifest", "old_name": "Attach photo", "new_name": "Attach photo", "reason": "Inside Tags, linked mistakes & photos disclosure via EfFilePick"},
     {"stage": "arena_manifest", "old_name": ".md", "new_name": "Download .md", "reason": "Explicit verb inside Export & print options disclosure"},
-    {"stage": "arena_analysis", "old_name": "Jump to top of My Arena", "new_name": "__removed_intentional__", "reason": "Tabbed Arena sections keep vertical scroll short without a floating jump button"}
+    {"stage": "arena_analysis", "old_name": "Jump to top of My Arena", "new_name": "__removed_intentional__", "reason": "Tabbed Arena sections keep vertical scroll short without a floating jump button"},
+    {"stage": "errors", "old_name": "Retry Mode (2)", "new_name": "Practice these mistakes (2)", "reason": "Friendly student-oriented primary CTA copy (Retry Mode shown in tooltip)"},
+    {"stage": "errors", "old_name": "All Errors", "new_name": "All", "reason": "Shortened segmented exam-length pill label"},
+    {"stage": "errors", "old_name": "1 Hour Errors", "new_name": "1h", "reason": "Shortened segmented exam-length pill label"},
+    {"stage": "errors", "old_name": "2 Hour Errors", "new_name": "2h", "reason": "Shortened segmented exam-length pill label"},
+    {"stage": "errors", "old_name": "3 Hour Errors", "new_name": "3h", "reason": "Shortened segmented exam-length pill label"},
+    {"stage": "errors", "old_name": "Revise Today (Spaced Repetition)", "new_name": "Revise today", "reason": "Concise toggle chip for spaced repetition filter"},
+    {"stage": "errors", "old_name": "Reason tag for Q2", "new_name": "Concept gap", "reason": "Replaced dropdown with one-tap icon chips inside expanded review card"},
+    {"stage": "errors", "old_name": "Reason tag for Q3", "new_name": "Concept gap", "reason": "Replaced dropdown with one-tap icon chips inside expanded review card"},
+    {"stage": "errors", "old_name": "Mastery status for Q2", "new_name": "Unresolved", "reason": "Replaced dropdown with 3-step segmented status control inside expanded card"},
+    {"stage": "errors", "old_name": "Mastery status for Q3", "new_name": "Unresolved", "reason": "Replaced dropdown with 3-step segmented status control inside expanded card"},
+    {"stage": "errors", "old_name": "Write takeaway / mistake note...", "new_name": "Write takeaway or mistake note", "reason": "Aligned accessible label on expanding 1-line takeaway textarea"},
+    {"stage": "errors", "old_name": "Dismiss", "new_name": "Got it", "reason": "First-visit guide dismiss consolidated into calm Got it button"}
   ]
 }

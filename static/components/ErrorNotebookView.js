@@ -1,230 +1,490 @@
-/* Section 4: Error Analysis (Mistake Notebook) */
+/* Error Analysis — Calm Grouped Mistake Review & Quick Review Mode (Prompt 21 Part 3) */
 
 const ErrorNotebookView = {
   template: `
-    <div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 no-print">
-        <div>
-          <h1 class="h2 mb-1">Error Analysis Notebook</h1>
-          <p class="text-muted mb-0">Wrong and skipped questions are captured automatically for spaced-repetition mastery.</p>
+    <div id="errorsRoot" class="pb-5">
+      <ef-page-header
+        title="Error Analysis"
+        :description="headerSubtitle"
+        help-tip="Wrong and skipped questions land here automatically. Review one group at a time, tag why it happened, or practice unresolved ones in Retry Mode."
+        :overflow-items="overflowMenuItems"
+        class="no-print"
+      >
+        <template #actions>
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm ef-touch-target"
+            :disabled="errors.length === 0"
+            @click="startFlashReview"
+          >
+            <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>Review one by one
+          </button>
+          <button
+            type="button"
+            data-testid="retry-mode-btn"
+            class="btn btn-ef-primary ef-touch-target"
+            :disabled="unresolvedCount === 0"
+            title="Practice mistakes (Retry Mode)"
+            @click="startRetryQuiz"
+          >
+            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Practice these mistakes ({{ unresolvedCount }})
+          </button>
+        </template>
+      </ef-page-header>
+
+      <!-- Dismissible First-Visit 3-Step Coach Marks -->
+      <div
+        v-if="coachStep > 0"
+        class="ef-card mb-3 border-primary-subtle py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2 no-print"
+        role="region"
+        aria-label="Quick Error Analysis guide"
+      >
+        <div class="small">
+          <span class="badge ef-badge-accent me-2">Tip {{ coachStep }} of 3</span>
+          <span v-if="coachStep === 1">Click any status chip above or open <strong>Filters</strong> to focus on weak subjects.</span>
+          <span v-else-if="coachStep === 2">Tap any compact mistake card to see options, the explanation, and tag your reason.</span>
+          <span v-else>Use <strong>Review one by one</strong> or <strong>Practice these mistakes</strong> to clear your queue.</span>
         </div>
         <div class="d-flex gap-2">
-          <button class="btn btn-outline-secondary btn-sm" @click="exportPrintPdf" :disabled="errors.length === 0">
-            <i class="bi bi-printer me-1"></i>Export Printable PDF
-          </button>
-          <button class="btn btn-ef-primary btn-sm" @click="startRetryQuiz" :disabled="unresolvedCount === 0">
-            <i class="bi bi-arrow-repeat me-1"></i>Retry Mode ({{ unresolvedCount }})
-          </button>
+          <button v-if="coachStep < 3" type="button" class="btn btn-outline-primary btn-sm ef-touch-target" @click="coachStep++">Next</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="dismissCoach">Got it</button>
         </div>
       </div>
 
-      <!-- Exam Type Tabs -->
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
-        <div class="btn-group" role="group">
-          <button
-            v-for="t in [{k:'all', l:'All Errors'}, {k:'1h', l:'1 Hour Errors'}, {k:'2h', l:'2 Hour Errors'}, {k:'3h', l:'3 Hour Errors'}]"
-            :key="t.k"
-            class="btn btn-sm"
-            :class="activeType === t.k ? 'btn-ef-primary' : 'btn-outline-secondary'"
-            @click="activeType = t.k; loadErrors()"
-          >{{ t.l }}</button>
+      <!-- 4 Summary / Quick Status Filter Chips -->
+      <div class="row g-2 mb-3 no-print">
+        <div class="col-6 col-md-3">
+          <ef-stat-chip
+            clickable
+            label="To review"
+            :value="statusCounts.all"
+            icon="bi-collection"
+            tone="accent"
+            :active="filterStatus === ''"
+            @click="setStatusChip('')"
+          />
         </div>
-        <div class="form-check form-switch">
-          <input class="form-check-input" type="checkbox" id="dueTodaySwitch" v-model="dueTodayOnly" @change="loadErrors" />
-          <label class="form-check-label small fw-semibold" for="dueTodaySwitch">Revise Today (Spaced Repetition)</label>
+        <div class="col-6 col-md-3">
+          <ef-stat-chip
+            clickable
+            label="Unresolved"
+            :value="statusCounts.unresolved"
+            icon="bi-exclamation-circle"
+            tone="danger"
+            :active="filterStatus === 'Unresolved'"
+            @click="setStatusChip('Unresolved')"
+          />
         </div>
-      </div>
-
-      <!-- Search & Filters -->
-      <div class="ef-card mb-4 no-print">
-        <div class="row g-2">
-          <div class="col-md-4">
-            <input type="search" aria-label="Search question or note" class="form-control form-control-sm" placeholder="Search question or note..." v-model="searchText" @input="loadErrors" />
-          </div>
-          <div class="col-6 col-md-3">
-            <select aria-label="Filter by subject" class="form-select form-select-sm" v-model="filterSubject" @change="loadErrors">
-              <option value="">All Subjects</option>
-              <option v-for="s in availableSubjects" :key="s" :value="s">{{ s }}</option>
-            </select>
-          </div>
-          <div class="col-6 col-md-3">
-            <select aria-label="Filter by reason tag" class="form-select form-select-sm" v-model="filterTag" @change="loadErrors">
-              <option value="">All Reason Tags</option>
-              <option v-for="tag in reasonTags" :key="tag" :value="tag">{{ tag }}</option>
-            </select>
-          </div>
-          <div class="col-12 col-md-2">
-            <select aria-label="Filter by mastery status" class="form-select form-select-sm" v-model="filterStatus" @change="loadErrors">
-              <option value="">All Status</option>
-              <option value="Unresolved">Unresolved</option>
-              <option value="Revised">Revised</option>
-              <option value="Mastered">Mastered</option>
-            </select>
-          </div>
+        <div class="col-6 col-md-3">
+          <ef-stat-chip
+            clickable
+            label="Revising"
+            :value="statusCounts.revised"
+            icon="bi-arrow-repeat"
+            tone="warning"
+            :active="filterStatus === 'Revised'"
+            @click="setStatusChip('Revised')"
+          />
         </div>
-        <div class="row g-2 mt-1">
-          <div class="col-6 col-md-4">
-            <input type="text" aria-label="Filter by topic path" class="form-control form-control-sm" placeholder="Topic path prefix (e.g. Deep Learning / CNN)" v-model="filterTopicPath" @input="loadErrors" />
-          </div>
-          <div class="col-6 col-md-3">
-            <input type="text" aria-label="Filter by question tag" class="form-control form-control-sm" placeholder="Tag (e.g. optimizer)" v-model="filterQTag" @input="loadErrors" />
-          </div>
-          <div class="col-6 col-md-2">
-            <input type="number" aria-label="Filter by year" class="form-control form-control-sm" placeholder="Year" v-model="filterYear" @input="loadErrors" />
-          </div>
-          <div class="col-6 col-md-3">
-            <input type="text" aria-label="Filter by source" class="form-control form-control-sm" placeholder="Source filter" v-model="filterSource" @input="loadErrors" />
-          </div>
+        <div class="col-6 col-md-3">
+          <ef-stat-chip
+            clickable
+            label="Mastered"
+            :value="statusCounts.mastered"
+            icon="bi-check2-circle"
+            tone="success"
+            :active="filterStatus === 'Mastered'"
+            @click="setStatusChip('Mastered')"
+          />
         </div>
       </div>
 
-      <!-- Empty State -->
-      <div v-if="!loading && errors.length === 0" class="ef-card text-center py-5">
-        <i class="bi bi-journal-check fs-1 text-success d-block mb-2"></i>
-        <h2 class="h5">No Errors Found</h2>
-        <p class="text-muted mb-0">Great work! Either you haven't missed any questions in this filter, or you've cleared your queue.</p>
-      </div>
+      <!-- Calm Top Filter Row (Exam length + Revise Today + Search + Filters Sheet) -->
+      <div class="ef-card mb-3 p-3 no-print">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <ef-segmented
+            :options="typeOptions"
+            :model-value="activeType"
+            aria-label="Filter by exam length"
+            @update:modelValue="(v) => { activeType = v; loadErrors(); }"
+          />
+          <ef-filter-chip
+            label="Revise today"
+            :active="dueTodayOnly"
+            @click="dueTodayOnly = !dueTodayOnly; loadErrors()"
+          />
+        </div>
 
-      <!-- Grouped Error Cards (Windowed / Virtualized) -->
-      <div v-else ref="errListRef" class="d-flex flex-column gap-3">
-        <div
-          v-for="err in visibleErrors"
-          :key="err.id"
-          class="ef-card"
-          :class="{ 'ef-error-mastered': err.status === 'Mastered' }"
-        >
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 pb-2 border-bottom">
-            <div class="d-flex flex-wrap align-items-center gap-2">
-              <span class="badge ef-badge-accent">{{ err.exam_type }}</span>
-              <span class="fw-semibold small">{{ err.exam_title }}</span>
-              <span class="badge bg-secondary-subtle text-body">{{ err.question?.subject }} · {{ err.question?.topic }}</span>
-              <span
-                v-if="err.question?.low_confidence"
-                class="badge ef-badge-warn"
-                :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
-              ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
-            </div>
-            <div class="d-flex align-items-center gap-2 no-print">
-              <select :aria-label="'Reason tag for Q' + (err.question?.number || '')" class="form-select form-select-sm" style="width: auto;" v-model="err.reason_tag" @change="updateEntry(err)">
-                <option value="">Reason Tag...</option>
-                <option v-for="tag in reasonTags" :key="tag" :value="tag">{{ tag }}</option>
-              </select>
-              <select :aria-label="'Mastery status for Q' + (err.question?.number || '')" class="form-select form-select-sm" style="width: auto;" v-model="err.status" @change="updateEntry(err)">
-                <option value="Unresolved">Unresolved</option>
-                <option value="Revised">Revised</option>
-                <option value="Mastered">Mastered</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="fw-medium mb-2">
-            <div class="mb-1">
-              <strong>Q{{ err.question?.number }}.</strong>
-              <span
-                v-if="err.question?.source_number && err.question.source_number !== err.question.number"
-                class="badge bg-body-secondary text-body border ms-1 me-1"
-              >printed as Q{{ err.question.source_number }}</span>
-              <span v-if="err.question?.topic_path" class="badge bg-secondary-subtle text-body border ms-1">{{ err.question.topic_path }}</span>
-            </div>
-            <ef-rich
-              :content="err.question?.text || ''"
-              :content-format="err.question?.content_format || 'plain'"
-              :question-id="'err-' + err.id"
-              scope="stem"
-              :figures="err.question?.figures || []"
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <div class="flex-grow-1" style="min-width: 220px;">
+            <label for="errSearchInput" class="visually-hidden">Search question or note</label>
+            <input
+              id="errSearchInput"
+              type="search"
+              aria-label="Search question or note"
+              class="form-control ef-touch-target"
+              placeholder="Search mistakes or personal notes..."
+              v-model="searchText"
+              @input="loadErrors"
             />
           </div>
+          <button
+            type="button"
+            id="errorsFiltersBtn"
+            class="btn btn-outline-secondary ef-touch-target"
+            @click="filterSheetOpen = true"
+          >
+            <i class="bi bi-funnel me-1" aria-hidden="true"></i>Filters<span v-if="activeSheetFilterCount"> ({{ activeSheetFilterCount }})</span>
+          </button>
+        </div>
 
-          <div class="row g-2 mb-2" v-if="questionOptionKeys(err.question).length > 0">
-            <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
-              <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
-                <strong>{{ opt }})</strong>
-                <div class="flex-grow-1">
+        <!-- Active Removable Filter Chips -->
+        <div v-if="activeSheetFilterCount > 0 || filterStatus" class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top">
+          <ef-filter-chip v-if="filterStatus" :label="'Status: ' + statusDisplay(filterStatus)" :active="true" :removable="true" @remove="filterStatus = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterSubject" :label="'Subject: ' + filterSubject" :active="true" :removable="true" @remove="filterSubject = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterTag" :label="'Reason: ' + filterTag" :active="true" :removable="true" @remove="filterTag = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterTopicPath" :label="'Topic: ' + filterTopicPath" :active="true" :removable="true" @remove="filterTopicPath = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterQTag" :label="'Tag: #' + filterQTag" :active="true" :removable="true" @remove="filterQTag = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterYear" :label="'Year: ' + filterYear" :active="true" :removable="true" @remove="filterYear = ''; loadErrors()" />
+          <ef-filter-chip v-if="filterSource" :label="'Source: ' + filterSource" :active="true" :removable="true" @remove="filterSource = ''; loadErrors()" />
+        </div>
+      </div>
+
+      <!-- Loading Skeleton -->
+      <div v-if="loading" class="ef-card p-4">
+        <ef-skeleton :lines="4" height="22px" />
+      </div>
+
+      <!-- Calm Empty State -->
+      <ef-empty-state
+        v-else-if="errors.length === 0"
+        kind="errors"
+        title="No mistakes found"
+        description="Nice work — either this filter is clear or you have already mastered these questions."
+        :primary-label="activeSheetFilterCount || filterStatus || searchText || dueTodayOnly ? 'Clear all filters' : ''"
+        @primary="clearAllFilters"
+      />
+
+      <!-- Grouped Accordions (Exam -> Subject -> Compact Expandable Cards) -->
+      <div v-else ref="errListRef" class="d-flex flex-column gap-3">
+        <div v-for="group in groupedVisibleErrors" :key="group.key" class="ef-section-card">
+          <button
+            type="button"
+            class="ef-accordion-btn px-3 py-2 d-flex justify-content-between align-items-center gap-2 ef-touch-target"
+            :aria-expanded="isGroupOpen(group.key) ? 'true' : 'false'"
+            @click="toggleGroup(group.key)"
+          >
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <span class="ef-chip ef-tone-accent">{{ group.examType }}</span>
+              <span class="fw-semibold">{{ group.examTitle }}</span>
+              <span class="ef-chip" :style="subjectDotStyle(group.subject)">
+                <span class="ef-chip-dot" :style="{ backgroundColor: subjectColor(group.subject) }" aria-hidden="true"></span>
+                {{ group.subject || 'General' }}
+              </span>
+            </div>
+            <div class="d-flex align-items-center gap-2 ef-text-secondary ef-tabular">
+              <span>{{ group.items.length }} {{ group.items.length === 1 ? 'item' : 'items' }}</span>
+              <i class="bi" :class="isGroupOpen(group.key) ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+            </div>
+          </button>
+
+          <div v-if="isGroupOpen(group.key)" class="d-flex flex-column gap-2 mt-2">
+            <div
+              v-for="err in group.items"
+              :key="err.id"
+              class="ef-mistake-row p-3"
+              :class="{ 'is-mastered': err.status === 'Mastered' }"
+            >
+              <!-- Compact Row Header (click to expand full review) -->
+              <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <button
+                  type="button"
+                  class="btn btn-link text-body text-start p-0 text-decoration-none flex-grow-1 ef-mistake-toggle"
+                  :aria-expanded="isExpanded(err.id) ? 'true' : 'false'"
+                  @click="toggleExpand(err.id)"
+                >
+                  <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <strong>Q{{ err.question?.number }}.</strong>
+                    <span v-if="err.question?.topic_path || err.question?.topic" class="ef-filter-chip">
+                      {{ err.question?.topic_path || err.question?.topic }}
+                    </span>
+                    <span v-if="err.reason_tag" class="ef-chip ef-tone-warning">{{ err.reason_tag }}</span>
+                    <span class="ef-chip" :class="statusToneClass(err.status)">{{ statusDisplay(err.status) }}</span>
+                    <span
+                      v-if="err.question?.low_confidence"
+                      class="badge ef-badge-warn"
+                      :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
+                    ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
+                  </div>
+                  <div class="ef-text-secondary ef-line-clamp-2 mb-2">{{ plainPreview(err.question?.text) }}</div>
+                  <div class="d-flex flex-wrap gap-2 small">
+                    <span class="ef-chip ef-tone-danger ef-mono">
+                      <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text || 'Skipped' }}
+                    </span>
+                    <span class="ef-chip ef-tone-success ef-mono">
+                      <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Correct: {{ formatAcceptedErr(err) }}
+                    </span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm ef-touch-target ef-err-expand-btn no-print"
+                  :aria-expanded="isExpanded(err.id) ? 'true' : 'false'"
+                  @click="toggleExpand(err.id)"
+                >
+                  <i class="bi" :class="isExpanded(err.id) ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+                  <span class="ms-1">{{ isExpanded(err.id) ? 'Hide' : 'Review' }}</span>
+                </button>
+              </div>
+
+              <!-- Expanded Full Review Panel -->
+              <div v-if="isExpanded(err.id)" class="mt-3 pt-3 border-top">
+                <div class="mb-3">
+                  <span
+                    v-if="err.question?.source_number && err.question.source_number !== err.question.number"
+                    class="badge bg-body-secondary text-body border me-1"
+                  >printed as Q{{ err.question.source_number }}</span>
                   <ef-rich
-                    :content="err.question.options[opt]"
+                    :content="err.question?.text || ''"
                     :content-format="err.question?.content_format || 'plain'"
-                    :question-id="'err-' + err.id + '-opt-' + opt"
-                    scope="option"
+                    :question-id="'err-' + err.id"
+                    scope="stem"
                     :figures="err.question?.figures || []"
                   />
+                </div>
+
+                <!-- Options -->
+                <div class="row g-2 mb-3" v-if="questionOptionKeys(err.question).length > 0">
+                  <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
+                    <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
+                      <strong>{{ opt }})</strong>
+                      <div class="flex-grow-1">
+                        <ef-rich
+                          :content="err.question.options[opt]"
+                          :content-format="err.question?.content_format || 'plain'"
+                          :question-id="'err-' + err.id + '-opt-' + opt"
+                          scope="option"
+                          :figures="err.question?.figures || []"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Model Answer & Explanation -->
+                <div v-if="err.question?.model_answer" class="p-3 rounded bg-body-tertiary border small mb-2">
+                  <div class="fw-semibold mb-1">Model Answer</div>
+                  <ef-rich
+                    :content="err.question.model_answer"
+                    content-format="md"
+                    :question-id="'err-' + err.id + '-model'"
+                    scope="model_answer"
+                    :figures="err.question?.figures || []"
+                  />
+                </div>
+                <div v-if="err.question?.explanation" class="p-3 rounded bg-body-tertiary border small mb-3">
+                  <div class="fw-semibold mb-1">Explanation</div>
+                  <ef-rich
+                    :content="err.question.explanation"
+                    :content-format="err.question?.content_format || 'plain'"
+                    :question-id="'err-' + err.id + '-exp'"
+                    scope="explanation"
+                    :figures="err.question?.figures || []"
+                  />
+                </div>
+
+                <!-- Override Buttons (hidden on skipped responses!) -->
+                <div class="d-flex flex-wrap gap-2 mb-3 no-print" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text)">
+                  <button
+                    type="button"
+                    class="btn btn-outline-success btn-sm ef-touch-target"
+                    @click="overrideErrorGrade(err, true)"
+                  >Mark my answer correct</button>
+                  <button
+                    v-if="isTypedErr(err) && (err.chosen_option || err.answer_text)"
+                    type="button"
+                    class="btn btn-outline-primary btn-sm ef-touch-target"
+                    @click="acceptErrorAlternative(err)"
+                  >Add my answer as an accepted alternative</button>
+                </div>
+
+                <!-- Reason Icon Chips + 3-Step Status Segmented Control -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 no-print">
+                  <div>
+                    <div class="ef-text-secondary fw-semibold mb-1">Why did this happen?</div>
+                    <div class="d-flex flex-wrap gap-1" role="group" :aria-label="'Reason tag for Q' + (err.question?.number || '')">
+                      <button
+                        v-for="rt in reasonMeta"
+                        :key="rt.label"
+                        type="button"
+                        class="btn btn-sm ef-touch-target"
+                        :class="err.reason_tag === rt.label ? 'btn-ef-primary' : 'btn-outline-secondary'"
+                        :aria-pressed="err.reason_tag === rt.label ? 'true' : 'false'"
+                        @click="err.reason_tag = (err.reason_tag === rt.label ? '' : rt.label); updateEntry(err)"
+                      >
+                        <i class="bi me-1" :class="rt.icon" aria-hidden="true"></i>{{ rt.label }}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="ef-text-secondary fw-semibold mb-1">Mastery status</div>
+                    <ef-segmented
+                      :options="statusSteps"
+                      :model-value="err.status"
+                      :aria-label="'Mastery status for Q' + (err.question?.number || '')"
+                      @update:modelValue="(st) => { err.status = st; updateEntry(err); }"
+                    />
+                  </div>
+                </div>
+
+                <!-- 1-Line Expanding Takeaway Note -->
+                <div class="no-print">
+                  <label :for="'errNote-' + err.id" class="visually-hidden">Write takeaway or mistake note</label>
+                  <textarea
+                    :id="'errNote-' + err.id"
+                    rows="1"
+                    class="form-control ef-touch-target"
+                    style="resize: vertical;"
+                    placeholder="Add a takeaway (what to remember next time)..."
+                    v-model="err.note"
+                    @focus="$event.target.rows = 3"
+                    @change="updateEntry(err)"
+                  ></textarea>
+                </div>
+                <div v-if="err.note" class="d-none d-print-block small mt-1">
+                  <strong>Note:</strong> {{ err.note }}
                 </div>
               </div>
             </div>
           </div>
-
-          <div class="d-flex flex-wrap gap-3 small mb-2">
-            <span>
-              Your answer:
-              <strong class="text-danger-emphasis ef-mono">{{ err.chosen_option || 'Skipped' }}</strong>
-            </span>
-            <span>
-              Correct answer(s):
-              <strong class="text-success-emphasis ef-mono">{{ formatAcceptedErr(err) }}</strong>
-            </span>
-            <span class="text-muted">Retries: {{ err.times_retried }}</span>
-          </div>
-
-          <div class="d-flex flex-wrap gap-2 mb-2 no-print" v-if="err.response_id && err.attempt_id">
-            <button
-              type="button"
-              class="btn btn-outline-success btn-sm"
-              @click="overrideErrorGrade(err, true)"
-            >Mark my answer correct</button>
-            <button
-              v-if="isTypedErr(err) && err.chosen_option"
-              type="button"
-              class="btn btn-outline-primary btn-sm"
-              @click="acceptErrorAlternative(err)"
-            >Add my answer as an accepted alternative</button>
-          </div>
-
-          <div v-if="err.question?.model_answer" class="p-2 rounded bg-body-tertiary border small mb-2">
-            <strong>Model Answer:</strong>
-            <ef-rich
-              :content="err.question.model_answer"
-              content-format="md"
-              :question-id="'err-' + err.id + '-model'"
-              scope="model_answer"
-              :figures="err.question?.figures || []"
-            />
-          </div>
-
-          <div v-if="err.question?.explanation" class="p-2 rounded bg-body-tertiary border small mb-2">
-            <strong>Explanation:</strong>
-            <ef-rich
-              :content="err.question.explanation"
-              :content-format="err.question?.content_format || 'plain'"
-              :question-id="'err-' + err.id + '-exp'"
-              scope="explanation"
-              :figures="err.question?.figures || []"
-            />
-          </div>
-
-          <div class="input-group input-group-sm no-print">
-            <span class="input-group-text"><i class="bi bi-sticky"></i></span>
-            <input
-              type="text"
-              class="form-control"
-              placeholder="Write takeaway / mistake note..."
-              v-model="err.note"
-              @change="updateEntry(err)"
-            />
-          </div>
-          <div v-if="err.note" class="d-none d-print-block small mt-1">
-            <strong>Note:</strong> {{ err.note }}
-          </div>
         </div>
+
         <div v-if="visibleCount < errors.length" class="text-center py-2 no-print">
-          <button class="btn btn-outline-secondary btn-sm" @click="visibleCount += 25">
+          <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="visibleCount += 25">
             Show More ({{ errors.length - visibleCount }} remaining)
           </button>
+        </div>
+      </div>
+
+      <!-- FILTERS SLIDE-OVER SHEET -->
+      <ef-sheet :open="filterSheetOpen" title="Filter Mistakes" subtitle="Narrow down by subject, reason, topic path, tag, year, or source." @close="filterSheetOpen = false">
+        <div class="d-flex flex-column gap-3">
+          <div>
+            <label for="errFilterSubject" class="form-label small fw-semibold mb-1">Subject</label>
+            <select id="errFilterSubject" aria-label="Filter by subject" class="form-select ef-touch-target" v-model="filterSubject" @change="loadErrors">
+              <option value="">All Subjects</option>
+              <option v-for="s in availableSubjects" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="errFilterReason" class="form-label small fw-semibold mb-1">Reason tag</label>
+            <select id="errFilterReason" aria-label="Filter by reason tag" class="form-select ef-touch-target" v-model="filterTag" @change="loadErrors">
+              <option value="">All Reason Tags</option>
+              <option v-for="tag in reasonTags" :key="tag" :value="tag">{{ tag }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="errFilterStatus" class="form-label small fw-semibold mb-1">Mastery status</label>
+            <select id="errFilterStatus" aria-label="Filter by mastery status" class="form-select ef-touch-target" v-model="filterStatus" @change="loadErrors">
+              <option value="">All Status</option>
+              <option value="Unresolved">Unresolved</option>
+              <option value="Revised">Revising (Revised)</option>
+              <option value="Mastered">Mastered</option>
+            </select>
+          </div>
+          <div>
+            <label for="errFilterTopicPath" class="form-label small fw-semibold mb-1">Topic path</label>
+            <input id="errFilterTopicPath" type="text" aria-label="Filter by topic path" class="form-control ef-touch-target" placeholder="e.g. Deep Learning / CNN" v-model="filterTopicPath" @input="loadErrors" />
+          </div>
+          <div>
+            <label for="errFilterQTag" class="form-label small fw-semibold mb-1">Question tag</label>
+            <input id="errFilterQTag" type="text" aria-label="Filter by question tag" class="form-control ef-touch-target" placeholder="e.g. optimizer" v-model="filterQTag" @input="loadErrors" />
+          </div>
+          <div class="row g-2">
+            <div class="col-4">
+              <label for="errFilterYear" class="form-label small fw-semibold mb-1">Year</label>
+              <input id="errFilterYear" type="number" aria-label="Filter by year" class="form-control ef-touch-target" placeholder="Year" v-model="filterYear" @input="loadErrors" />
+            </div>
+            <div class="col-8">
+              <label for="errFilterSource" class="form-label small fw-semibold mb-1">Source</label>
+              <input id="errFilterSource" type="text" aria-label="Filter by source" class="form-control ef-touch-target" placeholder="Source filter" v-model="filterSource" @input="loadErrors" />
+            </div>
+          </div>
+          <div class="d-flex gap-2 pt-2 border-top">
+            <button type="button" class="btn btn-ef-primary ef-touch-target" @click="filterSheetOpen = false; loadErrors()">Apply Filters</button>
+            <button type="button" class="btn btn-outline-secondary ef-touch-target" @click="clearAllFilters(); filterSheetOpen = false">Reset</button>
+          </div>
+        </div>
+      </ef-sheet>
+
+      <!-- ONE-BY-ONE QUICK REVIEW MODAL -->
+      <div
+        v-if="flashOpen && activeFlashErr"
+        class="modal d-block no-print"
+        style="background: rgba(15, 23, 42, 0.72); z-index: 1080;"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick Review Mode"
+      >
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+          <div class="modal-content">
+            <div class="modal-header">
+              <div>
+                <h2 class="modal-title h5 fw-bold mb-0">Quick Review ({{ flashIdx + 1 }} of {{ errors.length }})</h2>
+                <div class="ef-text-secondary">{{ activeFlashErr.exam_title }} &middot; {{ activeFlashErr.question?.subject || 'General' }}</div>
+              </div>
+              <button type="button" class="btn-close" aria-label="Close review mode" @click="closeFlashReview"></button>
+            </div>
+            <div class="modal-body">
+              <ef-rich
+                :content="activeFlashErr.question?.text || ''"
+                :content-format="activeFlashErr.question?.content_format || 'plain'"
+                :question-id="'flash-' + activeFlashErr.id"
+                scope="stem"
+                :figures="activeFlashErr.question?.figures || []"
+              />
+
+              <div class="mt-3">
+                <button
+                  v-if="!flashRevealed"
+                  type="button"
+                  class="btn btn-ef-primary ef-touch-target"
+                  @click="flashRevealed = true"
+                >Reveal Answer &amp; Explanation (Space)</button>
+                <div v-else class="p-3 rounded-3 border bg-body-tertiary">
+                  <div class="d-flex flex-wrap gap-2 mb-2 small">
+                    <span class="ef-chip ef-tone-danger ef-mono">Your answer: {{ activeFlashErr.chosen_option || activeFlashErr.answer_text || 'Skipped' }}</span>
+                    <span class="ef-chip ef-tone-success ef-mono">Correct: {{ formatAcceptedErr(activeFlashErr) }}</span>
+                  </div>
+                  <ef-rich
+                    v-if="activeFlashErr.question?.explanation"
+                    :content="activeFlashErr.question.explanation"
+                    :content-format="activeFlashErr.question?.content_format || 'plain'"
+                    :question-id="'flash-exp-' + activeFlashErr.id"
+                    scope="explanation"
+                    :figures="activeFlashErr.question?.figures || []"
+                  />
+                </div>
+              </div>
+            </div>
+            <div class="modal-footer justify-content-between flex-wrap gap-2">
+              <div class="d-flex gap-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" :disabled="flashIdx === 0" @click="stepFlash(-1)">Prev</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" :disabled="flashIdx >= errors.length - 1" @click="stepFlash(1)">Next</button>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="button" class="btn btn-outline-warning btn-sm ef-touch-target" @click="markFlashStatus('Revised')">Still hard (H)</button>
+                <button type="button" class="btn btn-ef-primary btn-sm ef-touch-target" @click="markFlashStatus('Mastered')">Got it (G)</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   `,
 
   setup() {
-    const { ref, computed, onMounted, nextTick } = Vue;
+    const { ref, reactive, computed, onMounted, onUnmounted, nextTick } = Vue;
     const router = VueRouter.useRouter();
 
     const activeType = ref("all");
@@ -237,17 +497,165 @@ const ErrorNotebookView = {
     const filterQTag = ref("");
     const filterYear = ref("");
     const filterSource = ref("");
+    const filterSheetOpen = ref(false);
+    const coachStep = ref(0);
     const loading = ref(true);
     const errors = ref([]);
     const visibleCount = ref(25);
     const errListRef = ref(null);
+    const expandedIds = reactive({});
+    const openGroups = reactive({});
+
+    // Quick Review flashcard state
+    const flashOpen = ref(false);
+    const flashIdx = ref(0);
+    const flashRevealed = ref(false);
 
     const visibleErrors = computed(() => errors.value.slice(0, visibleCount.value));
 
-    const reasonTags = ["Concept gap", "Silly mistake", "Calculation error", "Time pressure", "Guess"];
+    const typeOptions = [
+      { id: "all", label: "All" },
+      { id: "1h", label: "1h" },
+      { id: "2h", label: "2h" },
+      { id: "3h", label: "3h" },
+    ];
+
+    const reasonMeta = [
+      { label: "Concept gap", icon: "bi-book" },
+      { label: "Silly mistake", icon: "bi-lightning" },
+      { label: "Calculation error", icon: "bi-calculator" },
+      { label: "Time pressure", icon: "bi-stopwatch" },
+      { label: "Guess", icon: "bi-dice-3" },
+    ];
+    const reasonTags = reasonMeta.map((r) => r.label);
+
+    const statusSteps = [
+      { id: "Unresolved", label: "Unresolved" },
+      { id: "Revised", label: "Revising" },
+      { id: "Mastered", label: "Mastered" },
+    ];
+
+    const SUBJECT_PALETTE = [
+      "var(--ef-subj-1)", "var(--ef-subj-2)", "var(--ef-subj-3)", "var(--ef-subj-4)",
+      "var(--ef-subj-5)", "var(--ef-subj-6)", "var(--ef-subj-7)", "var(--ef-subj-8)",
+    ];
+    function subjectColor(subj) {
+      const s = String(subj || "General");
+      let h = 0;
+      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+      return SUBJECT_PALETTE[h % SUBJECT_PALETTE.length];
+    }
+    function subjectDotStyle(subj) {
+      return { borderColor: subjectColor(subj) };
+    }
 
     const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+
+    const statusCounts = computed(() => {
+      let unresolved = 0;
+      let revised = 0;
+      let mastered = 0;
+      for (const e of errors.value) {
+        if (e.status === "Mastered") mastered += 1;
+        else if (e.status === "Revised") revised += 1;
+        else unresolved += 1;
+      }
+      return { all: errors.value.length, unresolved, revised, mastered };
+    });
+
+    const headerSubtitle = computed(() => {
+      const n = unresolvedCount.value;
+      if (n === 0) return "Every mistake in this view is mastered.";
+      return `You have ${n} mistake${n === 1 ? "" : "s"} ready to review`;
+    });
+
+    const activeSheetFilterCount = computed(() => {
+      let c = 0;
+      if (filterSubject.value) c += 1;
+      if (filterTag.value) c += 1;
+      if (filterTopicPath.value.trim()) c += 1;
+      if (filterQTag.value.trim()) c += 1;
+      if (String(filterYear.value || "").trim()) c += 1;
+      if (filterSource.value.trim()) c += 1;
+      return c;
+    });
+
+    const overflowMenuItems = computed(() => [
+      { label: "Export Printable PDF", icon: "bi-printer", onClick: exportPrintPdf },
+      { label: "Quick Review Mode", icon: "bi-card-checklist", onClick: startFlashReview },
+    ]);
+
+    const groupedVisibleErrors = computed(() => {
+      const map = new Map();
+      for (const e of visibleErrors.value) {
+        const examTitle = e.exam_title || "Exam";
+        const subj = e.question?.subject || "General";
+        const key = `${e.exam_type || ""}::${examTitle}::${subj}`;
+        if (!map.has(key)) {
+          map.set(key, { key, examType: e.exam_type || "Mock", examTitle, subject: subj, items: [] });
+        }
+        map.get(key).items.push(e);
+      }
+      return Array.from(map.values());
+    });
+
+    const activeFlashErr = computed(() => {
+      if (!errors.value.length) return null;
+      return errors.value[flashIdx.value % errors.value.length];
+    });
+
+    function isGroupOpen(key) {
+      const explicit = openGroups[key];
+      if (explicit !== undefined) return Boolean(explicit);
+      const first = groupedVisibleErrors.value[0];
+      return Boolean(first && first.key === key);
+    }
+
+    function toggleGroup(key) {
+      openGroups[key] = !isGroupOpen(key);
+    }
+
+    function isExpanded(id) {
+      return Boolean(expandedIds[id]);
+    }
+
+    function toggleExpand(id) {
+      expandedIds[id] = !expandedIds[id];
+    }
+
+    function plainPreview(txt) {
+      return String(txt || "").replace(/[#*`>$\\]/g, " ").replace(/\s+/g, " ").trim() || "Untitled question";
+    }
+
+    function statusDisplay(st) {
+      if (st === "Revised") return "Revising";
+      return st || "Unresolved";
+    }
+
+    function statusToneClass(st) {
+      if (st === "Mastered") return "ef-tone-success";
+      if (st === "Revised") return "ef-tone-warning";
+      return "ef-tone-danger";
+    }
+
+    function setStatusChip(st) {
+      filterStatus.value = st;
+      loadErrors();
+    }
+
+    function clearAllFilters() {
+      filterStatus.value = "";
+      filterSubject.value = "";
+      filterTag.value = "";
+      filterTopicPath.value = "";
+      filterQTag.value = "";
+      filterYear.value = "";
+      filterSource.value = "";
+      searchText.value = "";
+      dueTodayOnly.value = false;
+      loadErrors();
+    }
 
     function isTypedErr(err) {
       return Boolean(err?.question && TYPED_QTYPES.has(err.question.question_type));
@@ -279,9 +687,10 @@ const ErrorNotebookView = {
 
     async function acceptErrorAlternative(err) {
       const q = err?.question;
-      if (!q?.id || !err?.chosen_option) return;
+      const ans = err?.chosen_option || err?.answer_text;
+      if (!q?.id || !ans) return;
       try {
-        const parts = String(err.chosen_option).split(/\s*;;\s*/);
+        const parts = String(ans).split(/\s*;;\s*/);
         const totalBlanks = Math.max(1, Number(q.blank_count || 1));
         for (let idx = 0; idx < totalBlanks; idx++) {
           const val = (parts[idx] || "").trim();
@@ -373,7 +782,7 @@ const ErrorNotebookView = {
           status: err.status,
           note: err.note,
         });
-        store.toast("Error entry updated.", "success");
+        store.toast("Mistake note saved.", "success");
       } catch (e) {
         store.toast(e.message, "error");
       }
@@ -394,10 +803,64 @@ const ErrorNotebookView = {
       window.print();
     }
 
-    onMounted(loadErrors);
+    function startFlashReview() {
+      if (!errors.value.length) return;
+      flashIdx.value = 0;
+      flashRevealed.value = false;
+      flashOpen.value = true;
+    }
+
+    function closeFlashReview() {
+      flashOpen.value = false;
+    }
+
+    function stepFlash(delta) {
+      const next = flashIdx.value + delta;
+      if (next >= 0 && next < errors.value.length) {
+        flashIdx.value = next;
+        flashRevealed.value = false;
+      }
+    }
+
+    async function markFlashStatus(st) {
+      const err = activeFlashErr.value;
+      if (!err) return;
+      err.status = st;
+      await updateEntry(err);
+      if (flashIdx.value < errors.value.length - 1) stepFlash(1);
+      else closeFlashReview();
+    }
+
+    function onFlashKey(e) {
+      if (!flashOpen.value) return;
+      if (e.key === "Escape") { e.preventDefault(); closeFlashReview(); }
+      else if (e.key === " ") { e.preventDefault(); flashRevealed.value = true; }
+      else if (e.key === "g" || e.key === "G") { markFlashStatus("Mastered"); }
+      else if (e.key === "h" || e.key === "H") { markFlashStatus("Revised"); }
+      else if (e.key === "ArrowRight" || e.key === "j") { stepFlash(1); }
+      else if (e.key === "ArrowLeft" || e.key === "k") { stepFlash(-1); }
+    }
+
+    function dismissCoach() {
+      coachStep.value = 0;
+      try { localStorage.setItem("ef_coach_errors_v1", "1"); } catch (_) {}
+    }
+
+    onMounted(() => {
+      try {
+        if (!localStorage.getItem("ef_coach_errors_v1")) coachStep.value = 1;
+      } catch (_) {}
+      window.addEventListener("keydown", onFlashKey);
+      loadErrors();
+    });
+
+    onUnmounted(() => {
+      window.removeEventListener("keydown", onFlashKey);
+    });
 
     return {
       activeType,
+      typeOptions,
       dueTodayOnly,
       searchText,
       filterSubject,
@@ -407,14 +870,35 @@ const ErrorNotebookView = {
       filterQTag,
       filterYear,
       filterSource,
+      filterSheetOpen,
+      coachStep,
+      dismissCoach,
       loading,
       errors,
       visibleCount,
       visibleErrors,
+      groupedVisibleErrors,
+      statusCounts,
+      headerSubtitle,
+      activeSheetFilterCount,
+      overflowMenuItems,
       errListRef,
+      reasonMeta,
       reasonTags,
+      statusSteps,
       availableSubjects,
       unresolvedCount,
+      subjectColor,
+      subjectDotStyle,
+      isGroupOpen,
+      toggleGroup,
+      isExpanded,
+      toggleExpand,
+      plainPreview,
+      statusDisplay,
+      statusToneClass,
+      setStatusChip,
+      clearAllFilters,
       loadErrors,
       updateEntry,
       startRetryQuiz,
@@ -425,8 +909,15 @@ const ErrorNotebookView = {
       formatAcceptedErr,
       overrideErrorGrade,
       acceptErrorAlternative,
+      flashOpen,
+      flashIdx,
+      flashRevealed,
+      activeFlashErr,
+      startFlashReview,
+      closeFlashReview,
+      stepFlash,
+      markFlashStatus,
     };
   },
 };
 if (typeof window !== "undefined") window.ErrorNotebookView = ErrorNotebookView;
-

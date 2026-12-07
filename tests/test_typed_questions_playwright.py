@@ -174,15 +174,16 @@ def test_typed_questions_end_to_end_and_axe(tmp_path: Path, monkeypatch):
             page.locator(".ef-card", has_text="Name the organelle").get_by_role("button", name="Mark my answer incorrect").click()
             page.wait_for_timeout(400)
 
-            # 5. ErrorNotebookView: verify buttons + mark my answer correct + axe
+            # 5. ErrorNotebookView: expand compact card, verify buttons + mark my answer correct + axe
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
             page.wait_for_selector("text=Your answer:")
+            page.locator(".ef-err-expand-btn").first.click()
             assert page.get_by_role("button", name="Mark my answer correct").is_visible()
             assert page.get_by_role("button", name="Add my answer as an accepted alternative").is_visible()
             _assert_zero_axe(axe, page, "ErrorNotebookView")
 
             page.get_by_role("button", name="Mark my answer correct").click()
-            page.wait_for_selector("text=No Errors Found", timeout=10000)
+            page.wait_for_selector("text=No mistakes found", timeout=10000)
 
             browser.close()
     finally:

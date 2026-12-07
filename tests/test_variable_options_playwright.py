@@ -172,9 +172,10 @@ def test_variable_options_review_runner_solutions_errors_and_axe(tmp_path: Path,
             _assert_zero_axe(axe, page, "Manual Key Grid 10 Options")
             page.locator("[aria-label='Manual Answer Key Grid'] button[aria-label='Close modal']").click()
 
-            # Error notebook shows Q2 (wrong: chose E, correct F) with all 6 options
+            # Error notebook shows Q2 (wrong: chose E, correct F) with all 6 options when expanded
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
             page.wait_for_selector("text=Six options question:", timeout=10000)
+            page.locator(".ef-err-expand-btn").first.click()
             assert page.locator("text=Opt F").is_visible()
             _assert_zero_axe(axe, page, "ErrorNotebookView Variable Options")
 

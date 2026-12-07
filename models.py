@@ -746,6 +746,8 @@ class ErrorEntry(db.Model):
             "times_retried": self.times_retried,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "chosen_option": resp.chosen_option if resp else None,
+            "answer_text": resp.answer_text if resp else None,
+            "response_status": resp.status if resp else None,
             "response_id": resp.id if resp else None,
             "override_correct": resp.override_correct if resp else None,
             "is_correct": resp.is_correct if resp else None,

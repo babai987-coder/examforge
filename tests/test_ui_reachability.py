@@ -92,8 +92,21 @@ def _reveal_all(page, also_click_tabs: list[str] | None = None) -> list[dict]:
                 except Exception:
                     pass
 
+        # Expand accordion groups and compact mistake rows so per-item controls are revealed
+        for sel in (".ef-accordion-btn[aria-expanded='false']", ".ef-err-expand-btn[aria-expanded='false']"):
+            for _ in range(4):
+                try:
+                    loc = page.locator(sel)
+                    if not loc.count() or not loc.first.is_visible():
+                        break
+                    loc.first.click(timeout=900)
+                    page.wait_for_timeout(120)
+                except Exception:
+                    break
+        collected.extend(page.evaluate(DOM_METRICS_JS)["items"])
+
         # Click popovers / row menus (collect while open, then toggle closed)
-        for sel in (".ef-row-menu-btn",):
+        for sel in (".ef-row-menu-btn", "button[aria-label='More page actions']"):
             loc = page.locator(sel)
             for i in range(min(loc.count(), 2)):
                 try:

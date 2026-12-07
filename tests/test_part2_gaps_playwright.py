@@ -210,7 +210,7 @@ def test_part2_ui_typed_settings_review_shuffle_outbox_solutions_retry_and_axe(t
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
             page.wait_for_selector("text=Symbols for sodium", timeout=5000)
             _assert_zero_axe(axe, page, "Error Notebook with Fill Blank")
-            page.locator('button:has-text("Retry Mode")').click()
+            page.locator('[data-testid="retry-mode-btn"]').click()
             page.wait_for_selector("text=Q 1 of 1", timeout=10000)
             retry_blanks = page.locator("input[id^='typedBlank-']")
             retry_blanks.nth(0).fill("Na")
@@ -220,10 +220,12 @@ def test_part2_ui_typed_settings_review_shuffle_outbox_solutions_retry_and_axe(t
             page.locator("#confirmSubmitBtn").click()
             page.wait_for_selector("text=Answers & Solutions", timeout=10000)
 
-            # Verify status changed to Revised in Error Notebook
+            # Verify status changed to Revising (Revised) in Error Notebook
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
-            page.wait_for_selector('select[aria-label="Mastery status for Q3"]', timeout=5000)
-            assert page.input_value('select[aria-label="Mastery status for Q3"]') == "Revised"
+            page.wait_for_selector(".ef-err-expand-btn", timeout=5000)
+            page.locator(".ef-err-expand-btn").first.click()
+            page.wait_for_selector('[aria-label="Mastery status for Q3"]', timeout=5000)
+            assert page.locator('[aria-label="Mastery status for Q3"] button[aria-pressed="true"]').inner_text().strip() == "Revising"
             browser.close()
     finally:
         server.shutdown()

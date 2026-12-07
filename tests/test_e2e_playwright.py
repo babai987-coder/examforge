@@ -155,11 +155,11 @@ def test_e2e_full_journey_and_isolation(tmp_path, monkeypatch):
 
             # 5. Error analysis tabs (1h/2h/3h) & Retry mode
             page.evaluate("window.location.hash = '#/errors'")
-            page.wait_for_selector("text=Error Analysis Notebook", timeout=10000)
+            page.wait_for_selector("#errorsRoot", timeout=10000)
             page.wait_for_selector("text=Speed of light?", timeout=10000)
-            for tab_lbl in ("1 Hour Errors", "2 Hour Errors", "3 Hour Errors", "All Errors"):
-                page.get_by_role("button", name=tab_lbl).click()
-            retry_btn = page.locator("button:has-text('Retry Mode')")
+            for tab_lbl in ("1h", "2h", "3h", "All"):
+                page.get_by_role("button", name=tab_lbl, exact=True).click()
+            retry_btn = page.locator("[data-testid='retry-mode-btn']")
             retry_btn.wait_for(state="visible", timeout=5000)
             retry_btn.click()
             page.wait_for_selector(".ef-option-card", timeout=10000)

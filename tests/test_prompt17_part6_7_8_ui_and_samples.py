@@ -312,8 +312,12 @@ def test_parts_5_6_8_format_panel_written_runner_self_review_and_axe(app, tmp_pa
 
             # Navigate to Error Notebook (because low self-review score pushes to Errors) & test filters + axe
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
-            page.wait_for_selector("input[aria-label='Filter by topic path']", timeout=10000)
+            page.wait_for_selector("#errorsFiltersBtn", timeout=10000)
+            page.click("#errorsFiltersBtn")
+            page.wait_for_selector("input[aria-label='Filter by topic path']", timeout=5000)
             _check_axe_light_and_dark(page, axe, "ErrorNotebook STEM Filters Mobile")
+            page.get_by_role("button", name="Close panel").click()
+            page.wait_for_timeout(150)
 
             # Navigate to Dashboard & check Taxonomy Mastery tree + Weakest First + axe
             dash_link = page.locator("a[href='#/']:visible").first
