@@ -82,11 +82,14 @@ def _register_user(page, base_url: str, username: str, password: str = "StrongPa
     if page.locator("#authInvite").is_visible():
         page.fill("#authInvite", "TESTINVITE")
     page.get_by_role("button", name="Create Account").click()
-    page.wait_for_selector("header.ef-header, button:has-text('Skip Tour')", timeout=10000)
+    page.wait_for_selector("header.ef-header", timeout=15000)
     skip_btn = page.get_by_role("button", name="Skip Tour")
-    if skip_btn.count() > 0 and skip_btn.first.is_visible():
+    try:
+        skip_btn.first.wait_for(state="visible", timeout=8000)
         skip_btn.first.click()
-        page.wait_for_timeout(150)
+    except Exception:
+        pass
+    page.wait_for_selector(".ef-modal-backdrop", state="detached", timeout=15000)
     page.wait_for_selector("aside .ef-nav-item:has-text('Notes -> PDF')", timeout=10000)
 
 

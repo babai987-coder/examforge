@@ -224,6 +224,13 @@ def test_every_baseline_control_is_still_reachable():
                     if st_id not in stages or "desktop_light" not in stages[st_id]:
                         continue
                     page.goto(url, wait_until="networkidle")
+                    page.wait_for_selector("main h1, #arenaRoot, #notesMdInput", timeout=10000)
+                    try:
+                        page.wait_for_selector(".ef-skeleton", state="detached", timeout=5000)
+                    except Exception:
+                        pass
+                    if st_id == "errors":
+                        page.wait_for_selector(".ef-accordion-btn", timeout=8000)
                     page.wait_for_timeout(250)
                     now_items = _reveal_all(page, also_click_tabs=click_tabs)
                     now_names = {_norm(it["name"]) for it in now_items if _norm(it["name"])}

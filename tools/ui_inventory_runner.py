@@ -503,8 +503,9 @@ def capture_inventory(out_json: Path, screenshots_dir: Path | None = None, viewp
                     for tab_name, st_id in [
                         ("Subjects", "arena_subjects"),
                         ("Week", "arena_week"),
-                        ("Manifest & Notes", "arena_manifest"),
-                        ("Analysis", "arena_analysis"),
+                        ("Manifest", "arena_manifest"),
+                        ("Notes", "arena_notes"),
+                        ("Progress", "arena_analysis"),
                     ]:
                         tab_btn = page.get_by_role("tab", name=tab_name)
                         if tab_btn.count():

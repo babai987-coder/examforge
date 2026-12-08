@@ -284,11 +284,11 @@ def test_swr_cache_isolation_and_mobile_vitals(app):
 
 
 def test_part6_version_and_query_plan_indexes(app):
-    """Verify APP_VERSION 3.0.0 and SQLite EXPLAIN QUERY PLAN index usage on hot queries."""
+    """Verify APP_VERSION 3.1.0 and SQLite EXPLAIN QUERY PLAN index usage on hot queries."""
     from app import APP_VERSION
     from scripts.perf_bench import audit_query_plans
 
-    assert APP_VERSION == "3.0.0"
+    assert APP_VERSION == "3.1.0"
     plans = audit_query_plans(app)
     assert len(plans) == 6
     assert all(p["uses_index"] for p in plans), f"Unindexed query plan found: {plans}"

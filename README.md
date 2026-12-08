@@ -1,6 +1,6 @@
 # ExamForge
 
-A student-friendly mock-test platform that extracts MCQs from PDFs, lets you review & fix them side-by-side, runs timed exams with autosave, grades against uploaded answer keys & solutions PDFs, and automatically builds an Error Analysis notebook with spaced-repetition review.
+A calm, student-friendly mock-test platform & study companion that extracts MCQs from PDFs or Markdown, lets you review & fix them side-by-side, runs timed exams with autosave, grades against uploaded answer keys & solutions PDFs, builds a spaced-repetition Error Analysis notebook, includes private daily planning in **My Arena**, and turns Markdown notes into print-ready PDFs via **Notes -> PDF**.
 
 ## Setup & Installation
 

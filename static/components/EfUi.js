@@ -601,7 +601,7 @@ const EfSkeleton = {
     height: { type: String, default: "72px" },
   },
   template: `
-    <div class="ef-card" aria-busy="true" aria-label="Loading content">
+    <div class="ef-card" role="status" aria-busy="true" aria-label="Loading content">
       <div class="ef-skeleton" :style="{ height: height }"></div>
       <div v-for="n in lines" :key="n" class="ef-skeleton mt-2" style="height: 14px;" :style="{ width: (90 - n * 12) + '%' }"></div>
     </div>

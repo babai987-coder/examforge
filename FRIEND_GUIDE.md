@@ -41,8 +41,8 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - Open **My Arena** from the sidebar (or **More -> My Arena** on phone) to organize your study day, track subjects/topics, and stay consistent:
   - **Today**: Type tasks like `Revise Backprop #DeepLearning 45m !high`, start live focus timers, carry over unfinished tasks from yesterday, or work offline (syncs automatically when reconnected).
   - **Subjects & Week**: Import subjects straight from your tests, update topic mastery status, review your 7-day plan, and click any square in your 90-day focus heatmap.
-  - **Manifest & Notes**: Set measurable goals synced automatically to your test progress, practice daily affirmations and a calm Visualization Slideshow, and write Markdown + math reflections linked to your Error Notebook or export them straight to **Notes -> PDF**.
-  - **Analysis**: Review your Progress Card, 10 colorblind-friendly charts (with Accessible Table toggle), smart insights, and export a printable Progress Report PDF.
+  - **Manifest & Notes**: Switch cleanly between **Manifest** (measurable goals, daily affirmation hero + Manage drawer, Vision Board + Visualization Slideshow) and **Notes** (compact reflection journal with mood faces, 3-step energy, Error Notebook links, `<ef-rich>` preview, or export straight to **Notes -> PDF**).
+  - **Progress**: Review your Progress Card, 10 colorblind-friendly charts (with Accessible Table toggle), smart insights, and export a printable Progress Report PDF.
 - **Complete Privacy**: Everything inside **My Arena** is 100% private to your account — admins cannot view or export your Arena tasks, notes, goals, or study logs.
 
 ## 8. Privacy
