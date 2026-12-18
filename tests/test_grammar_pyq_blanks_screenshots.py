@@ -12,7 +12,7 @@ from PIL import Image
 from werkzeug.serving import make_server
 
 from app import create_app
-from models import Asset, Question
+from models import Asset, Exam, Question, User, db
 from services.importers.core import detect_question_type, extract_pyq_metadata
 from services.importers.markdown_importer import parse_markdown
 from services.importers.pdf_importer import PdfImporter
@@ -189,6 +189,127 @@ def test_pdf_vector_underlines_blanks_pyq_and_statement_demotion(tmp_path: Path)
     assert "______" in q3["text"]
 
 
+def test_wrapped_statements_word_problems_bold_q_and_dividers_regression(tmp_path: Path):
+    # 1. PDF wrapped "Two statements (A) and \n (B) are given" + inline multi-space prose "(A)   (B)" (EX14/EX15/EX27 Q18 pattern)
+    pdf_path = tmp_path / "cause_effect_wrap.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    y = 70
+    page.insert_text((50, y), "Q1. Two statements (A) and", fontsize=11)
+    page.insert_text((50, y + 16), "(B) are given. Decide how they are related.", fontsize=11)
+    page.insert_text((50, y + 34), "(A) Regular waste collection was started.", fontsize=11)
+    page.insert_text((50, y + 50), "(B) Street litter fell sharply.", fontsize=11)
+    page.insert_text((50, y + 68), "A) (A) is the cause and (B) is its effect", fontsize=11)
+    page.insert_text((50, y + 84), "B) (B) is the cause and (A) is its effect", fontsize=11)
+    page.insert_text((50, y + 100), "C) Both are independent causes", fontsize=11)
+    page.insert_text((50, y + 116), "D) Both are effects of independent causes", fontsize=11)
+
+    y2 = 230
+    page.insert_text((50, y2), "Q2. Compare statements (A)   (B) carefully before answering.", fontsize=11)
+    page.insert_text((50, y2 + 18), "(A) Statement alpha", fontsize=11)
+    page.insert_text((50, y2 + 34), "(B) Statement beta", fontsize=11)
+    page.insert_text((50, y2 + 52), "A) Statement (A) is true", fontsize=11)
+    page.insert_text((50, y2 + 68), "B) Statement (B) is true", fontsize=11)
+    doc.save(str(pdf_path))
+    doc.close()
+
+    qs = PdfImporter(upload_dir=tmp_path / "uploads", user_id=1).parse(pdf_path)
+    assert len(qs) == 2
+    assert qs[0]["low_confidence"] is False
+    assert "(B) are given. Decide how they are related." in qs[0]["text"]
+    assert "(A) Regular waste collection was started." in qs[0]["text"]
+    assert "(B) Street litter fell sharply." in qs[0]["text"]
+    assert qs[0]["options"]["A"].startswith("(A) is the cause")
+    assert qs[1]["low_confidence"] is False
+    assert "(A) Statement alpha" in qs[1]["text"]
+
+    # 2. Markdown word problem with "more than one" (EX28 Q49), bold/bullet wrappers, and trailing '---' (EX2 Q59)
+    md = "\n".join(
+        [
+            "FORMAT: V1.2",
+            "EXAM TITLE: Word Problem & Dividers",
+            "",
+            '**Q1.** {tags="algebra,linear equations" year=2018 source="SNAP 2018 Q54"} Nisha bought more than one of each type of item.',
+            "- **A)** 8",
+            "- **B)** 12",
+            "- **C)** 11",
+            "- **D)** 10",
+            "---",
+            "",
+            "Q2. Which is divisible by 3, 5, and 7?",
+            "A) 420",
+            "B) 455",
+            "C) 490",
+            "D) 495",
+            "---",
+            "***",
+            "",
+            "=== ANSWER KEY ===",
+            "1. D",
+            "2. A",
+        ]
+    )
+    res = parse_markdown(md)
+    mqs = res["questions"]
+    assert len(mqs) == 2
+    assert mqs[0]["question_type"] == "single_correct"
+    assert mqs[0]["year"] == 2018
+    assert mqs[0]["options"] == {"A": "8", "B": "12", "C": "11", "D": "10"}
+    assert mqs[1]["options"]["D"] == "495"
+
+
+def test_repair_imported_metadata_cli_and_idempotency(tmp_path: Path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path}/repair_cli.db",
+            "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+            "CACHE_FOLDER": str(tmp_path / "cache"),
+            "SECRET_KEY": "repair-cli-secret",
+        }
+    )
+    with app.app_context():
+        db.create_all()
+        u = User(username="u_repair", is_admin=False, active=True)
+        u.set_password("Pass12345!")
+        db.session.add(u)
+        db.session.flush()
+        ex = Exam(user_id=u.id, title="Broken Meta Test", type="1h", duration_min=60, source="markdown")
+        db.session.add(ex)
+        db.session.flush()
+        q1 = Question(
+            exam_id=ex.id,
+            number=1,
+            question_type="multiple_correct",
+            text='{type=mcq tags="algebra,linear equations" year=2018 source="SNAP 2018 Q54"} Nisha bought more than one of each type.',
+            options_json=json.dumps({"A": "8", "B": "12", "C": "11", "D": "10\n---"}),
+            correct_option="D",
+            content_format="md",
+        )
+        db.session.add(q1)
+        db.session.commit()
+        qid = q1.id
+
+    runner = app.test_cli_runner()
+    r1 = runner.invoke(args=["repair-imported-metadata"])
+    assert r1.exit_code == 0
+    assert "Repaired metadata/formatting on 1 question(s)." in r1.output
+
+    with app.app_context():
+        q_after = db.session.get(Question, qid)
+        assert q_after is not None
+        assert "{type=" not in q_after.text
+        assert q_after.year == 2018
+        assert q_after.source == "SNAP 2018 Q54"
+        assert json.loads(q_after.tags_json) == ["algebra", "linear equations"]
+        assert q_after.question_type == "single_correct"
+        assert json.loads(q_after.options_json)["D"] == "10"
+
+    r2 = runner.invoke(args=["repair-imported-metadata"])
+    assert r2.exit_code == 0
+    assert "Repaired metadata/formatting on 0 question(s)." in r2.output
+
+
 @pytest.mark.skipif(not HAS_PLAYWRIGHT, reason="Playwright + axe-core required")
 def test_markdown_screenshot_cropper_underlines_blanks_and_axe_playwright(tmp_path: Path):
     app = create_app(
@@ -319,8 +440,14 @@ def test_markdown_screenshot_cropper_underlines_blanks_and_axe_playwright(tmp_pa
             assert len(res_dark.response.get("violations", [])) == 0, json.dumps(res_dark.response.get("violations", []), indent=2)
 
             # Publish & verify rendered in Solutions/Exam
-            page.locator("button:has-text('Publish Test')").click()
-            page.wait_for_selector("button:has-text('Start Test')", timeout=10000)
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/exams/publish") and r.request.method == "POST",
+                timeout=10000,
+            ) as pub_resp:
+                page.locator("button:has-text('Publish Test')").click()
+            assert pub_resp.value.status in (200, 201)
+            page.wait_for_selector("button:has-text('Publish Test')", state="detached", timeout=10000)
+            page.wait_for_selector("text=Grammar Underlines & Blanks Test", timeout=10000)
 
             with app.app_context():
                 assert Asset.query.count() >= 1

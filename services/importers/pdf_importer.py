@@ -350,36 +350,53 @@ def crop_page_region(
 
 
 def _split_inline_options(line: str, expected_style: str | None = None) -> list[tuple[str, str, str]]:
-    """Split inline options on a line, including single-space ascending A->B->C->D."""
+    """Split inline options on a line while refusing prose statements like 'Two statements (A) and (B)...'."""
+    def _prefix_allows_inline(pos: int) -> bool:
+        prefix = line[:pos].strip()
+        if not prefix or prefix in {"-", "*", "•"}:
+            return True
+        if prefix.endswith(("?", ":")):
+            return True
+        return False
+
+    def _looks_like_connector_only(items: list[tuple[str, str, str]]) -> bool:
+        if len(items) == 2:
+            vals = [v.strip().lower() for _, _, v in items]
+            if any(v in {"and", "or", "&", "vs", "to", "with", ""} for v in vals):
+                return True
+        return False
+
     # Try standard 2-space / tab inline first
     alpha_matches = list(INLINE_ALPHA_OPT_RE.finditer(line))
-    if len(alpha_matches) >= 2 and expected_style != "numeric":
+    if len(alpha_matches) >= 2 and expected_style != "numeric" and _prefix_allows_inline(alpha_matches[0].start()):
         out: list[tuple[str, str, str]] = []
         for idx, m in enumerate(alpha_matches):
             label = (m.group(1) or m.group(2)).upper()
             start = m.end()
             end = alpha_matches[idx + 1].start() if idx + 1 < len(alpha_matches) else len(line)
             out.append(("alpha", label, line[start:end].strip()))
-        return out
+        if not _looks_like_connector_only(out):
+            return out
 
     # Single-space ascending A -> B -> ... -> J (e.g. "A) 10 B) 20 C) 30 D) 40 E) 50")
     if expected_style != "numeric":
         single_re = re.compile(r"(?:^|\s)(?:\(([A-Ja-j])\)|([A-Ja-j])\s*[).])(?=\s+\S)")
         cand = list(single_re.finditer(line))
-        if len(cand) >= 2:
+        if len(cand) >= 2 and _prefix_allows_inline(cand[0].start()):
             labels = [(m.group(1) or m.group(2)).upper() for m in cand]
             order = {ch: idx for idx, ch in enumerate(OPTION_LETTERS)}
-            if all(order[labels[i]] < order[labels[i + 1]] for i in range(len(labels) - 1)) and labels[0] in {"A", "B"}:
+            if all(order[labels[i]] < order[labels[i + 1]] for i in range(len(labels) - 1)) and labels[0] == "A":
                 out = []
                 for idx, m in enumerate(cand):
                     label = labels[idx]
                     start = m.end()
                     end = cand[idx + 1].start() if idx + 1 < len(cand) else len(line)
                     out.append(("alpha", label, line[start:end].strip()))
-                return out
+                if not _looks_like_connector_only(out):
+                    return out
 
     num_matches = list(INLINE_NUM_OPT_RE.finditer(line))
-    if len(num_matches) >= 2 and expected_style == "numeric":
+    if len(num_matches) >= 2 and expected_style == "numeric" and _prefix_allows_inline(num_matches[0].start()):
         out = []
         for idx, m in enumerate(num_matches):
             label = _num_to_letter(m.group(1) or m.group(2))
@@ -1267,7 +1284,10 @@ class PdfImporter(BaseImporter):
                             or (
                                 first_lbl == "A"
                                 and re.match(
-                                    r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                                    r"^(?:[a-j]\s*$|\([a-j]\)\s*$|\([A-J]\)|"
+                                    r"(?:statement|option|sentence|part|conclusion|assumption)s?\s+\(?[a-jA-J0-9]\)?|"
+                                    r"(?:only|both|neither|either)\b|none\b|"
+                                    r"\(?[A-Ja-j]\)?\s*(?:,|&|and|or|/|followed\s+by)\s*\(?[A-Ja-j]\)?)",
                                     first_val,
                                     re.IGNORECASE,
                                 )
@@ -1307,7 +1327,10 @@ class PdfImporter(BaseImporter):
                         if current_q.get("opt_has_lower") and not is_lower_opt:
                             should_demote = True
                         elif not is_lower_opt and label == "A" and re.match(
-                            r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                            r"^(?:[a-j]\s*$|\([a-j]\)\s*$|\([A-J]\)|"
+                            r"(?:statement|option|sentence|part|conclusion|assumption)s?\s+\(?[a-jA-J0-9]\)?|"
+                            r"(?:only|both|neither|either)\b|none\b|"
+                            r"\(?[A-Ja-j]\)?\s*(?:,|&|and|or|/|followed\s+by)\s*\(?[A-Ja-j]\)?)",
                             opt_val,
                             re.IGNORECASE,
                         ):

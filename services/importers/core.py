@@ -41,7 +41,10 @@ V1_HEADER_SUBMIT_UNLOCK_RE = re.compile(r"^\s*SUBMIT\s+UNLOCK\s*:\s*(\d+)\s*(?:m
 
 V1_SECTION_RE = re.compile(r"^\s*SECTION\s*:\s*(.+?)\s*$", re.IGNORECASE)
 MD_HEADING_RE = re.compile(r"^\s*(#{1,4})\s+(.+?)\s*$")
-V1_QUESTION_RE = re.compile(r"^(?:Q\.?\s*(\d+)|Question\s*(?:No\.?)?\s*(\d+))\s*[.):]\s*(.*)$", re.IGNORECASE)
+V1_QUESTION_RE = re.compile(
+    r"^(?:[-*]\s+)?(?:\*{1,2})?(?:Q\.?\s*(\d+)|Question\s*(?:No\.?)?\s*(\d+))\s*[.):](?:\*{1,2})?\s*(.*)$",
+    re.IGNORECASE,
+)
 BARE_NUM_QUESTION_RE = re.compile(r"^(\d{1,3})\s*[.)]\s+(.*)$")
 
 V1_TAG_RE = re.compile(
@@ -93,7 +96,7 @@ V1_TYPE_ALIAS_MAP = {
     "written": "long_answer",
 }
 
-V1_OPTION_RE = re.compile(r"^(?:([A-J])\)|\(([a-jA-J])\))\s+(.+)$")
+V1_OPTION_RE = re.compile(r"^(?:[-*]\s+)?(?:\*{1,2})?(?:([A-J])\)|\(([a-jA-J])\))(?:\*{1,2})?\s+(.+)$")
 V1_KEY_MARKER_RE = re.compile(
     r"^\s*(?:===\s*ANSWER\s+KEY\s*===|##+\s*ANSWER\s+KEY\s*|ANSWER\s+KEY\s*:?)\s*$",
     re.IGNORECASE,
@@ -368,7 +371,15 @@ def is_plausible_alpha_option(current_q: dict[str, Any], label: str, raw_line: s
             return False
 
     if not present_idxs:
-        return idx <= 1
+        if idx == 0:
+            return True
+        if idx == 1:
+            stem_tail = str(current_q.get("text") or "").rstrip()
+            if re.search(r"(?:\b(?:and|or|vs|between|with|both)|\(A\)|,|&)\s*$", stem_tail, re.IGNORECASE):
+                return False
+            # Never start option list at (B) unless explicit uppercase B) follows complete stem
+            return bool(re.match(r"^\s*(?:[-*]\s+)?(?:\*{1,2})?B\)(?:\*{1,2})?\s+\S", raw_line))
+        return False
 
     max_idx = max(present_idxs)
     if idx > max_idx + 2:
@@ -389,7 +400,12 @@ def detect_question_type(text: str, opts: dict[str, str], has_passage: bool) -> 
         return "match_following"
     if "true or false" in low or (opts.get("A", "").lower() == "true" and opts.get("B", "").lower() == "false"):
         return "true_false"
-    if "one or more" in low or "multiple correct" in low or "more than one" in low:
+    if re.search(
+        r"\b(?:one\s+or\s+more\s+(?:of\s+the\s+)?(?:options?|choices?|answers?|correct)|"
+        r"more\s+than\s+one\s+(?:option|choice|answer|correct|is\s+correct|are\s+correct)|"
+        r"multiple\s+correct|select\s+all\s+that\s+apply|choose\s+(?:all|more\s+than\s+one))\b",
+        low,
+    ):
         return "multiple_correct"
     present = sum(1 for v in opts.values() if v.strip())
     if present < 2:
@@ -866,6 +882,11 @@ def parse_v1_structured_lines(
             continue
 
         if mode == "questions":
+            if source != "pdf" and re.match(r"^(?:---+|\*\*\*+|===+)\s*$", stripped):
+                if current_q is not None and current_opt is not None:
+                    current_opt = None
+                rec["_assigned"] = "header_footer"
+                continue
             if current_q is None and not in_group_fence and not in_passage:
                 if re.match(r"^\s*HOW\s+TO\s+WRITE\s+QUESTIONS\b", stripped, re.I):
                     in_legend = True
@@ -1156,7 +1177,10 @@ def parse_v1_structured_lines(
                             if current_q.get("opt_has_lower") and not is_lower_opt:
                                 should_demote = True
                             elif not is_lower_opt and opt_key == "A" and re.match(
-                                r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                                r"^(?:[a-j]\s*$|\([a-j]\)\s*$|\([A-J]\)|"
+                                r"(?:statement|option|sentence|part|conclusion|assumption)s?\s+\(?[a-jA-J0-9]\)?|"
+                                r"(?:only|both|neither|either)\b|none\b|"
+                                r"\(?[A-Ja-j]\)?\s*(?:,|&|and|or|/|followed\s+by)\s*\(?[A-Ja-j]\)?)",
                                 opt_val,
                                 re.IGNORECASE,
                             ):
@@ -1533,6 +1557,103 @@ def check_markdown_diagnostics(markdown_text: str) -> dict[str, Any]:
 
 
 MAX_PDF_PAGES = 200
+
+
+def repair_stored_question_metadata(q_row: Any) -> bool:
+    """Safely extract unparsed inline {key=val} / PYQ metadata & trim trailing '---' separators on an existing Question row."""
+    changed = False
+    raw_txt = str(getattr(q_row, "text", "") or "")
+    if not raw_txt:
+        return False
+
+    meta: dict[str, Any] = {
+        "topic": getattr(q_row, "topic", "General") or "General",
+        "topic_path": getattr(q_row, "topic_path", None),
+        "tags": [],
+        "year": getattr(q_row, "year", None),
+        "source": getattr(q_row, "source", None),
+        "word_min": getattr(q_row, "word_min", None),
+        "word_max": getattr(q_row, "word_max", None),
+        "answer_kind": getattr(q_row, "answer_kind", None),
+        "explicit_format": None,
+        "difficulty": getattr(q_row, "difficulty", None),
+        "explicit_type": None,
+        "marks_correct": getattr(q_row, "marks_correct", None),
+        "marks_negative": getattr(q_row, "marks_negative", None),
+    }
+    try:
+        cur_tags = json.loads(getattr(q_row, "tags_json", "[]") or "[]")
+        if isinstance(cur_tags, list):
+            meta["tags"] = [str(t) for t in cur_tags if str(t).strip()]
+    except Exception:
+        pass
+
+    u11, u12, errs = [False], [False], []
+    cleaned = raw_txt
+    if V1_TAG_RE.search(cleaned) or BRACE_ATTR_BLOCK_RE.search(cleaned):
+        for tm in V1_TAG_RE.finditer(cleaned):
+            _apply_kv_tag(meta, tm.group(1), tm.group(2), int(getattr(q_row, "number", 1) or 1), errs, u11, u12)
+        cleaned = V1_TAG_RE.sub("", cleaned).strip()
+        cleaned = _parse_brace_attrs(cleaned, meta, int(getattr(q_row, "number", 1) or 1), errs, u11, u12)
+
+    cleaned_pyq, pyq_yr, pyq_src = extract_pyq_metadata(cleaned, meta["year"], meta["source"])
+    meta["year"] = pyq_yr
+    meta["source"] = pyq_src
+
+    try:
+        opts = json.loads(getattr(q_row, "options_json", "{}") or "{}")
+    except Exception:
+        opts = {}
+    opts_changed = False
+    if isinstance(opts, dict):
+        for ok in list(opts.keys()):
+            ov = str(opts.get(ok) or "")
+            ov_clean = re.sub(r"(?:\r?\n\s*(?:---+|\*\*\*+|===+)\s*)+$", "", ov).strip()
+            if ov_clean != ov:
+                opts[ok] = ov_clean
+                opts_changed = True
+
+    if cleaned_pyq != raw_txt:
+        q_row.text = cleaned_pyq
+        changed = True
+    if opts_changed:
+        q_row.options_json = json.dumps(opts, ensure_ascii=False)
+        changed = True
+    if meta["tags"] and json.dumps(meta["tags"], ensure_ascii=False) != (getattr(q_row, "tags_json", None) or "[]"):
+        q_row.tags_json = json.dumps(meta["tags"], ensure_ascii=False)
+        changed = True
+    if meta["year"] is not None and meta["year"] != getattr(q_row, "year", None):
+        q_row.year = meta["year"]
+        changed = True
+    if meta["source"] and meta["source"] != getattr(q_row, "source", None):
+        q_row.source = meta["source"]
+        changed = True
+    if meta["marks_correct"] is not None and meta["marks_correct"] != getattr(q_row, "marks_correct", None):
+        q_row.marks_correct = meta["marks_correct"]
+        changed = True
+    if meta["marks_negative"] is not None and meta["marks_negative"] != getattr(q_row, "marks_negative", None):
+        q_row.marks_negative = meta["marks_negative"]
+        changed = True
+    if meta["word_min"] is not None and meta["word_min"] != getattr(q_row, "word_min", None):
+        q_row.word_min = meta["word_min"]
+        changed = True
+    if meta["word_max"] is not None and meta["word_max"] != getattr(q_row, "word_max", None):
+        q_row.word_max = meta["word_max"]
+        changed = True
+    if meta["explicit_type"] and meta["explicit_type"] != getattr(q_row, "question_type", None):
+        # Honor explicit tag from metadata (e.g., {type=mcq} -> single_correct, {type=tita} -> tita)
+        if not (meta["explicit_type"] == "single_correct" and getattr(q_row, "question_type", None) == "passage" and getattr(q_row, "passage", None)):
+            q_row.question_type = meta["explicit_type"]
+            changed = True
+    elif getattr(q_row, "question_type", None) in {"multiple_correct", "match_following"} and isinstance(opts, dict) and sum(1 for v in opts.values() if str(v).strip()) >= 2:
+        re_detected = detect_question_type(cleaned_pyq, opts, bool(getattr(q_row, "passage", None)))
+        if re_detected == "single_correct" and "," not in str(getattr(q_row, "correct_option", "") or ""):
+            q_row.question_type = "single_correct"
+            changed = True
+    if meta["answer_kind"] and meta["answer_kind"] != getattr(q_row, "answer_kind", None):
+        q_row.answer_kind = meta["answer_kind"]
+        changed = True
+    return changed
 
 
 def validate_user_upload_path(upload_root: Any, user_id: int, rel_path: str | None):

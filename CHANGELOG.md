@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.2 — Deep Cause-and-Effect PDF Wrap, Quant Word-Problem & Markdown Divider Fixes
+- **PDF Inline Statement & Wrapped `(B)` Fixes (`pdf_importer.py`, `core.py`)**: Stopped `_split_inline_options` and `is_plausible_alpha_option` from shredding wrapped or single-line `(A) and (B)` reasoning stems (`EX14/EX15/EX27 Q18` bug) into premature `A/B` duplicate options.
+- **Markdown Word Problems, Bold/Bullet Wrappers & Dividers (`core.py`)**: Tightened `multiple_correct` detection (`"bought more than one of each type"` no longer overrides MCQs), prevented `---` / `***` Markdown horizontal rules from appending onto option `D` (`"495\n---"`), supported bold/bullet `**Q1.**` / `- **A)**` headers, and added `flask repair-imported-metadata` (`repair_stored_question_metadata`) to cleanly extract stored `{...}` tags & fix misclassified types across already-imported exams without data loss.
+
 ## v3.1.1 — Grammar/PYQ Parser Fixes, Safe Underlines & Blanks, Markdown Screenshot Cropper
 - **Importer Core & PDF Extraction (`core.py`, `pdf_stem.py`, `pdf_importer.py`)**:
   - Parse `{key=val ...}` metadata attributes anywhere on question lines (leading, inline, trailing, and continuation lines) without leaving raw `{...}` text merged into stems or ignoring `type=mcq` / `type=tita` / `year` / `source` / `tags`.

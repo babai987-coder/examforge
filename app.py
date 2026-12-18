@@ -46,6 +46,7 @@ from services.hosting import (
 )
 from services.importers.core import (
     MAX_PDF_PAGES,
+    repair_stored_question_metadata,
     validate_user_upload_path,
 )
 from services.job_manager import (
@@ -54,7 +55,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "3.1.1"
+APP_VERSION = "3.1.2"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -676,6 +677,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         reset_all_pin_attempts()
         record_admin_audit(None, "clear", compute_ip_hash("cli"), True)
         click.echo("Admin PIN cleared and all active unlocks revoked.")
+
+    @app.cli.command("repair-imported-metadata")
+    def cli_repair_imported_metadata():
+        """Losslessly extract stored inline {key=val}/PYQ metadata & clean option dividers on existing questions."""
+        updated = 0
+        for q_row in Question.query.order_by(Question.id).all():
+            if repair_stored_question_metadata(q_row):
+                updated += 1
+        db.session.commit()
+        click.echo(f"Repaired metadata/formatting on {updated} question(s).")
 
     return app
 
