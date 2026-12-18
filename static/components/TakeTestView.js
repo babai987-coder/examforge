@@ -197,10 +197,10 @@ const TakeTestView = {
           </div>
         </div>
 
-        <!-- Side-by-Side Split: PDF Page Preview + Manual Crop (Left) | Question Editor (Right) -->
+        <!-- Side-by-Side Split: PDF Page / Markdown Screenshot Cropper (Left) | Question Editor (Right) -->
         <div class="row g-3">
           <div class="col-lg-5">
-            <div class="border rounded p-2 bg-body-tertiary">
+            <div class="border rounded p-2 bg-body-tertiary" v-if="reviewDraft.page_images && reviewDraft.page_images.length > 0">
               <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                 <span class="small fw-semibold">
                   Page {{ activePageIdx + 1 }} / {{ reviewDraft.page_images.length || 1 }}
@@ -251,6 +251,49 @@ const TakeTestView = {
                   ></div>
                 </div>
                 <div v-else class="text-muted py-5 small">No page preview available.</div>
+              </div>
+            </div>
+            <!-- Markdown / No-PDF Screenshot Studio & Live Question Preview -->
+            <div v-else class="border rounded p-3 bg-body-tertiary">
+              <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+                <span class="small fw-semibold">
+                  <i class="bi bi-image me-1 text-primary" aria-hidden="true"></i>Screenshot &amp; Figure Studio
+                </span>
+                <button type="button" id="reviewOpenShotBtn" class="btn btn-outline-primary btn-sm py-0 px-2" @click="openScreenshotModal(reviewShotIdx)">
+                  <i class="bi bi-crop me-1" aria-hidden="true"></i>Attach / Crop Screenshot
+                </button>
+              </div>
+              <div
+                class="border rounded p-3 text-center bg-body mb-3 small"
+                tabindex="0"
+                @paste="onReviewShotPaste"
+                @dragover.prevent
+                @drop.prevent="onReviewShotDrop"
+              >
+                <div class="text-muted mb-2">
+                  Paste screenshot (<kbd>Ctrl+V</kbd>) or drop an image to crop &amp; insert into Q{{ reviewDraft.questions[reviewShotIdx]?.number || 1 }}.
+                </div>
+                <div class="d-flex justify-content-center align-items-center gap-2 flex-wrap">
+                  <label for="reviewShotTargetSel" class="visually-hidden">Target question for screenshot</label>
+                  <select id="reviewShotTargetSel" class="form-select form-select-sm" style="width: auto;" v-model.number="reviewShotIdx">
+                    <option v-for="(qq, qi) in reviewDraft.questions" :key="qi" :value="qi">
+                      Target: Q{{ qq.number }}
+                    </option>
+                  </select>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" @click="openScreenshotModal(reviewShotIdx)">
+                    Choose / Crop Image
+                  </button>
+                </div>
+              </div>
+              <div v-if="reviewDraft.questions[reviewShotIdx]" class="border rounded p-2 bg-body small">
+                <div class="fw-semibold text-muted mb-1">Live Render · Q{{ reviewDraft.questions[reviewShotIdx].number }}</div>
+                <ef-rich
+                  :content="reviewDraft.questions[reviewShotIdx].text"
+                  :content-format="reviewDraft.questions[reviewShotIdx].content_format || 'md'"
+                  :question-id="'rev-side-' + reviewDraft.questions[reviewShotIdx].number"
+                  :figures="reviewDraft.questions[reviewShotIdx].figures || []"
+                  :show-missing-alt-warning="true"
+                />
               </div>
             </div>
           </div>
@@ -428,6 +471,7 @@ const TakeTestView = {
                   <span class="badge" :class="q.confidence >= 0.75 && !q.low_confidence ? 'ef-badge-ok' : 'ef-badge-warn'">
                     {{ Math.round((q.confidence ?? 1) * 100) }}% conf
                   </span>
+                  <span v-if="q.source || q.year" class="badge bg-body-secondary text-body border">{{ q.source || q.year }}</span>
                   <span v-if="q.low_confidence" class="badge ef-badge-warn">
                     <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>{{ q._triage_status === 'kept_as_is' ? 'Kept As-Is (Low Conf badge in test)' : 'Low Confidence' }}
                   </span>
@@ -438,8 +482,8 @@ const TakeTestView = {
                   <button
                     class="btn"
                     :class="cropTargetIdx === idx ? 'btn-warning' : 'btn-outline-secondary'"
-                    @click="cropTargetIdx = (cropTargetIdx === idx ? null : idx)"
-                    title="Draw rectangle on PDF page to crop image"
+                    @click="openQuestionCrop(idx)"
+                    :title="reviewDraft.page_images && reviewDraft.page_images.length ? 'Draw rectangle on PDF page to crop image' : 'Attach or crop a screenshot for this question'"
                     :aria-label="'Crop diagram for question ' + q.number"
                   >
                     <i class="bi bi-crop" aria-hidden="true"></i>
@@ -774,10 +818,13 @@ const TakeTestView = {
             <div class="col-12 col-xl-6">
               <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
                 <label for="markdownQuestions" class="form-label small fw-semibold mb-0">Markdown / JSON / Zip / Notebook</label>
-                <div class="d-flex gap-1 align-items-center">
+                <div class="d-flex flex-wrap gap-1 align-items-center">
                   <input ref="mdFileInput" type="file" accept=".md,.markdown,.txt,.zip,.json,.ipynb" class="d-none" @change="onMarkdownFileSelected" />
                   <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="$refs.mdFileInput.click()">
                     <i class="bi bi-upload me-1" aria-hidden="true"></i>Upload file
+                  </button>
+                  <button type="button" id="mdAddScreenshotBtn" class="btn btn-outline-primary btn-sm py-0 px-2" @click="openScreenshotModal(null)" title="Paste, upload, or crop a screenshot into Markdown">
+                    <i class="bi bi-image me-1" aria-hidden="true"></i>+ Screenshot
                   </button>
                   <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 d-xl-none" @click="formatPanelOpen = !formatPanelOpen" :aria-expanded="formatPanelOpen ? 'true' : 'false'">
                     <i class="bi bi-stars me-1" aria-hidden="true"></i>{{ formatPanelOpen ? 'Hide guide' : 'Format studio' }}
@@ -785,9 +832,12 @@ const TakeTestView = {
                 </div>
               </div>
               <textarea ref="mdTextareaRef" id="markdownQuestions" class="form-control font-monospace" rows="16" maxlength="2097152"
+                @paste="onMdEditorPaste"
+                @dragover.prevent
+                @drop.prevent="onMdFileDrop"
                 v-model="markdownText" placeholder="FORMAT: V1.2&#10;EXAM TITLE: ML Practice&#10;&#10;## Deep Learning&#10;Q1. Question with math $L(\theta)$? {type=mcq difficulty=Medium}&#10;A) Option A&#10;B) Option B&#10;C) Option C&#10;D) Option D&#10;&#10;S1. Answer: A. Explanation"></textarea>
               <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
-                <small class="text-muted">Supports .md, .txt, .zip (md + images/), .json (V1.2), and .ipynb up to 2 MB.</small>
+                <small class="text-muted">Supports .md, .txt, .zip (md + images/), .json (V1.2), .ipynb up to 2 MB. Paste (<kbd>Ctrl+V</kbd>) or drop screenshots to crop &amp; embed.</small>
                 <button class="btn btn-ef-primary btn-sm" @click="parseMarkdown" :disabled="uploading || !markdownText.trim()">
                   {{ uploading ? 'Parsing...' : 'Parse Markdown' }}
                 </button>
@@ -799,6 +849,7 @@ const TakeTestView = {
                 @insert-snippet="insertMdSnippet"
                 @load-sample="loadMdSample"
                 @jump-line="jumpToMdLine"
+                @open-screenshot="openScreenshotModal(null)"
               />
             </div>
           </div>
@@ -899,6 +950,94 @@ const TakeTestView = {
           </div>
         </div>
       </div>
+      <!-- Screenshot & Interactive Cropper Modal for Markdown / Review -->
+      <ef-modal
+        :open="mdShotModalOpen"
+        :title="mdShotTargetIdx !== null && reviewDraft ? ('Attach Screenshot to Q' + (reviewDraft.questions[mdShotTargetIdx]?.number || 1)) : 'Screenshot & Crop Inserter'"
+        size="lg"
+        @close="closeScreenshotModal"
+      >
+        <div
+          class="d-flex flex-column gap-3"
+          @paste="onShotModalPaste"
+          @dragover.prevent
+          @drop.prevent="onShotModalDrop"
+        >
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <input ref="mdShotFileInput" type="file" accept="image/png,image/jpeg,image/webp" class="d-none" @change="onShotFilePicked" />
+              <button type="button" id="mdShotPickFileBtn" class="btn btn-outline-primary btn-sm" @click="$refs.mdShotFileInput.click()">
+                <i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Choose Image File
+              </button>
+              <button v-if="mdShotImgUrl && mdCropBox.width > 10" type="button" class="btn btn-outline-secondary btn-sm" @click="resetMdCrop">
+                Reset Crop
+              </button>
+            </div>
+            <span class="small text-muted">
+              Tip: Press <kbd>Ctrl+V</kbd> / <kbd>Cmd+V</kbd> anywhere here to paste a clipboard screenshot, then drag on the image to crop.
+            </span>
+          </div>
+
+          <div v-if="mdShotImgUrl" class="border rounded p-2 bg-body-tertiary text-center overflow-auto" style="max-height: 360px;">
+            <div
+              class="position-relative d-inline-block"
+              style="touch-action: none; user-select: none;"
+              @pointerdown="startMdCrop"
+              @pointermove="moveMdCrop"
+              @pointerup="endMdCrop"
+              @pointercancel="endMdCrop"
+            >
+              <img
+                ref="mdCropImgRef"
+                :src="mdShotImgUrl"
+                class="img-fluid rounded border"
+                style="max-height: 320px;"
+                draggable="false"
+                alt="Screenshot crop preview"
+              />
+              <div
+                v-if="mdCropBox.width > 4 && mdCropBox.height > 4"
+                class="position-absolute border border-2 border-primary bg-primary bg-opacity-25"
+                :style="{ left: mdCropBox.left + 'px', top: mdCropBox.top + 'px', width: mdCropBox.width + 'px', height: mdCropBox.height + 'px', pointerEvents: 'none' }"
+              ></div>
+            </div>
+            <div class="small text-muted mt-1" v-if="mdCropBox.width > 10">
+              Crop region selected ({{ Math.round(mdCropBox.width) }} &times; {{ Math.round(mdCropBox.height) }} px display)
+            </div>
+            <div class="small text-muted mt-1" v-else>
+              Drag a rectangle on the image to crop, or insert the full screenshot.
+            </div>
+          </div>
+          <div v-else class="ef-dropzone py-4 text-center" @click="$refs.mdShotFileInput.click()" role="button" tabindex="0">
+            <i class="bi bi-camera fs-2 d-block mb-1" style="color: var(--ef-accent);" aria-hidden="true"></i>
+            <div class="fw-semibold small">Paste a screenshot (<kbd>Ctrl+V</kbd>), drop PNG/JPG/WebP, or click to pick</div>
+          </div>
+
+          <div class="row g-2">
+            <div class="col-sm-6">
+              <label for="mdShotAltInput" class="form-label small fw-semibold mb-1">Alt text (accessibility description)</label>
+              <input id="mdShotAltInput" type="text" class="form-control form-control-sm" v-model="mdShotAlt" placeholder="e.g. Sentence diagram or graph" maxlength="160" />
+            </div>
+            <div class="col-sm-6">
+              <label for="mdShotCaptionInput" class="form-label small fw-semibold mb-1">Caption (optional)</label>
+              <input id="mdShotCaptionInput" type="text" class="form-control form-control-sm" v-model="mdShotCaption" placeholder="Shown below figure" maxlength="160" />
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 pt-2 border-top">
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="closeScreenshotModal">Cancel</button>
+            <button
+              type="button"
+              id="mdShotConfirmBtn"
+              class="btn btn-ef-primary btn-sm"
+              :disabled="!mdShotImgUrl || mdShotUploading"
+              @click="confirmInsertScreenshot"
+            >
+              <i class="bi bi-check-lg me-1" aria-hidden="true"></i>{{ mdShotUploading ? 'Uploading...' : (mdShotTargetIdx !== null ? 'Attach Screenshot' : 'Insert into Markdown') }}
+            </button>
+          </div>
+        </div>
+      </ef-modal>
     </div>
   `,
 
@@ -952,6 +1091,17 @@ const TakeTestView = {
     const cropTargetIdx = ref(null);
     const cropImgRef = ref(null);
     const cropBox = reactive({ active: false, startX: 0, startY: 0, left: 0, top: 0, width: 0, height: 0 });
+    // Markdown / universal screenshot cropper state
+    const reviewShotIdx = ref(0);
+    const mdShotModalOpen = ref(false);
+    const mdShotTargetIdx = ref(null);
+    const mdShotFileInput = ref(null);
+    const mdShotImgUrl = ref("");
+    const mdShotAlt = ref("Diagram screenshot");
+    const mdShotCaption = ref("");
+    const mdShotUploading = ref(false);
+    const mdCropImgRef = ref(null);
+    const mdCropBox = reactive({ active: false, startX: 0, startY: 0, left: 0, top: 0, width: 0, height: 0 });
 
     const activeTypeLabel = computed(() => {
       const found = examTypes.find((t) => t.key === activeType.value);
@@ -1476,6 +1626,215 @@ const TakeTestView = {
       ta.setSelectionRange(start, end);
       const ratio = lines.length > 0 ? targetIdx / lines.length : 0;
       ta.scrollTop = Math.max(0, ta.scrollHeight * ratio - 60);
+    }
+
+    function _loadShotBlob(blobOrFile) {
+      if (!blobOrFile) return;
+      if (mdShotImgUrl.value && mdShotImgUrl.value.startsWith("blob:")) {
+        try { URL.revokeObjectURL(mdShotImgUrl.value); } catch (_) {}
+      }
+      mdShotImgUrl.value = URL.createObjectURL(blobOrFile);
+      resetMdCrop();
+    }
+
+    function resetMdCrop() {
+      mdCropBox.active = false;
+      mdCropBox.left = 0;
+      mdCropBox.top = 0;
+      mdCropBox.width = 0;
+      mdCropBox.height = 0;
+    }
+
+    function openScreenshotModal(targetIdx = null) {
+      mdShotTargetIdx.value = targetIdx;
+      mdShotAlt.value = targetIdx !== null && reviewDraft.value?.questions?.[targetIdx]
+        ? `Figure for Q${reviewDraft.value.questions[targetIdx].number}`
+        : "Diagram screenshot";
+      mdShotCaption.value = "";
+      mdShotModalOpen.value = true;
+    }
+
+    function closeScreenshotModal() {
+      mdShotModalOpen.value = false;
+      if (mdShotImgUrl.value && mdShotImgUrl.value.startsWith("blob:")) {
+        try { URL.revokeObjectURL(mdShotImgUrl.value); } catch (_) {}
+      }
+      mdShotImgUrl.value = "";
+      resetMdCrop();
+    }
+
+    function openQuestionCrop(idx) {
+      reviewShotIdx.value = idx;
+      if (reviewDraft.value?.page_images && reviewDraft.value.page_images.length > 0) {
+        cropTargetIdx.value = cropTargetIdx.value === idx ? null : idx;
+      } else {
+        openScreenshotModal(idx);
+      }
+    }
+
+    function _extractImageFromTransfer(dt) {
+      const files = Array.from(dt?.files || []);
+      const imgFile = files.find((f) => /^image\/(png|jpeg|webp)$/i.test(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name || ""));
+      if (imgFile) return imgFile;
+      const items = Array.from(dt?.items || []);
+      for (const it of items) {
+        if (it.kind === "file" && /^image\/(png|jpeg|webp)$/i.test(it.type)) {
+          return it.getAsFile();
+        }
+      }
+      return null;
+    }
+
+    function onMdEditorPaste(e) {
+      const img = _extractImageFromTransfer(e.clipboardData);
+      if (img) {
+        e.preventDefault();
+        openScreenshotModal(null);
+        _loadShotBlob(img);
+      }
+    }
+
+    async function onMdFileDrop(e) {
+      const img = _extractImageFromTransfer(e.dataTransfer);
+      if (img) {
+        openScreenshotModal(null);
+        _loadShotBlob(img);
+        return;
+      }
+      const f = e.dataTransfer?.files?.[0];
+      if (f) {
+        await onMarkdownFileSelected({ target: { files: [f], value: "" } });
+      }
+    }
+
+    function onReviewShotPaste(e) {
+      const img = _extractImageFromTransfer(e.clipboardData);
+      if (img) {
+        e.preventDefault();
+        openScreenshotModal(reviewShotIdx.value);
+        _loadShotBlob(img);
+      }
+    }
+
+    function onReviewShotDrop(e) {
+      const img = _extractImageFromTransfer(e.dataTransfer);
+      if (img) {
+        openScreenshotModal(reviewShotIdx.value);
+        _loadShotBlob(img);
+      }
+    }
+
+    function onShotModalPaste(e) {
+      const img = _extractImageFromTransfer(e.clipboardData);
+      if (img) {
+        e.preventDefault();
+        _loadShotBlob(img);
+      }
+    }
+
+    function onShotModalDrop(e) {
+      const img = _extractImageFromTransfer(e.dataTransfer);
+      if (img) _loadShotBlob(img);
+    }
+
+    function onShotFilePicked(e) {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (f) _loadShotBlob(f);
+    }
+
+    function startMdCrop(e) {
+      if (!mdCropImgRef.value) return;
+      const rect = mdCropImgRef.value.getBoundingClientRect();
+      mdCropBox.active = true;
+      mdCropBox.startX = e.clientX - rect.left;
+      mdCropBox.startY = e.clientY - rect.top;
+      mdCropBox.left = mdCropBox.startX;
+      mdCropBox.top = mdCropBox.startY;
+      mdCropBox.width = 0;
+      mdCropBox.height = 0;
+    }
+
+    function moveMdCrop(e) {
+      if (!mdCropBox.active || !mdCropImgRef.value) return;
+      const rect = mdCropImgRef.value.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      mdCropBox.left = Math.min(mdCropBox.startX, curX);
+      mdCropBox.top = Math.min(mdCropBox.startY, curY);
+      mdCropBox.width = Math.abs(curX - mdCropBox.startX);
+      mdCropBox.height = Math.abs(curY - mdCropBox.startY);
+    }
+
+    function endMdCrop() {
+      mdCropBox.active = false;
+    }
+
+    async function confirmInsertScreenshot() {
+      if (!mdCropImgRef.value || !mdShotImgUrl.value) return;
+      mdShotUploading.value = true;
+      try {
+        const imgEl = mdCropImgRef.value;
+        const rect = imgEl.getBoundingClientRect();
+        const natW = imgEl.naturalWidth || rect.width || 640;
+        const natH = imgEl.naturalHeight || rect.height || 360;
+        const useCrop = mdCropBox.width >= 12 && mdCropBox.height >= 12 && rect.width > 0 && rect.height > 0;
+        const sx = useCrop ? Math.max(0, Math.round((mdCropBox.left / rect.width) * natW)) : 0;
+        const sy = useCrop ? Math.max(0, Math.round((mdCropBox.top / rect.height) * natH)) : 0;
+        const sw = useCrop ? Math.max(10, Math.min(natW - sx, Math.round((mdCropBox.width / rect.width) * natW))) : natW;
+        const sh = useCrop ? Math.max(10, Math.min(natH - sy, Math.round((mdCropBox.height / rect.height) * natH))) : natH;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = sw;
+        canvas.height = sh;
+        const ctx2d = canvas.getContext("2d");
+        ctx2d.drawImage(imgEl, sx, sy, sw, sh, 0, 0, sw, sh);
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (!blob) throw new Error("Could not encode cropped screenshot.");
+
+        const fd = new FormData();
+        fd.append("kind", "diagram");
+        fd.append("file", blob, `screenshot_${Date.now()}.png`);
+        const upRes = await api.upload("/api/assets/upload", fd);
+        const assetKey = upRes.asset_key;
+        if (assetKey && typeof localDb !== "undefined" && localDb.putLocalBlob && localDb.isAvailable && localDb.isAvailable() && store.user?.id) {
+          try {
+            await localDb.putLocalBlob({
+              userId: store.user.id,
+              assetKey,
+              blob,
+              mimeType: "image/png",
+              sha256: upRes.asset?.sha256 || "",
+              kind: "diagram",
+            });
+          } catch (_) {}
+        }
+
+        const safeAlt = String(mdShotAlt.value || "Diagram screenshot").replace(/[\[\]]/g, "").trim() || "Diagram screenshot";
+        const safeCap = String(mdShotCaption.value || "").replace(/"/g, "'").trim();
+        const mdFig = safeCap
+          ? `\n![${safeAlt}](fig:${assetKey} "${safeCap}")\n`
+          : `\n![${safeAlt}](fig:${assetKey})\n`;
+
+        if (mdShotTargetIdx.value !== null && reviewDraft.value?.questions?.[mdShotTargetIdx.value]) {
+          const targetQ = reviewDraft.value.questions[mdShotTargetIdx.value];
+          targetQ.text = (String(targetQ.text || "").trim() + mdFig).trim();
+          targetQ.content_format = "md";
+          targetQ.figures = Array.isArray(targetQ.figures) ? targetQ.figures : [];
+          targetQ.figures.push({ asset_key: assetKey, alt: safeAlt, caption: safeCap, scope: "stem" });
+          targetQ._preview = true;
+          store.toast(`Attached screenshot to Q${targetQ.number}.`, "success");
+        } else {
+          insertMdSnippet(mdFig);
+          store.toast("Screenshot cropped and inserted into Markdown.", "success");
+        }
+        closeScreenshotModal();
+      } catch (err) {
+        store.toast(err.message || "Could not upload screenshot.", "error");
+      } finally {
+        mdShotUploading.value = false;
+      }
     }
 
     async function clearPdfCache() {
@@ -2196,6 +2555,31 @@ const TakeTestView = {
       cropTargetIdx,
       cropImgRef,
       cropBox,
+      reviewShotIdx,
+      mdShotModalOpen,
+      mdShotTargetIdx,
+      mdShotFileInput,
+      mdShotImgUrl,
+      mdShotAlt,
+      mdShotCaption,
+      mdShotUploading,
+      mdCropImgRef,
+      mdCropBox,
+      openScreenshotModal,
+      closeScreenshotModal,
+      openQuestionCrop,
+      resetMdCrop,
+      onMdEditorPaste,
+      onMdFileDrop,
+      onReviewShotPaste,
+      onReviewShotDrop,
+      onShotModalPaste,
+      onShotModalDrop,
+      onShotFilePicked,
+      startMdCrop,
+      moveMdCrop,
+      endMdCrop,
+      confirmInsertScreenshot,
       switchType,
       onDropFile,
       onFileSelected,

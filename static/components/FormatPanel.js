@@ -64,7 +64,7 @@ const FormatPanel = (() => {
     props: {
       markdownText: { type: String, default: "" },
     },
-    emits: ["insert-snippet", "load-sample", "jump-line"],
+    emits: ["insert-snippet", "load-sample", "jump-line", "open-screenshot"],
     template: `
       <aside class="card ef-card border shadow-sm" aria-label="Format V1.2 Assistant">
         <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-body-tertiary">
@@ -99,7 +99,8 @@ const FormatPanel = (() => {
                   <tr><th scope="row">Rubric</th><td><code>Model answer:</code> followed by <code>Rubric:</code> bullets with <code>(2 marks) [keywords: ...]</code></td></tr>
                   <tr><th scope="row">Math</th><td>Inline <code>$x^2$</code> (Pandoc space rule keeps ₹5 and $10 safe), display <code>$$...$$</code></td></tr>
                   <tr><th scope="row">Widgets</th><td>Fenced <code>python</code>, <code>chart</code>, <code>confusion</code>, <code>graph</code>, <code>mermaid</code>, <code>svg</code></td></tr>
-                  <tr><th scope="row">Figures</th><td><code>![alt text](fig:KEY "Caption")</code> (zip bundle or upload)</td></tr>
+                  <tr><th scope="row">Figures</th><td><code>![alt text](fig:KEY "Caption")</code> (zip bundle, paste Ctrl+V, or <strong>+ Screenshot</strong>)</td></tr>
+                  <tr><th scope="row">Underlines &amp; Blanks</th><td><code>&lt;u&gt;word&lt;/u&gt;</code>, <code>__word__</code> or <code>++word++</code>; blanks <code>____</code></td></tr>
                 </tbody>
               </table>
             </div>
@@ -113,6 +114,10 @@ const FormatPanel = (() => {
           <div v-if="activeTab === 'insert'">
             <p class="small text-muted mb-2">Click any building block to insert at cursor:</p>
             <div class="d-flex flex-wrap gap-2">
+              <button type="button" id="fpInsertScreenshotBtn"
+                class="btn btn-outline-primary btn-sm" @click="$emit('open-screenshot')">
+                <i class="bi bi-image me-1" aria-hidden="true"></i>+ Screenshot / Crop
+              </button>
               <button v-for="sn in snippets" :key="sn.id" type="button"
                 class="btn btn-outline-secondary btn-sm" @click="$emit('insert-snippet', sn.code)">
                 + {{ sn.label }}

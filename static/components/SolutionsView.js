@@ -97,6 +97,7 @@ const SolutionsView = {
                   v-if="q.source_number && q.source_number !== q.number"
                   class="badge bg-body-secondary text-body border"
                 >printed as Q{{ q.source_number }}</span>
+                <span v-if="q.source || q.year" class="badge bg-body-secondary text-body border">{{ q.source || q.year }}</span>
                 <span class="badge" :class="statusChipClass(q)">{{ statusLabel(q) }}</span>
                 <span v-if="!hasQuestionKey(q)" class="badge ef-badge-warn">no key</span>
                 <span v-else-if="q.key_may_not_be_scoreable" class="badge ef-badge-warn">key may not be scoreable</span>

@@ -48,11 +48,47 @@ _GREEK_LATEX = {
 }
 
 
-def inspect_span_line(ln: dict[str, Any], col_left_x0: float | None = None) -> dict[str, Any]:
-    """Inspect spans in one PyMuPDF dict line for monospace code, sub/superscripts, and math operators."""
+def extract_underline_segments(page: Any) -> list[tuple[float, float, float]]:
+    """Return thin horizontal vector segments (x0, x1, y_mid) used for PDF underlines and inline blanks."""
+    segs: list[tuple[float, float, float]] = []
+    try:
+        pw = float(page.rect.width or 600.0)
+        drawings = page.get_drawings() or []
+    except Exception:
+        return segs
+    for d in drawings:
+        rect = d.get("rect")
+        if rect is None:
+            continue
+        x0, y0, x1, y1 = float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)
+        w = x1 - x0
+        h = abs(y1 - y0)
+        if h <= 2.8 and 6.0 <= w < pw * 0.58:
+            segs.append((x0, x1, (y0 + y1) / 2.0))
+        for item in d.get("items") or ():
+            if item and item[0] == "l" and len(item) >= 3:
+                p1, p2 = item[1], item[2]
+                lx0, lx1 = sorted((float(p1.x), float(p2.x)))
+                ly0, ly1 = float(p1.y), float(p2.y)
+                lw = lx1 - lx0
+                lh = abs(ly1 - ly0)
+                if lh <= 2.0 and 6.0 <= lw < pw * 0.58:
+                    segs.append((lx0, lx1, (ly0 + ly1) / 2.0))
+    # Deduplicate overlapping identical segments
+    segs.sort(key=lambda t: (round(t[2], 1), round(t[0], 1)))
+    return segs
+
+
+def inspect_span_line(
+    ln: dict[str, Any],
+    col_left_x0: float | None = None,
+    underline_segs: list[tuple[float, float, float]] | None = None,
+    line_words: list[tuple[float, float, float, float, str]] | None = None,
+) -> dict[str, Any]:
+    """Inspect spans in one PyMuPDF dict line for monospace code, sub/superscripts, underlines, blanks, and math operators."""
     spans = [s for s in (ln.get("spans") or []) if s.get("text")]
     if not spans:
-        return {"text": "", "is_mono": False, "has_script_math": False, "has_tall_math": False, "indent": 0}
+        return {"text": "", "is_mono": False, "has_script_math": False, "has_tall_math": False, "has_underline": False, "indent": 0}
 
     sizes = [float(s.get("size") or 10.0) for s in spans if (s.get("text") or "").strip()]
     base_size = statistics.median(sizes) if sizes else 10.0
@@ -99,10 +135,104 @@ def inspect_span_line(ln: dict[str, Any], col_left_x0: float | None = None) -> d
 
     parts: list[str] = []
     has_script_math = False
+    has_underline = False
+    prev_end_x: float | None = None
+    in_ul = False
+
+    def _span_has_underline(sb_rect: tuple[float, float, float, float], span_txt: str) -> bool:
+        if not underline_segs or not span_txt.strip():
+            return False
+        sx0, _, sx1, sy1 = float(sb_rect[0]), float(sb_rect[1]), float(sb_rect[2]), float(sb_rect[3])
+        sw = max(1.0, sx1 - sx0)
+        min_ov = min(6.0, sw * 0.45)
+        for ux0, ux1, uy in underline_segs:
+            if (sy1 - 2.2) <= uy <= (sy1 + 4.5):
+                ov = min(sx1, ux1) - max(sx0, ux0)
+                if ov >= min_ov:
+                    return True
+        return False
+
+    def _underline_partial_span(stxt: str, sb_rect: tuple[float, float, float, float]) -> str | None:
+        """If only a sub-slice of a merged PyMuPDF span sits above an underline stroke, wrap only those words."""
+        if not underline_segs or not stxt.strip():
+            return None
+        sx0, _, sx1, sy1 = float(sb_rect[0]), float(sb_rect[1]), float(sb_rect[2]), float(sb_rect[3])
+        # Check if underline covers nearly all of the span cleanly
+        full_cov = any(
+            (sy1 - 2.2) <= uy <= (sy1 + 4.5) and ux0 <= sx0 + 3.0 and ux1 >= sx1 - 3.0
+            for ux0, ux1, uy in underline_segs
+        )
+        if full_cov or not line_words:
+            return None
+        in_span_words = [
+            w for w in line_words
+            if w[0] >= sx0 - 2.0 and w[2] <= sx1 + 2.5
+        ]
+        if not in_span_words:
+            return None
+        ul_flags: list[bool] = []
+        for wx0, _, wx1, wy1, _ in in_span_words:
+            ww = max(1.0, wx1 - wx0)
+            w_ul = any(
+                (wy1 - 2.5) <= uy <= (wy1 + 4.5) and (min(wx1, ux1) - max(wx0, ux0)) >= min(4.0, ww * 0.45)
+                for ux0, ux1, uy in underline_segs
+            )
+            ul_flags.append(w_ul)
+        if not any(ul_flags) or all(ul_flags):
+            return None
+        # Reconstruct span wrapping contiguous underlined words
+        out_pieces: list[str] = []
+        pos = 0
+        open_u = False
+        for (_, _, _, _, wtxt), w_ul in zip(in_span_words, ul_flags):
+            idx = stxt.find(wtxt, pos)
+            if idx < 0:
+                return None
+            gap = stxt[pos:idx]
+            if w_ul:
+                if not open_u:
+                    out_pieces.append(gap)
+                    out_pieces.append("<u>")
+                    open_u = True
+                else:
+                    out_pieces.append(gap)
+                out_pieces.append(wtxt)
+            else:
+                if open_u:
+                    out_pieces.append("</u>")
+                    open_u = False
+                out_pieces.append(gap)
+                out_pieces.append(wtxt)
+            pos = idx + len(wtxt)
+        if open_u:
+            out_pieces.append("</u>")
+        out_pieces.append(stxt[pos:])
+        return "".join(out_pieces)
+
+    line_blanks: list[tuple[float, float]] = []
+    if underline_segs:
+        for ux0, ux1, uy in underline_segs:
+            if (ly0 + 1.0) <= uy <= (ly1 + 4.5) and (ux1 - ux0) >= 16.0:
+                overlaps_text = any(
+                    (s.get("text") or "").strip()
+                    and (min(float((s.get("bbox") or (0, 0, 0, 0))[2]), ux1) - max(float((s.get("bbox") or (0, 0, 0, 0))[0]), ux0)) >= 4.0
+                    for s in spans
+                )
+                if not overlaps_text:
+                    line_blanks.append((ux0, ux1))
+
     for s in spans:
         stxt = s.get("text", "")
         ssz = float(s.get("size") or base_size)
         sb = s.get("bbox") or (0, ly0, 0, ly1)
+        sx0, sx1 = float(sb[0]), float(sb[2])
+        if line_blanks and prev_end_x is not None:
+            for bx0, bx1 in line_blanks:
+                if bx0 >= prev_end_x - 4.0 and bx1 <= sx0 + 4.0:
+                    if in_ul:
+                        parts.append("</u>")
+                        in_ul = False
+                    parts.append(" ______ ")
         smid_y = (float(sb[1]) + float(sb[3])) / 2.0
         s_orig_y = float((s.get("origin") or (0.0, smid_y))[1])
         clean_sub = stxt.strip()
@@ -112,7 +242,15 @@ def inspect_span_line(ln: dict[str, Any], col_left_x0: float | None = None) -> d
         else:
             delta_y = smid_y - line_mid_y
 
+        span_ul = _span_has_underline(sb, stxt)
+        partial_ul_txt = _underline_partial_span(stxt, sb) if span_ul else None
+        if span_ul:
+            has_underline = True
+
         if clean_sub and ssz <= base_size * 0.82 and abs(delta_y) >= thresh:
+            if in_ul:
+                parts.append("</u>")
+                in_ul = False
             has_script_math = True
             # Drop single synthetic space separating base symbol from its sub/superscript
             if parts and parts[-1] == " ":
@@ -123,10 +261,44 @@ def inspect_span_line(ln: dict[str, Any], col_left_x0: float | None = None) -> d
                 parts.append(f"^{{{clean_sub}}}" if len(clean_sub) > 1 else f"^{clean_sub}")
             else:
                 parts.append(f"_{{{clean_sub}}}" if len(clean_sub) > 1 else f"_{clean_sub}")
+        elif partial_ul_txt is not None:
+            if in_ul:
+                parts.append("</u>")
+                in_ul = False
+            parts.append(partial_ul_txt)
         else:
-            parts.append(stxt)
+            if span_ul and not in_ul:
+                lead_ws = len(stxt) - len(stxt.lstrip())
+                if lead_ws:
+                    parts.append(stxt[:lead_ws])
+                parts.append("<u>")
+                parts.append(stxt.lstrip())
+                in_ul = True
+            elif not span_ul and in_ul:
+                if parts and parts[-1].endswith(" "):
+                    parts[-1] = parts[-1].rstrip() + "</u> "
+                else:
+                    parts.append("</u>")
+                in_ul = False
+                parts.append(stxt)
+            else:
+                parts.append(stxt)
+        prev_end_x = sx1
+
+    if in_ul:
+        if parts and parts[-1].endswith(" "):
+            parts[-1] = parts[-1].rstrip() + "</u>"
+        else:
+            parts.append("</u>")
+    # Also check for trailing vector blank right at end of line
+    if line_blanks and prev_end_x is not None:
+        for bx0, _ in line_blanks:
+            if bx0 >= prev_end_x - 4.0:
+                parts.append(" ______")
 
     joined = "".join(parts)
+    # Normalize spaced PDF underscore blanks ("_ _ _ _") into standard "______"
+    joined = re.sub(r"(?<![A-Za-z0-9])(?:_\s+){2,}_(?![A-Za-z0-9])", "______", joined)
     if has_script_math:
         for sym, tex in _GREEK_LATEX.items():
             if sym in joined:
@@ -146,6 +318,7 @@ def inspect_span_line(ln: dict[str, Any], col_left_x0: float | None = None) -> d
         "is_mono": False,
         "has_script_math": has_script_math,
         "has_tall_math": has_tall_math,
+        "has_underline": has_underline,
         "indent": 0,
     }
 

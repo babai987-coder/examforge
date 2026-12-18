@@ -1934,3 +1934,21 @@ code {
     animation: none !important;
   }
 }
+.ef-underline {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.75px;
+}
+.ef-blank {
+  display: inline-block;
+  min-width: 3.2em;
+  padding: 0 3px;
+  margin: 0 2px;
+  border-bottom: 1.75px solid currentColor;
+  text-align: center;
+  font-family: var(--ef-font-mono, monospace);
+  letter-spacing: 0.04em;
+  line-height: 1.05;
+  white-space: nowrap;
+  vertical-align: baseline;
+}

@@ -76,6 +76,7 @@ const ExamRunnerView = {
                     class="badge bg-body-secondary text-body border"
                   >printed as Q{{ currentQ.source_number }}</span>
                   <span class="badge bg-secondary-subtle text-body">{{ currentQ.subject }} · {{ currentQ.topic }}</span>
+                  <span v-if="currentQ.source || currentQ.year" class="badge bg-body-secondary text-body border">{{ currentQ.source || currentQ.year }}</span>
                   <span
                     v-if="currentQ.low_confidence"
                     class="badge ef-badge-warn"

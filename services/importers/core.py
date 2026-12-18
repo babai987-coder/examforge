@@ -49,10 +49,20 @@ V1_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 BRACE_ATTR_BLOCK_RE = re.compile(
-    r"\{((?:[a-z_]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s}]+)(?:\s+|(?=\})))+)\}\s*$",
+    r"\{((?:[a-z_]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s}]+)(?:\s+|(?=\})))+)\}",
     re.IGNORECASE,
 )
 BRACE_KV_RE = re.compile(r"([a-z_]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s}]+))", re.IGNORECASE)
+
+PYQ_CITATION_RE = re.compile(
+    r"(?:(?<=^)|(?<=\s))(?:\(|\[)\s*"
+    r"((?:PYQ|Previous\s+Year(?:\s+Q(?:uestion)?s?)?|SNAP|XAT|CAT|IIFT|NMAT|CMAT|MAT|GMAT|GRE|"
+    r"GATE(?:\s+[A-Z]{2,4})?|JEE(?:\s+(?:Main|Advanced|Adv\.?))?|NEET|UPSC(?:\s+(?:CSE|PRE|CDS))?|"
+    r"SSC(?:\s+(?:CGL|CHSL|MTS|CPO))?|CDS|NDA|AFCAT|CLAT|CUET|CSAT|IBPS|SBI|RBI|UGC\s*NET|CSIR\s*NET|SET)"
+    r"\b[^)\]]{0,42}?\b((?:19|20)\d{2})\b[^)\]]{0,24})\s*(?:\)|\])"
+    r"(?=$|\s*[.,;:]?\s*$|\s+(?=[A-Z]))",
+    re.IGNORECASE,
+)
 
 V1_TYPE_ALIAS_MAP = {
     "mcq": "single_correct",
@@ -187,6 +197,10 @@ def has_markdown_markers(text: str) -> bool:
         return False
     if "```" in text or "\\[" in text or "\\(" in text or "$$" in text:
         return True
+    if re.search(r"<u>[^<\n]{1,300}</u>", text, re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9\\])__[^\s_][^_\n]{0,200}__(?![A-Za-z0-9])", text):
+        return True
     if re.search(r"(?<![\\0-9])\$(?!\s)[^$\n]{1,120}(?<!\s)\$(?!\d)", text):
         return True
     if re.search(r"^\|[^|\n]+\|[^|\n]+\|\s*\n\|(?:\s*:?-+:?\s*\|)+", text, re.M):
@@ -194,6 +208,71 @@ def has_markdown_markers(text: str) -> bool:
     if FIG_LINK_RE.search(text):
         return True
     return False
+
+
+def extract_pyq_metadata(
+    text: str,
+    existing_year: int | None = None,
+    existing_source: str | None = None,
+) -> tuple[str, int | None, str | None]:
+    """Extract leading/trailing exam+year PYQ citations (e.g. [SNAP 2013 Q94], (GATE 2022)) cleanly without merging into text."""
+    if not text:
+        return text, existing_year, existing_source
+    out = text
+    yr = existing_year
+    src = existing_source
+
+    # Peel trailing PYQ citations first, then leading PYQ citations
+    for _ in range(3):
+        stripped = out.rstrip()
+        m_end = None
+        for cand in PYQ_CITATION_RE.finditer(stripped):
+            if cand.end() >= len(stripped) - 2 and re.match(r"^[.,;:\s]*$", stripped[cand.end():]):
+                m_end = cand
+        if not m_end:
+            break
+        cite_txt = " ".join(m_end.group(1).split()).strip(" -–—:")
+        cite_yr = int(m_end.group(2))
+        if yr is None and 1900 <= cite_yr <= 2100:
+            yr = cite_yr
+        if not src and cite_txt:
+            src = cite_txt[:200]
+        tail_punct = stripped[m_end.end():].strip()
+        prefix = stripped[: m_end.start()].rstrip()
+        out = f"{prefix}{tail_punct}" if tail_punct and prefix and not prefix.endswith((".", "?", "!", ":", ";")) else prefix
+
+    for _ in range(2):
+        stripped = out.lstrip()
+        m_start = PYQ_CITATION_RE.match(stripped)
+        if not m_start:
+            break
+        cite_txt = " ".join(m_start.group(1).split()).strip(" -–—:")
+        cite_yr = int(m_start.group(2))
+        if yr is None and 1900 <= cite_yr <= 2100:
+            yr = cite_yr
+        if not src and cite_txt:
+            src = cite_txt[:200]
+        out = stripped[m_start.end():].lstrip(" \t-–—:")
+
+    if "\n" in out:
+        first_nl = out.index("\n")
+        line1 = out[:first_nl].rstrip()
+        rest_lines = out[first_nl + 1 :]
+        m_l1 = None
+        for cand in PYQ_CITATION_RE.finditer(line1):
+            if cand.end() >= len(line1) - 2 and re.match(r"^[.,;:\s]*$", line1[cand.end():]):
+                m_l1 = cand
+        if m_l1:
+            cite_txt = " ".join(m_l1.group(1).split()).strip(" -–—:")
+            cite_yr = int(m_l1.group(2))
+            if yr is None and 1900 <= cite_yr <= 2100:
+                yr = cite_yr
+            if not src and cite_txt:
+                src = cite_txt[:200]
+            clean_l1 = line1[: m_l1.start()].rstrip()
+            out = f"{clean_l1}\n{rest_lines}".strip() if clean_l1 else rest_lines.strip()
+
+    return out.strip(), yr, src
 
 
 def detect_content_format(text_chunks: list[str], source: str = "pdf", explicit_format: str | None = None) -> str:
@@ -304,7 +383,9 @@ def detect_question_type(text: str, opts: dict[str, str], has_passage: bool) -> 
         return "passage"
     if "assertion" in low and "reason" in low:
         return "assertion_reason"
-    if "match" in low and ("column" in low or "list" in low or "following" in low):
+    if re.search(r"\bmatch\s+(?:the\s+)?(?:following|columns?|lists?|pairs?|items?)\b", low) or re.search(
+        r"\bcolumn\s*(?:i|1|a)\b[\s\S]{0,120}\bcolumn\s*(?:ii|2|b)\b", low
+    ):
         return "match_following"
     if "true or false" in low or (opts.get("A", "").lower() == "true" and opts.get("B", "").lower() == "false"):
         return "true_false"
@@ -505,14 +586,17 @@ def _apply_kv_tag(
 
 
 def _parse_brace_attrs(raw_rest: str, meta: dict[str, Any], q_num: int, errors: list[str], u11: list[bool], u12: list[bool]) -> str:
-    m = BRACE_ATTR_BLOCK_RE.search(raw_rest)
-    if not m:
+    matches = list(BRACE_ATTR_BLOCK_RE.finditer(raw_rest))
+    if not matches:
         return raw_rest
-    block = m.group(1)
-    for kv in BRACE_KV_RE.finditer(block):
-        val = kv.group(2) if kv.group(2) is not None else (kv.group(3) if kv.group(3) is not None else (kv.group(4) or ""))
-        _apply_kv_tag(meta, kv.group(1), val, q_num, errors, u11, u12)
-    return raw_rest[: m.start()].strip()
+    for m in matches:
+        block = m.group(1)
+        for kv in BRACE_KV_RE.finditer(block):
+            val = kv.group(2) if kv.group(2) is not None else (kv.group(3) if kv.group(3) is not None else (kv.group(4) or ""))
+            _apply_kv_tag(meta, kv.group(1), val, q_num, errors, u11, u12)
+    cleaned = BRACE_ATTR_BLOCK_RE.sub("", raw_rest)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    return cleaned
 
 
 def build_validation_report(questions: list[QuestionDict]) -> dict[str, Any]:
@@ -895,7 +979,20 @@ def parse_v1_structured_lines(
             qm = V1_QUESTION_RE.match(stripped)
             if not qm and not used_q_prefix and (bm := BARE_NUM_QUESTION_RE.match(stripped)):
                 bnum = int(bm.group(1))
-                if current_q is None or bnum == current_q["number"] + 1 or (bnum > current_q["number"] and current_opt is not None):
+                # Do not split inner numbered sub-statements (e.g. 1. / 2. / 3. inside a stem before options)
+                is_inner_stem_num = (
+                    current_q is not None
+                    and current_opt is None
+                    and (
+                        bnum <= current_q["number"]
+                        or (bnum > current_q["number"] and bool(re.search(r"(?:^|\n)\s*(?:1\.|\(1\))\s+", current_q.get("text") or "")))
+                    )
+                )
+                if not is_inner_stem_num and (
+                    current_q is None
+                    or bnum == current_q["number"] + 1
+                    or (bnum > current_q["number"] and current_opt is not None)
+                ):
                     qm = bm
             if qm:
                 _flush_group()
@@ -960,6 +1057,8 @@ def parse_v1_structured_lines(
                     "group_id": g_id,
                     "text": q_text,
                     "options": {},
+                    "opt_raw_lines": [],
+                    "opt_has_lower": False,
                     "dup_opts": set(),
                     "opt_style": "alpha",
                     "model_answer_lines": [],
@@ -1020,13 +1119,64 @@ def parse_v1_structured_lines(
                     current_q["inline_explanation_lines"].append(line if source != "pdf" else clean_line)
                     continue
 
+                if current_opt is None and (BRACE_ATTR_BLOCK_RE.search(clean_line) or V1_TAG_RE.search(clean_line)):
+                    meta_cont = {
+                        "topic": current_q["topic"],
+                        "topic_path": current_q["topic_path"],
+                        "tags": list(current_q["tags"]),
+                        "year": current_q["year"],
+                        "source": current_q["source"],
+                        "word_min": current_q["word_min"],
+                        "word_max": current_q["word_max"],
+                        "answer_kind": current_q["answer_kind"],
+                        "explicit_format": current_q["explicit_format"],
+                        "difficulty": current_q["difficulty"],
+                        "explicit_type": current_q["explicit_type"],
+                        "marks_correct": current_q["marks_correct"],
+                        "marks_negative": current_q["marks_negative"],
+                    }
+                    for tm in V1_TAG_RE.finditer(clean_line):
+                        _apply_kv_tag(meta_cont, tm.group(1), tm.group(2), current_q["number"], tag_errors, uses_v1_1_ref, uses_v1_2_ref)
+                    clean_line = V1_TAG_RE.sub("", clean_line).strip()
+                    clean_line = _parse_brace_attrs(clean_line, meta_cont, current_q["number"], tag_errors, uses_v1_1_ref, uses_v1_2_ref)
+                    for mk in ("topic", "topic_path", "tags", "year", "source", "word_min", "word_max", "answer_kind", "explicit_format", "difficulty", "explicit_type", "marks_correct", "marks_negative"):
+                        current_q[mk] = meta_cont[mk]
+                    if not clean_line:
+                        continue
+
                 if m := V1_OPTION_RE.match(clean_line):
                     opt_key = (m.group(1) or m.group(2)).upper()
+                    is_lower_opt = bool(m.group(2) and m.group(2).islower())
                     if is_plausible_alpha_option(current_q, opt_key, clean_line):
                         opt_val = m.group(3).strip()
+                        # If stem parts/statements were tentatively parsed as options (e.g. (a)..(d) sentence chunks)
+                        # and real uppercase options (A) a, B) b) begin below, fold prior lines cleanly back into stem!
+                        should_demote = False
+                        if opt_key in current_q["options"] and len(current_q["options"]) >= 2 and current_q.get("opt_raw_lines"):
+                            if current_q.get("opt_has_lower") and not is_lower_opt:
+                                should_demote = True
+                            elif not is_lower_opt and opt_key == "A" and re.match(
+                                r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                                opt_val,
+                                re.IGNORECASE,
+                            ):
+                                should_demote = True
+                        if should_demote:
+                            demoted = "\n".join(current_q["opt_raw_lines"]).strip()
+                            if demoted:
+                                prev_t = current_q["text"]
+                                current_q["text"] = f"{prev_t}\n{demoted}".strip() if prev_t else demoted
+                            current_q["options"] = {}
+                            current_q["opt_raw_lines"] = []
+                            current_q["opt_has_lower"] = False
+                            current_q["dup_opts"] = set()
+                            current_opt = None
                         if opt_key in current_q["options"]:
                             current_q["dup_opts"].add(opt_key)
                         current_q["options"][opt_key] = opt_val
+                        current_q.setdefault("opt_raw_lines", []).append(clean_line)
+                        if is_lower_opt:
+                            current_q["opt_has_lower"] = True
                         current_opt = opt_key
                         q_submode = "option"
                         current_q["y1"] = max(current_q["y1"], rec.get("y1", 0.0))
@@ -1035,6 +1185,7 @@ def parse_v1_structured_lines(
                 if current_opt is not None:
                     prev = current_q["options"].get(current_opt, "")
                     current_q["options"][current_opt] = f"{prev}\n{clean_line}".strip()
+                    current_q.setdefault("opt_raw_lines", []).append(clean_line)
                 else:
                     prev = current_q["text"]
                     current_q["text"] = f"{prev}\n{clean_line}".strip() if prev else clean_line
@@ -1130,11 +1281,19 @@ def parse_v1_structured_lines(
         qn = q["number"]
         qlno = q.get("line_no") or 1
         q_text_clean, stem_issues = extract_format_issues(q["text"].rstrip())
+        q_text_clean, ext_yr, ext_src = extract_pyq_metadata(q_text_clean, q.get("year"), q.get("source"))
+        q["year"] = ext_yr
+        q["source"] = ext_src
         q["text"] = q_text_clean
         if stem_issues:
             q.setdefault("format_issues", []).extend(stem_issues)
-        for ok in list(q["options"].keys()):
+        opt_keys_list = list(q["options"].keys())
+        for idx_ok, ok in enumerate(opt_keys_list):
             ok_clean, ok_issues = extract_format_issues(q["options"][ok])
+            if idx_ok == len(opt_keys_list) - 1:
+                ok_clean, opt_yr, opt_src = extract_pyq_metadata(ok_clean, q.get("year"), q.get("source"))
+                q["year"] = opt_yr
+                q["source"] = opt_src
             q["options"][ok] = ok_clean
             if ok_issues:
                 q.setdefault("format_issues", []).extend(ok_issues)

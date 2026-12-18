@@ -580,7 +580,43 @@ const EfRich = (() => {
 
   function renderMarkdownSafe(rawText) {
     const mathTokens = [];
-    const tokenized = tokenizeProtectedBlocks(rawText, mathTokens);
+    let tokenized = tokenizeProtectedBlocks(rawText, mathTokens);
+
+    const blankTokens = [];
+    const ulTokens = [];
+    const linkAndCodeProtected = [];
+    const PY_DUNDERS = new Set([
+      "init", "main", "name", "call", "len", "str", "repr", "getitem", "setitem",
+      "eq", "hash", "iter", "next", "enter", "exit", "dict", "class", "doc", "all", "file"
+    ]);
+    tokenized = tokenized.replace(/```[^\n]*\n[\s\S]*?```|`[^`\n]+`|!?\[[^\]]*\]\([^)]+\)/g, (m) => {
+      const id = `\x00EFPROT${linkAndCodeProtected.length}\x00`;
+      linkAndCodeProtected.push(m);
+      return id;
+    });
+    tokenized = tokenized.replace(/<u>([^<\n]{1,300})<\/u>/gi, (_, inner) => {
+      const id = `@@EFUL${ulTokens.length}@@`;
+      ulTokens.push(inner);
+      return id;
+    });
+    tokenized = tokenized.replace(/\+\+([^+\s][^+\n]{0,298}[^+\s]|[^+\s])\+\+/g, (_, inner) => {
+      const id = `@@EFUL${ulTokens.length}@@`;
+      ulTokens.push(inner);
+      return id;
+    });
+    tokenized = tokenized.replace(/(?<![A-Za-z0-9\\])__([^\s_][^_\n]{0,240}?[^\s_]|[^\s_])__(?![A-Za-z0-9(])/g, (full, inner) => {
+      if (PY_DUNDERS.has(inner.trim())) return full;
+      const id = `@@EFUL${ulTokens.length}@@`;
+      ulTokens.push(inner);
+      return id;
+    });
+    tokenized = tokenized.replace(/(?<![A-Za-z0-9\\/:=\-])(?:_{3,}|(?:_\s+){2,}_)(?![A-Za-z0-9])/g, (full) => {
+      const count = (full.match(/_/g) || []).length;
+      const id = `@@EFBLANK${blankTokens.length}@@`;
+      blankTokens.push(Math.max(4, Math.min(16, count)));
+      return id;
+    });
+    tokenized = tokenized.replace(/\x00EFPROT(\d+)\x00/g, (_, idx) => linkAndCodeProtected[Number(idx)] || "");
 
     if (!window.marked) {
       return renderPlainWithMath(rawText);
@@ -682,7 +718,7 @@ const EfRich = (() => {
     if (window.DOMPurify) {
       cleanHtml = window.DOMPurify.sanitize(rawHtml, {
         ALLOWED_TAGS: [
-          "p", "br", "strong", "em", "del", "code", "pre", "blockquote",
+          "p", "br", "strong", "em", "u", "del", "code", "pre", "blockquote",
           "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
           "table", "thead", "tbody", "tr", "th", "td",
           "figure", "figcaption", "img", "canvas", "div", "span", "button", "details", "summary", "a",
@@ -702,7 +738,15 @@ const EfRich = (() => {
       });
     }
 
-    // Inject already-rendered KaTeX spans AFTER DOMPurify (math content generated purely by KaTeX with trust:false)
+    // Inject already-rendered KaTeX spans, safe underlines, and non-collapsing blanks AFTER DOMPurify
+    cleanHtml = cleanHtml.replace(/@@EFUL(\d+)@@/g, (_, idx) => {
+      const inner = ulTokens[Number(idx)];
+      return inner !== undefined ? `<u class="ef-underline">${escapeHtml(inner)}</u>` : "";
+    });
+    cleanHtml = cleanHtml.replace(/@@EFBLANK(\d+)@@/g, (_, idx) => {
+      const cnt = blankTokens[Number(idx)];
+      return cnt ? `<span class="ef-blank" aria-label="blank">${"_".repeat(cnt)}</span>` : "";
+    });
     cleanHtml = cleanHtml.replace(/@@EFMATH(\d+)@@/g, (_, idx) => {
       const item = mathTokens[Number(idx)];
       return item ? renderMathHtml(item.tex, item.display) : "";
@@ -984,7 +1028,7 @@ const EfRich = (() => {
             let resolvedUrl = "";
             if (typeof localDb !== "undefined" && localDb.isAvailable && localDb.isAvailable() && typeof store !== "undefined" && store.user?.id) {
               try {
-                const rec = await localDb.getAsset(store.user.id, resolvedKey);
+                const rec = localDb.getAssetRecord ? await localDb.getAssetRecord(store.user.id, resolvedKey) : null;
                 if (rec?.blob) {
                   resolvedUrl = URL.createObjectURL(rec.blob);
                   blobUrls.push(resolvedUrl);

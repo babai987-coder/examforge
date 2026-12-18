@@ -244,6 +244,10 @@ const ErrorNotebookView = {
                     v-if="err.question?.source_number && err.question.source_number !== err.question.number"
                     class="badge bg-body-secondary text-body border me-1"
                   >printed as Q{{ err.question.source_number }}</span>
+                  <span
+                    v-if="err.question?.source || err.question?.year"
+                    class="badge bg-body-secondary text-body border me-1"
+                  >{{ err.question.source || err.question.year }}</span>
                   <ef-rich
                     :content="err.question?.text || ''"
                     :content-format="err.question?.content_format || 'plain'"

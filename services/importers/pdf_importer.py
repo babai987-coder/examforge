@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 from models import compute_asset_key
 from services.importers.base import BaseImporter, QuestionDict
 from services.importers.core import (
+    BRACE_ATTR_BLOCK_RE,
     CHOICE_QTYPES,
     MAX_PDF_PAGES,
     OPTION_LETTERS,
@@ -37,9 +38,11 @@ from services.importers.core import (
     V1_SOL_LINE_RE,
     V1_SOL_MARKER_RE,
     V1_TAG_RE,
-    V1_TYPE_ALIAS_MAP,
+    _apply_kv_tag,
+    _parse_brace_attrs,
     build_validation_report,
     detect_content_format,
+    extract_pyq_metadata,
     normalize_text,
     parse_v1_structured_lines,
     validate_user_upload_path,
@@ -48,6 +51,7 @@ from services.importers.pdf_stem import (
     attach_captions_to_diagrams,
     coalesce_code_records,
     extract_pdfplumber_tables_by_page,
+    extract_underline_segments,
     find_referenced_figure_nums,
     inspect_span_line,
 )
@@ -451,6 +455,7 @@ def _cluster_vector_diagrams(
         if used[i]:
             continue
         cur = pymupdf.Rect(r)
+        cluster_rects = [r]
         used[i] = True
         changed = True
         while changed:
@@ -459,9 +464,11 @@ def _cluster_vector_diagrams(
             for j, other in enumerate(rects):
                 if not used[j] and expanded.intersects(other):
                     cur.include_rect(other)
+                    cluster_rects.append(other)
                     used[j] = True
                     changed = True
-        if cur.width >= min_size and cur.height >= min_size:
+        # Ignore clusters built solely out of flat underline/blank horizontal strokes
+        if cur.width >= min_size and cur.height >= min_size and any(cr.height > 2.8 for cr in cluster_rects):
             merged.append(cur)
     return merged
 
@@ -602,6 +609,11 @@ class PdfImporter(BaseImporter):
         """Extract normalized line records from a PDF page with column awareness & OCR fallback."""
         pw, ph = page.rect.width, page.rect.height
         raw_dict = page.get_text("dict")
+        underline_segs = extract_underline_segments(page)
+        page_words = [
+            (float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
+            for w in (page.get_text("words") or [])
+        ] if underline_segs else []
         blocks: list[dict[str, Any]] = []
 
         raw_blocks = [b for b in raw_dict.get("blocks", []) if b.get("type") == 0]
@@ -622,7 +634,11 @@ class PdfImporter(BaseImporter):
             for ln in b.get("lines", []):
                 lx0, ly0, lx1, ly1 = ln.get("bbox", (bx0, by0, bx1, by1))
                 col_base = mono_col_left if (mono_col_left is not None and lx0 >= mono_col_left - 2 and lx0 < pw * 0.52) else bx0
-                info = inspect_span_line(ln, col_left_x0=col_base)
+                ln_words = [
+                    w for w in page_words
+                    if w[1] <= ly1 + 2.5 and w[3] >= ly0 - 2.5
+                ] if page_words else None
+                info = inspect_span_line(ln, col_left_x0=col_base, underline_segs=underline_segs, line_words=ln_words)
                 if info["is_mono"]:
                     norm = info["text"]
                 else:
@@ -1099,11 +1115,22 @@ class PdfImporter(BaseImporter):
                 if not _is_plausible_alpha_option(current_q, cand_alpha_lbl, line):
                     alpha_opt_m = None
 
-            # Reject bare numbered stem lists ("1. Juncture", "2. Justice") inside a Q-prefixed paper
+            # Reject bare numbered stem lists ("1. Juncture", "(1) ...", "2. ...") inside an open stem before options
             is_new_question = False
             if qm and not alpha_opt_m:
                 explicit_q_prefix = bool(qm.group(1) or qm.group(2) or qm.group(3))
-                if not (prefer_q_prefix and current_q is not None and not explicit_q_prefix):
+                cand_qnum_str = next((g for g in qm.groups()[:5] if g is not None), None)
+                cand_qnum = int(cand_qnum_str) if cand_qnum_str else 0
+                is_inner_stem_num = bool(
+                    not explicit_q_prefix
+                    and current_q is not None
+                    and not current_q["options"]
+                    and (
+                        cand_qnum <= current_q["number"]
+                        or bool(re.search(r"(?:^|\n)\s*(?:1\.|\(1\))\s+", current_q.get("text") or ""))
+                    )
+                )
+                if not is_inner_stem_num and not (prefer_q_prefix and current_q is not None and not explicit_q_prefix):
                     is_new_question = True
 
             # B5: Disambiguate "2. ..." between numeric option vs new question
@@ -1136,35 +1163,26 @@ class PdfImporter(BaseImporter):
                 q_num = int(q_num_str) if q_num_str else (len(questions) + 1)
                 raw_q_rest = (qm.group(6) or "").strip()
 
-                q_topic = "General"
-                q_diff = None
-                q_explicit_type = None
-                q_mc = None
-                q_mn = None
+                meta_pdf: dict[str, Any] = {
+                    "topic": "General",
+                    "topic_path": None,
+                    "tags": [],
+                    "year": None,
+                    "source": None,
+                    "word_min": None,
+                    "word_max": None,
+                    "answer_kind": None,
+                    "explicit_format": None,
+                    "difficulty": None,
+                    "explicit_type": None,
+                    "marks_correct": None,
+                    "marks_negative": None,
+                }
+                u11_ref, u12_ref, t_errs = [False], [False], []
                 for tm in V1_TAG_RE.finditer(raw_q_rest):
-                    tk = tm.group(1).lower()
-                    tv = tm.group(2).strip()
-                    if tk == "topic" and tv:
-                        q_topic = tv
-                    elif tk == "difficulty" and tv.title() in {"Easy", "Medium", "Hard"}:
-                        q_diff = tv.title()
-                    elif tk == "type":
-                        q_explicit_type = V1_TYPE_ALIAS_MAP.get(tv.lower().replace("-", "_").replace(" ", "_"))
-                    elif tk == "marks":
-                        try:
-                            val_m = float(tv)
-                            if val_m >= 0:
-                                q_mc = val_m
-                        except ValueError:
-                            pass
-                    elif tk == "negative":
-                        try:
-                            val_n = float(tv)
-                            if val_n >= 0:
-                                q_mn = val_n
-                        except ValueError:
-                            pass
+                    _apply_kv_tag(meta_pdf, tm.group(1), tm.group(2), q_num, t_errs, u11_ref, u12_ref)
                 q_text = V1_TAG_RE.sub("", raw_q_rest).strip()
+                q_text = _parse_brace_attrs(q_text, meta_pdf, q_num, t_errs, u11_ref, u12_ref)
 
                 p_txt = None
                 p_id = None
@@ -1178,13 +1196,23 @@ class PdfImporter(BaseImporter):
                 current_q = {
                     "number": q_num,
                     "subject": current_subject,
-                    "topic": q_topic,
-                    "difficulty": q_diff,
-                    "explicit_type": q_explicit_type,
-                    "marks_correct": q_mc,
-                    "marks_negative": q_mn,
+                    "topic": meta_pdf["topic"],
+                    "topic_path": meta_pdf["topic_path"],
+                    "tags": meta_pdf["tags"],
+                    "year": meta_pdf["year"],
+                    "source": meta_pdf["source"],
+                    "word_min": meta_pdf["word_min"],
+                    "word_max": meta_pdf["word_max"],
+                    "answer_kind": meta_pdf["answer_kind"],
+                    "explicit_format": meta_pdf["explicit_format"],
+                    "difficulty": meta_pdf["difficulty"],
+                    "explicit_type": meta_pdf["explicit_type"],
+                    "marks_correct": meta_pdf["marks_correct"],
+                    "marks_negative": meta_pdf["marks_negative"],
                     "text": q_text,
                     "options": {},
+                    "opt_raw_lines": [],
+                    "opt_has_lower": False,
                     "option_y": {},
                     "dup_opts": set(),
                     "opt_style": None,
@@ -1214,12 +1242,47 @@ class PdfImporter(BaseImporter):
                     and (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper() == "A"
                 ):
                     _restore_numbered_list_to_question()
+                if not current_opt and (BRACE_ATTR_BLOCK_RE.search(line) or V1_TAG_RE.search(line)):
+                    u11_c, u12_c, t_errs_c = [False], [False], []
+                    for tm in V1_TAG_RE.finditer(line):
+                        _apply_kv_tag(current_q, tm.group(1), tm.group(2), current_q["number"], t_errs_c, u11_c, u12_c)
+                    line = V1_TAG_RE.sub("", line).strip()
+                    line = _parse_brace_attrs(line, current_q, current_q["number"], t_errs_c, u11_c, u12_c)
+                    if not line:
+                        continue
                 # Check inline options first
                 inline = _split_inline_options(line, expected_style=current_q["opt_style"])
                 if inline and any(
                     _is_plausible_alpha_option(current_q, lbl, line) if st == "alpha" else True
                     for st, lbl, _ in inline
                 ):
+                    first_st, first_lbl, first_val = inline[0]
+                    if (
+                        first_st == "alpha"
+                        and first_lbl in current_q["options"]
+                        and len(current_q["options"]) >= 2
+                        and current_q.get("opt_raw_lines")
+                        and (
+                            current_q.get("opt_has_lower")
+                            or (
+                                first_lbl == "A"
+                                and re.match(
+                                    r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                                    first_val,
+                                    re.IGNORECASE,
+                                )
+                            )
+                        )
+                    ):
+                        demoted = "\n".join(current_q["opt_raw_lines"]).strip()
+                        if demoted:
+                            current_q["text"] = _join_line_text(current_q["text"], demoted)
+                        current_q["options"] = {}
+                        current_q["opt_raw_lines"] = []
+                        current_q["opt_has_lower"] = False
+                        current_q["option_y"] = {}
+                        current_q["dup_opts"] = set()
+                        current_opt = None
                     for style, label, val in inline:
                         if style == "alpha" and not _is_plausible_alpha_option(current_q, label, line):
                             continue
@@ -1230,14 +1293,41 @@ class PdfImporter(BaseImporter):
                         current_q["options"][label] = val
                         current_q["option_y"][label] = (float(rec.get("y0") or 0.0), float(rec.get("y1") or 0.0))
                         current_opt = label
+                    current_q.setdefault("opt_raw_lines", []).append(line)
                     continue
 
                 if alpha_opt_m and current_q["opt_style"] != "numeric":
                     current_q["opt_style"] = "alpha"
-                    label = (alpha_opt_m.group(1) or alpha_opt_m.group(2)).upper()
+                    raw_alpha_lbl = alpha_opt_m.group(1) or alpha_opt_m.group(2)
+                    is_lower_opt = bool(raw_alpha_lbl and raw_alpha_lbl.islower())
+                    label = raw_alpha_lbl.upper()
+                    opt_val = (alpha_opt_m.group(3) or "").strip()
+                    if label in current_q["options"] and len(current_q["options"]) >= 2 and current_q.get("opt_raw_lines"):
+                        should_demote = False
+                        if current_q.get("opt_has_lower") and not is_lower_opt:
+                            should_demote = True
+                        elif not is_lower_opt and label == "A" and re.match(
+                            r"^(?:[a-j]\s*$|\([A-J]\)|only\b|both\b|neither\b|none\b|[A-J]\s+(?:and|&|or)\s+[A-J]\b)",
+                            opt_val,
+                            re.IGNORECASE,
+                        ):
+                            should_demote = True
+                        if should_demote:
+                            demoted = "\n".join(current_q["opt_raw_lines"]).strip()
+                            if demoted:
+                                current_q["text"] = _join_line_text(current_q["text"], demoted)
+                            current_q["options"] = {}
+                            current_q["opt_raw_lines"] = []
+                            current_q["opt_has_lower"] = False
+                            current_q["option_y"] = {}
+                            current_q["dup_opts"] = set()
+                            current_opt = None
                     if label in current_q["options"]:
                         current_q["dup_opts"].add(label)
-                    current_q["options"][label] = (alpha_opt_m.group(3) or "").strip()
+                    current_q["options"][label] = opt_val
+                    current_q.setdefault("opt_raw_lines", []).append(line)
+                    if is_lower_opt:
+                        current_q["opt_has_lower"] = True
                     current_q["option_y"][label] = (float(rec.get("y0") or 0.0), float(rec.get("y1") or 0.0))
                     current_opt = label
                     continue
@@ -1283,11 +1373,19 @@ class PdfImporter(BaseImporter):
             pnum = q["page_number"]
             page_obj = doc[pnum - 1]
             q_text_clean, stem_issues = _extract_format_issues(q["text"])
+            q_text_clean, ext_yr, ext_src = extract_pyq_metadata(q_text_clean, q.get("year"), q.get("source"))
+            q["year"] = ext_yr
+            q["source"] = ext_src
             q["text"] = q_text_clean
             if stem_issues:
                 q.setdefault("format_issues", []).extend(stem_issues)
-            for ok in list(q["options"].keys()):
+            ok_list = list(q["options"].keys())
+            for idx_ok, ok in enumerate(ok_list):
                 ok_clean, ok_issues = _extract_format_issues(q["options"][ok])
+                if idx_ok == len(ok_list) - 1:
+                    ok_clean, opt_yr, opt_src = extract_pyq_metadata(ok_clean, q.get("year"), q.get("source"))
+                    q["year"] = opt_yr
+                    q["source"] = opt_src
                 q["options"][ok] = ok_clean
                 if ok_issues:
                     q.setdefault("format_issues", []).extend(ok_issues)
@@ -1437,7 +1535,6 @@ class PdfImporter(BaseImporter):
                     "content_format": detect_content_format([q["passage"]], source="pdf"),
                     "figures": [],
                 }
-            cfmt = detect_content_format([q["text"], explanation, *opts.values()], source="pdf")
             out_questions.append(
                 {
                     "number": q["number"],
@@ -1455,15 +1552,15 @@ class PdfImporter(BaseImporter):
                     "explanation": explanation,
                     "subject": q.get("subject", "General"),
                     "topic": q.get("topic", "General"),
-                    "topic_path": None,
-                    "tags": [],
-                    "year": None,
-                    "source": None,
-                    "content_format": cfmt,
+                    "topic_path": q.get("topic_path"),
+                    "tags": q.get("tags") or [],
+                    "year": q.get("year"),
+                    "source": q.get("source"),
+                    "content_format": detect_content_format([q["text"], explanation, *opts.values()], source="pdf", explicit_format=q.get("explicit_format")),
                     "model_answer": "",
                     "rubric": [],
-                    "word_min": None,
-                    "word_max": None,
+                    "word_min": q.get("word_min"),
+                    "word_max": q.get("word_max"),
                     "figures": q_figures,
                     "group_id": q["passage_id"],
                     "difficulty": q.get("difficulty"),
