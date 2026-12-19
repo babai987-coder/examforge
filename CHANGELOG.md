@@ -1,5 +1,8 @@
 # Changelog
 
+## v3.1.4 — Error Analysis: Test Selector Layout & "To practice" Labels
+- **Error Analysis Test-First Layout (`ErrorNotebookView.js`)**: Added a top `Select test` dropdown (`#errExamSelect`, matching `Answers & Solutions`) + Selected Test summary header showing that test's wrong questions & explanations, scoped `Review one by one` and `Practice these mistakes` to the selected test (with an `All Tests` option), and renamed all visible `"Unresolved"` chips/badges/filters to `"To practice"`.
+
 ## v3.1.3 — Error Analysis: Wrong Attempts Only + Direct Question & Explanation View
 - **Backend & Counts (`services/error_entries.py`, `routes/helpers.py`, `routes/errors.py`, `routes/auth.py`, `routes/arena.py`, `services/analytics.py`, `services/arena.py`)**:
   - `sync_error_entries_for_attempt` now creates `ErrorEntry` rows ONLY for genuinely attempted wrong answers (`resp.is_correct is False` and non-empty `chosen_option` / `answer_text` / attachments); skipped or unsolved questions are excluded.

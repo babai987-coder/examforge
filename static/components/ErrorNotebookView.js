@@ -11,10 +11,26 @@ const ErrorNotebookView = {
         class="no-print"
       >
         <template #actions>
+          <select
+            v-if="availableExams.length > 0"
+            id="errExamSelect"
+            aria-label="Select test"
+            class="form-select ef-touch-target"
+            style="max-width: 340px;"
+            v-model="selectedExamKey"
+            @change="visibleCount = 25"
+          >
+            <option v-for="ex in availableExams" :key="ex.key" :value="ex.key">
+              {{ ex.title }} · {{ ex.count }} wrong ({{ ex.examType }})
+            </option>
+            <option v-if="availableExams.length > 1" value="__all__">
+              All Tests ({{ errors.length }} wrong)
+            </option>
+          </select>
           <button
             type="button"
             class="btn btn-outline-secondary btn-sm ef-touch-target"
-            :disabled="errors.length === 0"
+            :disabled="!loading && scopedErrors.length === 0"
             @click="startFlashReview"
           >
             <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>Review one by one
@@ -23,7 +39,7 @@ const ErrorNotebookView = {
             type="button"
             data-testid="retry-mode-btn"
             class="btn btn-ef-primary ef-touch-target"
-            :disabled="unresolvedCount === 0"
+            :disabled="!loading && unresolvedCount === 0"
             title="Practice mistakes (Retry Mode)"
             @click="startRetryQuiz"
           >
@@ -67,7 +83,7 @@ const ErrorNotebookView = {
         <div class="col-6 col-md-3">
           <ef-stat-chip
             clickable
-            label="Unresolved"
+            label="To practice"
             :value="statusCounts.unresolved"
             icon="bi-exclamation-circle"
             tone="danger"
@@ -157,7 +173,7 @@ const ErrorNotebookView = {
 
       <!-- Calm Empty State -->
       <ef-empty-state
-        v-else-if="errors.length === 0"
+        v-else-if="scopedErrors.length === 0"
         kind="errors"
         title="No mistakes found"
         description="Nice work — either this filter is clear or you have already mastered these questions."
@@ -165,8 +181,19 @@ const ErrorNotebookView = {
         @primary="clearAllFilters"
       />
 
-      <!-- Grouped Accordions (Exam -> Subject -> Compact Expandable Cards) -->
+      <!-- Selected Test Summary Header + Wrong Questions & Explanations -->
       <div v-else ref="errListRef" class="d-flex flex-column gap-3">
+        <div v-if="activeExamMeta" class="ef-card p-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <h2 class="h5 mb-1">{{ activeExamMeta.title }}</h2>
+              <div class="small ef-text-secondary">
+                <span class="ef-chip ef-tone-accent me-2">{{ activeExamMeta.examType }}</span>
+                <span>{{ activeExamMeta.count }} wrong {{ activeExamMeta.count === 1 ? 'attempt' : 'attempts' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
         <div v-for="group in groupedVisibleErrors" :key="group.key" class="ef-section-card">
           <button
             type="button"
@@ -362,9 +389,9 @@ const ErrorNotebookView = {
           </div>
         </div>
 
-        <div v-if="visibleCount < errors.length" class="text-center py-2 no-print">
+        <div v-if="visibleCount < scopedErrors.length" class="text-center py-2 no-print">
           <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="visibleCount += 25">
-            Show More ({{ errors.length - visibleCount }} remaining)
+            Show More ({{ scopedErrors.length - visibleCount }} remaining)
           </button>
         </div>
       </div>
@@ -390,7 +417,7 @@ const ErrorNotebookView = {
             <label for="errFilterStatus" class="form-label small fw-semibold mb-1">Mastery status</label>
             <select id="errFilterStatus" aria-label="Filter by mastery status" class="form-select ef-touch-target" v-model="filterStatus" @change="loadErrors">
               <option value="">All Status</option>
-              <option value="Unresolved">Unresolved</option>
+              <option value="Unresolved">To practice</option>
               <option value="Revised">Revising (Revised)</option>
               <option value="Mastered">Mastered</option>
             </select>
@@ -433,7 +460,7 @@ const ErrorNotebookView = {
           <div class="modal-content">
             <div class="modal-header">
               <div>
-                <h2 class="modal-title h5 fw-bold mb-0">Quick Review ({{ flashIdx + 1 }} of {{ errors.length }})</h2>
+                <h2 class="modal-title h5 fw-bold mb-0">Quick Review ({{ flashIdx + 1 }} of {{ scopedErrors.length }})</h2>
                 <div class="ef-text-secondary">{{ activeFlashErr.exam_title }} &middot; {{ activeFlashErr.question?.subject || 'General' }}</div>
               </div>
               <button type="button" class="btn-close" aria-label="Close review mode" @click="closeFlashReview"></button>
@@ -473,7 +500,7 @@ const ErrorNotebookView = {
             <div class="modal-footer justify-content-between flex-wrap gap-2">
               <div class="d-flex gap-2">
                 <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" :disabled="flashIdx === 0" @click="stepFlash(-1)">Prev</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" :disabled="flashIdx >= errors.length - 1" @click="stepFlash(1)">Next</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" :disabled="flashIdx >= scopedErrors.length - 1" @click="stepFlash(1)">Next</button>
               </div>
               <div class="d-flex gap-2">
                 <button type="button" class="btn btn-outline-warning btn-sm ef-touch-target" @click="markFlashStatus('Revised')">Still hard (H)</button>
@@ -504,6 +531,7 @@ const ErrorNotebookView = {
     const coachStep = ref(0);
     const loading = ref(true);
     const errors = ref([]);
+    const selectedExamKey = ref("");
     const visibleCount = ref(25);
     const errListRef = ref(null);
     const expandedIds = reactive({});
@@ -514,7 +542,35 @@ const ErrorNotebookView = {
     const flashIdx = ref(0);
     const flashRevealed = ref(false);
 
-    const visibleErrors = computed(() => errors.value.slice(0, visibleCount.value));
+    const availableExams = computed(() => {
+      const map = new Map();
+      for (const e of errors.value) {
+        const key = String(e.exam_id || e.exam_title || "exam");
+        if (!map.has(key)) {
+          map.set(key, {
+            key,
+            examId: e.exam_id || null,
+            title: e.exam_title || "Test",
+            examType: e.exam_type || "Mock",
+            count: 0,
+          });
+        }
+        map.get(key).count += 1;
+      }
+      return Array.from(map.values());
+    });
+
+    const activeExamMeta = computed(() => {
+      if (!selectedExamKey.value || selectedExamKey.value === "__all__") return null;
+      return availableExams.value.find((ex) => ex.key === selectedExamKey.value) || null;
+    });
+
+    const scopedErrors = computed(() => {
+      if (!selectedExamKey.value || selectedExamKey.value === "__all__") return errors.value;
+      return errors.value.filter((e) => String(e.exam_id || e.exam_title || "exam") === selectedExamKey.value);
+    });
+
+    const visibleErrors = computed(() => scopedErrors.value.slice(0, visibleCount.value));
 
     const typeOptions = [
       { id: "all", label: "All" },
@@ -533,7 +589,7 @@ const ErrorNotebookView = {
     const reasonTags = reasonMeta.map((r) => r.label);
 
     const statusSteps = [
-      { id: "Unresolved", label: "Unresolved" },
+      { id: "Unresolved", label: "To practice" },
       { id: "Revised", label: "Revising" },
       { id: "Mastered", label: "Mastered" },
     ];
@@ -559,18 +615,19 @@ const ErrorNotebookView = {
       let unresolved = 0;
       let revised = 0;
       let mastered = 0;
-      for (const e of errors.value) {
+      for (const e of scopedErrors.value) {
         if (e.status === "Mastered") mastered += 1;
         else if (e.status === "Revised") revised += 1;
         else unresolved += 1;
       }
-      return { all: errors.value.length, unresolved, revised, mastered };
+      return { all: scopedErrors.value.length, unresolved, revised, mastered };
     });
 
     const headerSubtitle = computed(() => {
       const n = unresolvedCount.value;
-      if (n === 0) return "Every mistake in this view is mastered.";
-      return `You have ${n} mistake${n === 1 ? "" : "s"} ready to review`;
+      if (n === 0) return "Every wrong question in this view is mastered.";
+      if (activeExamMeta.value) return `${n} wrong attempt${n === 1 ? "" : "s"} in this test`;
+      return `You have ${n} wrong attempt${n === 1 ? "" : "s"} across your tests`;
     });
 
     const activeSheetFilterCount = computed(() => {
@@ -604,9 +661,24 @@ const ErrorNotebookView = {
     });
 
     const activeFlashErr = computed(() => {
-      if (!errors.value.length) return null;
-      return errors.value[flashIdx.value % errors.value.length];
+      if (!scopedErrors.value.length) return null;
+      return scopedErrors.value[flashIdx.value % scopedErrors.value.length];
     });
+
+    function syncSelectedExam() {
+      const exams = availableExams.value;
+      if (!exams.length) {
+        selectedExamKey.value = "";
+        return;
+      }
+      if (selectedExamKey.value === "__all__") {
+        if (exams.length === 1) selectedExamKey.value = exams[0].key;
+        return;
+      }
+      if (!selectedExamKey.value || !exams.some((ex) => ex.key === selectedExamKey.value)) {
+        selectedExamKey.value = exams[0].key;
+      }
+    }
 
     function isGroupOpen(key) {
       const explicit = openGroups[key];
@@ -633,7 +705,8 @@ const ErrorNotebookView = {
 
     function statusDisplay(st) {
       if (st === "Revised") return "Revising";
-      return st || "Unresolved";
+      if (!st || st === "Unresolved") return "To practice";
+      return st;
     }
 
     function statusToneClass(st) {
@@ -734,7 +807,7 @@ const ErrorNotebookView = {
       return Array.from(set).sort();
     });
 
-    const unresolvedCount = computed(() => errors.value.filter((e) => e.status !== "Mastered").length);
+    const unresolvedCount = computed(() => scopedErrors.value.filter((e) => e.status !== "Mastered").length);
 
     async function loadErrors() {
       const uid = store.user?.id;
@@ -747,6 +820,7 @@ const ErrorNotebookView = {
         const cached = await localDb.getSwrCache(uid, cacheKey);
         if (cached && Array.isArray(cached.errors)) {
           errors.value = cached.errors;
+          syncSelectedExam();
           loading.value = false;
           usedSwr = true;
         }
@@ -766,6 +840,7 @@ const ErrorNotebookView = {
 
         const res = await api.get(`/api/errors?${params.toString()}`);
         errors.value = res.errors || [];
+        syncSelectedExam();
         loading.value = false;
         if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
           localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
@@ -792,7 +867,8 @@ const ErrorNotebookView = {
     }
 
     async function startRetryQuiz() {
-      const ids = errors.value.filter((e) => e.status !== "Mastered").map((e) => e.id);
+      if (loading.value) return;
+      const ids = scopedErrors.value.filter((e) => e.status !== "Mastered").map((e) => e.id);
       if (ids.length === 0) return;
       try {
         const res = await api.post("/api/errors/retry", { error_ids: ids });
@@ -807,7 +883,7 @@ const ErrorNotebookView = {
     }
 
     function startFlashReview() {
-      if (!errors.value.length) return;
+      if (loading.value || !scopedErrors.value.length) return;
       flashIdx.value = 0;
       flashRevealed.value = false;
       flashOpen.value = true;
@@ -819,7 +895,7 @@ const ErrorNotebookView = {
 
     function stepFlash(delta) {
       const next = flashIdx.value + delta;
-      if (next >= 0 && next < errors.value.length) {
+      if (next >= 0 && next < scopedErrors.value.length) {
         flashIdx.value = next;
         flashRevealed.value = false;
       }
@@ -830,7 +906,7 @@ const ErrorNotebookView = {
       if (!err) return;
       err.status = st;
       await updateEntry(err);
-      if (flashIdx.value < errors.value.length - 1) stepFlash(1);
+      if (flashIdx.value < scopedErrors.value.length - 1) stepFlash(1);
       else closeFlashReview();
     }
 
@@ -878,6 +954,10 @@ const ErrorNotebookView = {
       dismissCoach,
       loading,
       errors,
+      selectedExamKey,
+      availableExams,
+      activeExamMeta,
+      scopedErrors,
       visibleCount,
       visibleErrors,
       groupedVisibleErrors,

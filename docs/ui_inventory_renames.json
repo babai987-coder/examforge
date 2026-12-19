@@ -62,8 +62,8 @@
     {"stage": "errors", "old_name": "Revise Today (Spaced Repetition)", "new_name": "Revise today", "reason": "Concise toggle chip for spaced repetition filter"},
     {"stage": "errors", "old_name": "Reason tag for Q2", "new_name": "Concept gap", "reason": "Replaced dropdown with one-tap icon chips inside expanded review card"},
     {"stage": "errors", "old_name": "Reason tag for Q3", "new_name": "Concept gap", "reason": "Replaced dropdown with one-tap icon chips inside expanded review card"},
-    {"stage": "errors", "old_name": "Mastery status for Q2", "new_name": "Unresolved", "reason": "Replaced dropdown with 3-step segmented status control inside expanded card"},
-    {"stage": "errors", "old_name": "Mastery status for Q3", "new_name": "Unresolved", "reason": "Replaced dropdown with 3-step segmented status control inside expanded card"},
+    {"stage": "errors", "old_name": "Mastery status for Q2", "new_name": "To practice", "reason": "Renamed Unresolved to To practice across 3-step segmented status control inside Review tools"},
+    {"stage": "errors", "old_name": "Mastery status for Q3", "new_name": "To practice", "reason": "Renamed Unresolved to To practice across 3-step segmented status control inside Review tools"},
     {"stage": "errors", "old_name": "Write takeaway / mistake note...", "new_name": "Write takeaway or mistake note", "reason": "Aligned accessible label on expanding 1-line takeaway textarea"},
     {"stage": "errors", "old_name": "Dismiss", "new_name": "Got it", "reason": "First-visit guide dismiss consolidated into calm Got it button"}
   ]

@@ -99,10 +99,45 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
                 db.session.add(ErrorEntry(user_id=u.id, question_id=q1.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Concept gap", status="Unresolved", created_at=now))
                 db.session.add(ErrorEntry(user_id=u.id, question_id=q2.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Time pressure", status="Revised", created_at=now - timedelta(seconds=10)))
                 db.session.add(ErrorEntry(user_id=u.id, question_id=q3.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", status="Unresolved", created_at=now - timedelta(seconds=20)))
+
+                # Seed a 2nd exam (Mock Paper Beta) older than Alpha so Alpha is selected by default
+                ex2 = Exam(user_id=u.id, title="Mock Paper Beta", type="1h", duration_min=60)
+                db.session.add(ex2)
+                db.session.flush()
+                qb = Question(
+                    exam_id=ex2.id, number=1, question_type="single_correct", subject="Maths",
+                    topic="Algebra", text="Solve $x + 2 = 5$.",
+                    options_json='{"A":"2","B":"3","C":"4","D":"5"}',
+                    correct_option="B", explanation="Subtract 2 to get **3**.",
+                )
+                db.session.add(qb)
+                db.session.flush()
+                att2 = Attempt(user_id=u.id, exam_id=ex2.id, started_at=now - timedelta(hours=2), submitted_at=now - timedelta(hours=1), status="submitted", score=-1.0, max_score=4.0)
+                db.session.add(att2)
+                db.session.flush()
+                rb = Response(user_id=u.id, attempt_id=att2.id, question_id=qb.id, chosen_option="A", status="answered", is_correct=False)
+                db.session.add(rb)
+                db.session.flush()
+                db.session.add(ErrorEntry(user_id=u.id, question_id=qb.id, attempt_id=att2.id, last_attempt_id=att2.id, miss_count=1, exam_type="1h", status="Unresolved", created_at=now - timedelta(minutes=5)))
                 db.session.commit()
 
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("#errExamSelect", timeout=10000)
             page.wait_for_selector(".ef-accordion-btn", timeout=10000)
+
+            # Assert "Unresolved" never appears visibly in Error Analysis ("To practice" shown instead)
+            assert page.locator("#errorsRoot:has-text('Unresolved')").count() == 0
+            assert page.locator("text=To practice").count() >= 1
+
+            # Default selects Mock Paper Alpha -> Maths question from Beta is hidden until Beta is chosen
+            assert page.locator("text=Subtract 2 to get").count() == 0
+            beta_opt_val = page.locator("#errExamSelect option:has-text('Mock Paper Beta')").get_attribute("value")
+            page.select_option("#errExamSelect", beta_opt_val)
+            page.wait_for_selector("text=Subtract 2 to get", timeout=5000)
+            assert page.locator("text=Force unit is").count() == 0
+            alpha_opt_val = page.locator("#errExamSelect option:has-text('Mock Paper Alpha')").get_attribute("value")
+            page.select_option("#errExamSelect", alpha_opt_val)
+            page.wait_for_selector("text=Force unit is", timeout=5000)
 
             # 1) Unsolved Q3 excluded -> only 2 accordions; only first Subject group accordion is expanded by default
             accordions = page.locator(".ef-accordion-btn")
