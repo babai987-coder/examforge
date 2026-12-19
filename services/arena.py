@@ -30,6 +30,7 @@ from models import (
     utcnow,
 )
 from services.analytics import get_zone, to_local_date, to_local_dt
+from services.error_entries import apply_wrong_attempt_error_filter
 
 MAX_TIMER_SEC = 4 * 3600  # 4 hours max per single focus session
 _ANALYTICS_CACHE: dict[tuple[int, int, str], tuple[float, dict[str, Any]]] = {}
@@ -530,9 +531,11 @@ def get_arena_analytics(user_id: int, days: int = 30, user_tz_name: str | None =
     err_counts = {
         str(subj or "General"): int(cnt)
         for subj, cnt in (
-            db.session.query(Question.subject, func.count(ErrorEntry.id))
-            .join(Question, ErrorEntry.question_id == Question.id)
-            .filter(ErrorEntry.user_id == user_id, ErrorEntry.status != "Mastered")
+            apply_wrong_attempt_error_filter(
+                db.session.query(Question.subject, func.count(ErrorEntry.id))
+                .join(Question, ErrorEntry.question_id == Question.id)
+                .filter(ErrorEntry.user_id == user_id, ErrorEntry.status != "Mastered")
+            )
             .group_by(Question.subject)
             .all()
         )

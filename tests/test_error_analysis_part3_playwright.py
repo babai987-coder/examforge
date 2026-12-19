@@ -47,7 +47,7 @@ def _register_and_login(page, base_url: str, username: str):
 
 
 def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
-    """Verify summary filter chips, Filters sheet, accordions, compact/expanded cards, skipped hide rule, Quick Review Mode, and axe Light/Dark desktop & mobile."""
+    """Verify Error Analysis shows ONLY wrong attempts (excludes unsolved/skipped), renders question+options+explanation directly, keeps review tools collapsed, and passes axe Light/Dark desktop & mobile."""
     axe = axe_mod.Axe()
 
     server = make_server("127.0.0.1", 0, app, threaded=True)
@@ -79,40 +79,55 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
                     options_json='{"A":"Joule","B":"Volt","C":"Ampere","D":"Ohm"}',
                     correct_option="A", explanation="Energy uses **Joule**.",
                 )
-                db.session.add_all([q1, q2])
+                q3 = Question(
+                    exam_id=ex.id, number=3, question_type="single_correct", subject="Biology",
+                    topic="Cells", text="UNSOLVED_SKIPPED_MUST_BE_HIDDEN_STEM",
+                    options_json='{"A":"Nucleus","B":"Ribosome","C":"Golgi","D":"Lysosome"}',
+                    correct_option="A", explanation="Nucleus holds DNA.",
+                )
+                db.session.add_all([q1, q2, q3])
                 db.session.flush()
                 now = datetime.now(timezone.utc)
-                att = Attempt(user_id=u.id, exam_id=ex.id, started_at=now - timedelta(minutes=20), submitted_at=now, status="submitted", score=0.0, max_score=8.0)
+                att = Attempt(user_id=u.id, exam_id=ex.id, started_at=now - timedelta(minutes=20), submitted_at=now, status="submitted", score=-2.0, max_score=12.0)
                 db.session.add(att)
                 db.session.flush()
                 r1 = Response(user_id=u.id, attempt_id=att.id, question_id=q1.id, chosen_option="A", status="answered", is_correct=False)
-                r2 = Response(user_id=u.id, attempt_id=att.id, question_id=q2.id, chosen_option=None, status="not_visited", is_correct=False)
-                db.session.add_all([r1, r2])
+                r2 = Response(user_id=u.id, attempt_id=att.id, question_id=q2.id, chosen_option="B", status="answered", is_correct=False)
+                r3 = Response(user_id=u.id, attempt_id=att.id, question_id=q3.id, chosen_option=None, status="not_visited", is_correct=None)
+                db.session.add_all([r1, r2, r3])
                 db.session.flush()
                 db.session.add(ErrorEntry(user_id=u.id, question_id=q1.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Concept gap", status="Unresolved", created_at=now))
                 db.session.add(ErrorEntry(user_id=u.id, question_id=q2.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Time pressure", status="Revised", created_at=now - timedelta(seconds=10)))
+                db.session.add(ErrorEntry(user_id=u.id, question_id=q3.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", status="Unresolved", created_at=now - timedelta(seconds=20)))
                 db.session.commit()
 
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
             page.wait_for_selector(".ef-accordion-btn", timeout=10000)
 
-            # 1) Only first Subject group accordion is expanded by default
+            # 1) Unsolved Q3 excluded -> only 2 accordions; only first Subject group accordion is expanded by default
             accordions = page.locator(".ef-accordion-btn")
             assert accordions.count() == 2
             assert accordions.nth(0).get_attribute("aria-expanded") == "true"
             assert accordions.nth(1).get_attribute("aria-expanded") == "false"
+            assert page.locator("text=UNSOLVED_SKIPPED_MUST_BE_HIDDEN_STEM").count() == 0
+            assert page.locator("text=Your answer: Skipped").count() == 0
 
-            # 2) Compact Q1 card: expand -> shows options, Reason icon chip, 3-step Status, and "Mark my answer correct" (because chosen_option='A')
+            # 2) Question, Options & Explanation visible immediately without clicking Review tools!
+            page.wait_for_selector("text=Force unit is", timeout=5000)
+            assert page.locator("text=Joule").first.is_visible()
+            assert page.locator("text=Newton").first.is_visible()
+            assert page.locator("button:has-text('Mark my answer correct')").count() == 0
+            assert page.get_by_role("button", name="Silly mistake").count() == 0
+
+            # Click Review tools -> reveals Reason icon chip, 3-step Status, Takeaway note & Mark my answer correct
             page.locator(".ef-err-expand-btn").first.click()
             page.wait_for_selector("button:has-text('Mark my answer correct')", timeout=5000)
             page.get_by_role("button", name="Silly mistake").click()
             page.wait_for_selector("text=Mistake note saved.", timeout=5000)
 
-            # Expand second accordion (Q2 skipped) -> "Mark my answer correct" MUST NOT render on skipped responses
+            # Expand second accordion (Q2 wrong attempt) -> Question + Explanation also visible directly
             accordions.nth(1).click()
-            page.wait_for_selector("text=Your answer: Skipped", timeout=5000)
-            page.locator(".ef-err-expand-btn").nth(1).click()
-            assert page.locator("button:has-text('Mark my answer correct')").count() == 1
+            page.wait_for_selector("text=Energy uses", timeout=5000)
 
             # 3) Filter sheet -> select Physics -> removable filter chip appears
             page.click("#errorsFiltersBtn")

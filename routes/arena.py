@@ -72,6 +72,7 @@ from services.arena import (
     sync_auto_metrics_and_achievements,
     user_today_date,
 )
+from services.error_entries import apply_wrong_attempt_error_filter
 
 bp = Blueprint("arena", __name__)
 
@@ -431,9 +432,11 @@ def arena_list_subjects():
     err_by_subj = {
         str(s or "").strip().lower(): int(cnt)
         for s, cnt in (
-            db.session.query(Question.subject, func.count(ErrorEntry.id))
-            .join(Question, ErrorEntry.question_id == Question.id)
-            .filter(ErrorEntry.user_id == current_user.id, ErrorEntry.status != "Mastered")
+            apply_wrong_attempt_error_filter(
+                db.session.query(Question.subject, func.count(ErrorEntry.id))
+                .join(Question, ErrorEntry.question_id == Question.id)
+                .filter(ErrorEntry.user_id == current_user.id, ErrorEntry.status != "Mastered")
+            )
             .group_by(Question.subject)
             .all()
         )

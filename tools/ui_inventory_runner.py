@@ -197,7 +197,7 @@ def seed_inventory_app(tmp_dir: Path):
         db.session.add_all([
             Response(user_id=admin.id, attempt_id=sub_att.id, question_id=q1.id, chosen_option="B", status="answered", is_correct=True, marks_awarded=4.0, time_spent_sec=35),
             Response(user_id=admin.id, attempt_id=sub_att.id, question_id=q2.id, answer_text="41", status="answered", is_correct=False, marks_awarded=0.0, time_spent_sec=45),
-            Response(user_id=admin.id, attempt_id=sub_att.id, question_id=q3.id, chosen_option=None, status="not_visited", is_correct=False, marks_awarded=0.0, time_spent_sec=0),
+            Response(user_id=admin.id, attempt_id=sub_att.id, question_id=q3.id, chosen_option="B", status="answered", is_correct=False, marks_awarded=-1.0, time_spent_sec=25),
             Response(user_id=admin.id, attempt_id=act_att.id, question_id=q1.id, chosen_option="B", status="answered", time_spent_sec=20),
             Response(user_id=admin.id, attempt_id=act_att.id, question_id=q2.id, status="not_visited", time_spent_sec=0),
             Response(user_id=admin.id, attempt_id=act_att.id, question_id=q3.id, status="not_visited", time_spent_sec=0),

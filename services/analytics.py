@@ -11,6 +11,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import joinedload
 
 from models import Attempt, ErrorEntry, Exam, Question, Response, Setting, db, utcnow
+from services.error_entries import apply_wrong_attempt_error_filter
 
 REVIEW_INTERVALS_DAYS = [1, 3, 7, 21]
 
@@ -286,10 +287,12 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
 
     # Spaced repetition due count using user's local end-of-day
     local_eod_utc = datetime.combine(today_local + timedelta(days=1), datetime.min.time(), tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
-    due_count = ErrorEntry.query.filter(
-        ErrorEntry.user_id == user_id,
-        ErrorEntry.status != "Mastered",
-        (ErrorEntry.next_review_at.is_(None)) | (ErrorEntry.next_review_at < local_eod_utc),
+    due_count = apply_wrong_attempt_error_filter(
+        ErrorEntry.query.filter(
+            ErrorEntry.user_id == user_id,
+            ErrorEntry.status != "Mastered",
+            (ErrorEntry.next_review_at.is_(None)) | (ErrorEntry.next_review_at < local_eod_utc),
+        )
     ).count()
     if due_count > 0:
         insights.append({"type": "primary", "title": "Spaced Revision Due", "text": f"You have {due_count} error-notebook question{'s' if due_count != 1 else ''} scheduled for revision today."})

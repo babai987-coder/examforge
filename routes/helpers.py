@@ -13,6 +13,7 @@ from flask_login import current_user, login_required
 from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, utcnow
 from services.admin_pin import ADMIN_UNLOCK_COOKIE, get_stored_pin_hash, get_unlock_state
 from services.analytics import compute_next_review_at
+from services.error_entries import response_has_attempt
 from services.grading import (
     OPEN_QUESTION_TYPES,
     TYPED_QUESTION_TYPES,
@@ -181,9 +182,11 @@ def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -
         elif not _question_has_key(q) and resp.override_correct is None:
             continue
 
+        attempted = response_has_attempt(resp)
+
         if attempt.is_retry:
             entry = ErrorEntry.query.filter_by(user_id=attempt.user_id, question_id=q.id).first()
-            if entry:
+            if entry and attempted:
                 entry.times_retried += 1
                 entry.last_attempt_id = attempt.id
                 if resp.is_correct is True:
@@ -198,13 +201,13 @@ def sync_error_entries_for_attempt(attempt: Attempt, is_rescore: bool = False) -
             continue
 
         existing = ErrorEntry.query.filter_by(user_id=attempt.user_id, question_id=q.id).first()
-        if resp.is_correct is True:
-            # On answer-key re-score, remove entry if it was created from this attempt and is now correct
+        if resp.is_correct is True or not attempted:
+            # Remove entry created from this attempt on rescore if now correct or skipped/unsolved
             if is_rescore and existing and existing.attempt_id == attempt.id:
                 db.session.delete(existing)
             continue
 
-        if resp.is_correct is False or resp.chosen_option is None:
+        if resp.is_correct is False and attempted:
             q_exam = q.exam or attempt.exam
             if existing:
                 if not is_rescore and existing.last_attempt_id != attempt.id:

@@ -6,7 +6,7 @@ const ErrorNotebookView = {
       <ef-page-header
         title="Error Analysis"
         :description="headerSubtitle"
-        help-tip="Wrong and skipped questions land here automatically. Review one group at a time, tag why it happened, or practice unresolved ones in Retry Mode."
+        help-tip="Wrongly answered questions land here automatically (skipped questions are excluded). Review each question and explanation directly, or open Review tools to tag reasons and practice in Retry Mode."
         :overflow-items="overflowMenuItems"
         class="no-print"
       >
@@ -42,7 +42,7 @@ const ErrorNotebookView = {
         <div class="small">
           <span class="badge ef-badge-accent me-2">Tip {{ coachStep }} of 3</span>
           <span v-if="coachStep === 1">Click any status chip above or open <strong>Filters</strong> to focus on weak subjects.</span>
-          <span v-else-if="coachStep === 2">Tap any compact mistake card to see options, the explanation, and tag your reason.</span>
+          <span v-else-if="coachStep === 2">Each mistake shows the full question and explanation directly; tap <strong>Review tools</strong> to tag reasons, update status, or add a note.</span>
           <span v-else>Use <strong>Review one by one</strong> or <strong>Practice these mistakes</strong> to clear your queue.</span>
         </div>
         <div class="d-flex gap-2">
@@ -195,110 +195,109 @@ const ErrorNotebookView = {
               class="ef-mistake-row p-3"
               :class="{ 'is-mastered': err.status === 'Mastered' }"
             >
-              <!-- Compact Row Header (click to expand full review) -->
-              <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                <button
-                  type="button"
-                  class="btn btn-link text-body text-start p-0 text-decoration-none flex-grow-1 ef-mistake-toggle"
-                  :aria-expanded="isExpanded(err.id) ? 'true' : 'false'"
-                  @click="toggleExpand(err.id)"
-                >
-                  <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                    <strong>Q{{ err.question?.number }}.</strong>
-                    <span v-if="err.question?.topic_path || err.question?.topic" class="ef-filter-chip">
-                      {{ err.question?.topic_path || err.question?.topic }}
-                    </span>
-                    <span v-if="err.reason_tag" class="ef-chip ef-tone-warning">{{ err.reason_tag }}</span>
-                    <span class="ef-chip" :class="statusToneClass(err.status)">{{ statusDisplay(err.status) }}</span>
-                    <span
-                      v-if="err.question?.low_confidence"
-                      class="badge ef-badge-warn"
-                      :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
-                    ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
-                  </div>
-                  <div class="ef-text-secondary ef-line-clamp-2 mb-2">{{ plainPreview(err.question?.text) }}</div>
-                  <div class="d-flex flex-wrap gap-2 small">
-                    <span class="ef-chip ef-tone-danger ef-mono">
-                      <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text || 'Skipped' }}
-                    </span>
-                    <span class="ef-chip ef-tone-success ef-mono">
-                      <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Correct: {{ formatAcceptedErr(err) }}
-                    </span>
-                  </div>
-                </button>
+              <!-- Card Header Strip + Review Tools Toggle -->
+              <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <strong>Q{{ err.question?.number }}.</strong>
+                  <span
+                    v-if="err.question?.source_number && err.question.source_number !== err.question.number"
+                    class="badge bg-body-secondary text-body border"
+                  >printed as Q{{ err.question.source_number }}</span>
+                  <span
+                    v-if="err.question?.source || err.question?.year"
+                    class="badge bg-body-secondary text-body border"
+                  >{{ err.question.source || err.question.year }}</span>
+                  <span v-if="err.question?.topic_path || err.question?.topic" class="ef-filter-chip">
+                    {{ err.question?.topic_path || err.question?.topic }}
+                  </span>
+                  <span v-if="err.reason_tag" class="ef-chip ef-tone-warning">{{ err.reason_tag }}</span>
+                  <span class="ef-chip" :class="statusToneClass(err.status)">{{ statusDisplay(err.status) }}</span>
+                  <span
+                    v-if="err.question?.low_confidence"
+                    class="badge ef-badge-warn"
+                    :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
+                  ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
+                </div>
                 <button
                   type="button"
                   class="btn btn-outline-secondary btn-sm ef-touch-target ef-err-expand-btn no-print"
                   :aria-expanded="isExpanded(err.id) ? 'true' : 'false'"
                   @click="toggleExpand(err.id)"
                 >
-                  <i class="bi" :class="isExpanded(err.id) ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
-                  <span class="ms-1">{{ isExpanded(err.id) ? 'Hide' : 'Review' }}</span>
+                  <i class="bi me-1" :class="isExpanded(err.id) ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true"></i>
+                  <span>{{ isExpanded(err.id) ? 'Hide tools' : 'Review tools' }}</span>
                 </button>
               </div>
 
-              <!-- Expanded Full Review Panel -->
-              <div v-if="isExpanded(err.id)" class="mt-3 pt-3 border-top">
-                <div class="mb-3">
-                  <span
-                    v-if="err.question?.source_number && err.question.source_number !== err.question.number"
-                    class="badge bg-body-secondary text-body border me-1"
-                  >printed as Q{{ err.question.source_number }}</span>
-                  <span
-                    v-if="err.question?.source || err.question?.year"
-                    class="badge bg-body-secondary text-body border me-1"
-                  >{{ err.question.source || err.question.year }}</span>
-                  <ef-rich
-                    :content="err.question?.text || ''"
-                    :content-format="err.question?.content_format || 'plain'"
-                    :question-id="'err-' + err.id"
-                    scope="stem"
-                    :figures="err.question?.figures || []"
-                  />
-                </div>
+              <!-- Question Stem (always visible directly) -->
+              <div class="mb-3">
+                <ef-rich
+                  :content="err.question?.text || ''"
+                  :content-format="err.question?.content_format || 'plain'"
+                  :question-id="'err-' + err.id"
+                  scope="stem"
+                  :figures="err.question?.figures || []"
+                />
+              </div>
 
-                <!-- Options -->
-                <div class="row g-2 mb-3" v-if="questionOptionKeys(err.question).length > 0">
-                  <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
-                    <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
-                      <strong>{{ opt }})</strong>
-                      <div class="flex-grow-1">
-                        <ef-rich
-                          :content="err.question.options[opt]"
-                          :content-format="err.question?.content_format || 'plain'"
-                          :question-id="'err-' + err.id + '-opt-' + opt"
-                          scope="option"
-                          :figures="err.question?.figures || []"
-                        />
-                      </div>
+              <!-- Options (always visible directly) -->
+              <div class="row g-2 mb-3" v-if="questionOptionKeys(err.question).length > 0">
+                <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
+                  <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
+                    <strong>{{ opt }})</strong>
+                    <div class="flex-grow-1">
+                      <ef-rich
+                        :content="err.question.options[opt]"
+                        :content-format="err.question?.content_format || 'plain'"
+                        :question-id="'err-' + err.id + '-opt-' + opt"
+                        scope="option"
+                        :figures="err.question?.figures || []"
+                      />
                     </div>
                   </div>
                 </div>
+              </div>
 
-                <!-- Model Answer & Explanation -->
-                <div v-if="err.question?.model_answer" class="p-3 rounded bg-body-tertiary border small mb-2">
-                  <div class="fw-semibold mb-1">Model Answer</div>
-                  <ef-rich
-                    :content="err.question.model_answer"
-                    content-format="md"
-                    :question-id="'err-' + err.id + '-model'"
-                    scope="model_answer"
-                    :figures="err.question?.figures || []"
-                  />
-                </div>
-                <div v-if="err.question?.explanation" class="p-3 rounded bg-body-tertiary border small mb-3">
-                  <div class="fw-semibold mb-1">Explanation</div>
-                  <ef-rich
-                    :content="err.question.explanation"
-                    :content-format="err.question?.content_format || 'plain'"
-                    :question-id="'err-' + err.id + '-exp'"
-                    scope="explanation"
-                    :figures="err.question?.figures || []"
-                  />
-                </div>
+              <!-- Wrong vs Correct Summary Pills -->
+              <div class="d-flex flex-wrap gap-2 small mb-3">
+                <span v-if="err.chosen_option || err.answer_text" class="ef-chip ef-tone-danger ef-mono">
+                  <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text }}
+                </span>
+                <span class="ef-chip ef-tone-success ef-mono">
+                  <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Correct: {{ formatAcceptedErr(err) }}
+                </span>
+              </div>
 
-                <!-- Override Buttons (hidden on skipped responses!) -->
-                <div class="d-flex flex-wrap gap-2 mb-3 no-print" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text)">
+              <!-- Model Answer & Explanation (always visible directly) -->
+              <div v-if="err.question?.model_answer" class="p-3 rounded bg-body-tertiary border small mb-2">
+                <div class="fw-semibold mb-1">Model Answer</div>
+                <ef-rich
+                  :content="err.question.model_answer"
+                  content-format="md"
+                  :question-id="'err-' + err.id + '-model'"
+                  scope="model_answer"
+                  :figures="err.question?.figures || []"
+                />
+              </div>
+              <div v-if="err.question?.explanation" class="p-3 rounded bg-body-tertiary border small mb-2">
+                <div class="fw-semibold mb-1">Explanation</div>
+                <ef-rich
+                  :content="err.question.explanation"
+                  :content-format="err.question?.content_format || 'plain'"
+                  :question-id="'err-' + err.id + '-exp'"
+                  scope="explanation"
+                  :figures="err.question?.figures || []"
+                />
+              </div>
+
+              <div v-if="err.note && !isExpanded(err.id)" class="small ef-text-secondary mt-2">
+                <strong>Note:</strong> {{ err.note }}
+              </div>
+
+              <!-- Collapsed Review Tools (Reason tags, Mastery status, Takeaway note, Overrides) -->
+              <div v-if="isExpanded(err.id)" class="mt-3 pt-3 border-top no-print">
+                <!-- Override Buttons -->
+                <div class="d-flex flex-wrap gap-2 mb-3" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text)">
                   <button
                     type="button"
                     class="btn btn-outline-success btn-sm ef-touch-target"
@@ -313,7 +312,7 @@ const ErrorNotebookView = {
                 </div>
 
                 <!-- Reason Icon Chips + 3-Step Status Segmented Control -->
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 no-print">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
                   <div>
                     <div class="ef-text-secondary fw-semibold mb-1">Why did this happen?</div>
                     <div class="d-flex flex-wrap gap-1" role="group" :aria-label="'Reason tag for Q' + (err.question?.number || '')">
@@ -342,7 +341,7 @@ const ErrorNotebookView = {
                 </div>
 
                 <!-- 1-Line Expanding Takeaway Note -->
-                <div class="no-print">
+                <div>
                   <label :for="'errNote-' + err.id" class="visually-hidden">Write takeaway or mistake note</label>
                   <textarea
                     :id="'errNote-' + err.id"
@@ -355,9 +354,9 @@ const ErrorNotebookView = {
                     @change="updateEntry(err)"
                   ></textarea>
                 </div>
-                <div v-if="err.note" class="d-none d-print-block small mt-1">
-                  <strong>Note:</strong> {{ err.note }}
-                </div>
+              </div>
+              <div v-if="err.note" class="d-none d-print-block small mt-1">
+                <strong>Note:</strong> {{ err.note }}
               </div>
             </div>
           </div>
@@ -457,7 +456,7 @@ const ErrorNotebookView = {
                 >Reveal Answer &amp; Explanation (Space)</button>
                 <div v-else class="p-3 rounded-3 border bg-body-tertiary">
                   <div class="d-flex flex-wrap gap-2 mb-2 small">
-                    <span class="ef-chip ef-tone-danger ef-mono">Your answer: {{ activeFlashErr.chosen_option || activeFlashErr.answer_text || 'Skipped' }}</span>
+                    <span v-if="activeFlashErr.chosen_option || activeFlashErr.answer_text" class="ef-chip ef-tone-danger ef-mono">Your answer: {{ activeFlashErr.chosen_option || activeFlashErr.answer_text }}</span>
                     <span class="ef-chip ef-tone-success ef-mono">Correct: {{ formatAcceptedErr(activeFlashErr) }}</span>
                   </div>
                   <ef-rich

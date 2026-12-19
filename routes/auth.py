@@ -25,6 +25,7 @@ from schemas import (
 from services.analytics import (
     get_zone,
 )
+from services.error_entries import apply_wrong_attempt_error_filter
 from services.seed import seed_demo_for_user
 from routes.helpers import (
     _db_rate_limit_check,
@@ -188,9 +189,11 @@ def app_bootstrap():
 
     exams_cnt = Exam.query.filter_by(user_id=current_user.id).filter(Exam.deleted_at.is_(None)).count()
     attempts_cnt = Attempt.query.filter_by(user_id=current_user.id, status="submitted", is_retry=False).count()
-    unresolved_errors_cnt = ErrorEntry.query.filter(
-        ErrorEntry.user_id == current_user.id,
-        ErrorEntry.status != "Mastered",
+    unresolved_errors_cnt = apply_wrong_attempt_error_filter(
+        ErrorEntry.query.filter(
+            ErrorEntry.user_id == current_user.id,
+            ErrorEntry.status != "Mastered",
+        )
     ).count()
 
     hosting_reminder = None

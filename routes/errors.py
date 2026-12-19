@@ -26,6 +26,7 @@ from schemas import (
 from services.analytics import (
     get_zone,
 )
+from services.error_entries import apply_wrong_attempt_error_filter
 from services.grading import resolve_question_marks
 from routes.helpers import (
     DURATION_MAP,
@@ -52,7 +53,7 @@ def list_errors():
     page = max(1, request.args.get("page", 1, type=int))
     per_page = min(200, max(1, request.args.get("per_page", 100, type=int)))
 
-    q = (
+    q = apply_wrong_attempt_error_filter(
         ErrorEntry.query.join(Question, ErrorEntry.question_id == Question.id)
         .join(Exam, Question.exam_id == Exam.id)
         .options(
@@ -140,7 +141,7 @@ def update_error(error_id: int):
 @login_required
 def create_retry_quiz():
     body = RetryErrorsSchema.model_validate(request.get_json(silent=True) or {})
-    query = ErrorEntry.query.filter_by(user_id=current_user.id)
+    query = apply_wrong_attempt_error_filter(ErrorEntry.query.filter_by(user_id=current_user.id))
     if body.error_ids:
         query = query.filter(ErrorEntry.id.in_(body.error_ids))
     elif body.exam_type in DURATION_MAP:

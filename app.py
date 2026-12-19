@@ -38,6 +38,7 @@ from models import (
 from services.analytics import (
     compute_next_review_at,
 )
+from services.error_entries import purge_unsolved_error_entries
 from services.backup import ensure_daily_backup, start_backup_scheduler
 from services.hosting import (
     get_admin_timezone_name,
@@ -55,7 +56,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "3.1.2"
+APP_VERSION = "3.1.3"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -685,8 +686,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         for q_row in Question.query.order_by(Question.id).all():
             if repair_stored_question_metadata(q_row):
                 updated += 1
+        purged = purge_unsolved_error_entries()
         db.session.commit()
-        click.echo(f"Repaired metadata/formatting on {updated} question(s).")
+        click.echo(f"Repaired metadata/formatting on {updated} question(s). Removed {purged} unsolved error entry/entries.")
+
+    @app.cli.command("purge-unsolved-errors")
+    def cli_purge_unsolved_errors():
+        """Remove ErrorEntry rows belonging to skipped/unsolved or already-correct responses."""
+        purged = purge_unsolved_error_entries()
+        db.session.commit()
+        click.echo(f"Removed {purged} unsolved/non-wrong error entry/entries.")
 
     return app
 

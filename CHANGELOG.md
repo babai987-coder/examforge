@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.1.3 — Error Analysis: Wrong Attempts Only + Direct Question & Explanation View
+- **Backend & Counts (`services/error_entries.py`, `routes/helpers.py`, `routes/errors.py`, `routes/auth.py`, `routes/arena.py`, `services/analytics.py`, `services/arena.py`)**:
+  - `sync_error_entries_for_attempt` now creates `ErrorEntry` rows ONLY for genuinely attempted wrong answers (`resp.is_correct is False` and non-empty `chosen_option` / `answer_text` / attachments); skipped or unsolved questions are excluded.
+  - Applied `apply_wrong_attempt_error_filter` across `/api/errors`, `/api/errors/retry`, `/api/bootstrap`, and Arena/Dashboard analytics counts, and added `flask purge-unsolved-errors` (also integrated into `flask repair-imported-metadata`) to clean existing skipped/unsolved error rows.
+- **Error Analysis UI (`static/components/ErrorNotebookView.js`)**:
+  - Each mistake card now renders the full Question stem (`<ef-rich>`), Options grid, wrong/correct summary pills, Model Answer, and Explanation directly on load with no extra click required, while keeping Reason tags, Mastery status, Takeaway note, and grade override controls neatly inside a collapsed `Review tools` toggle.
+
 ## v3.1.2 — Deep Cause-and-Effect PDF Wrap, Quant Word-Problem & Markdown Divider Fixes
 - **PDF Inline Statement & Wrapped `(B)` Fixes (`pdf_importer.py`, `core.py`)**: Stopped `_split_inline_options` and `is_plausible_alpha_option` from shredding wrapped or single-line `(A) and (B)` reasoning stems (`EX14/EX15/EX27 Q18` bug) into premature `A/B` duplicate options.
 - **Markdown Word Problems, Bold/Bullet Wrappers & Dividers (`core.py`)**: Tightened `multiple_correct` detection (`"bought more than one of each type"` no longer overrides MCQs), prevented `---` / `***` Markdown horizontal rules from appending onto option `D` (`"495\n---"`), supported bold/bullet `**Q1.**` / `- **A)**` headers, and added `flask repair-imported-metadata` (`repair_stored_question_metadata`) to cleanly extract stored `{...}` tags & fix misclassified types across already-imported exams without data loss.

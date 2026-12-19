@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from models import Attempt, ErrorEntry, db
+
 
 
 def _publish_sample_exam(client, marks_correct=4.0, marks_negative=1.0, with_key=True, submit_unlock_minutes=0):
@@ -73,10 +75,37 @@ def test_scoring_negative_marking_and_auto_error_push(client, app):
     assert data["attempt"]["skipped_count"] == 1
     assert data["is_personal_best"] is True
 
-    # Q2 and Q3 should be pushed to ErrorEntry
+    # Only wrong attempt Q2 should be pushed to ErrorEntry; skipped Q3 must NOT appear
     err_res = client.get("/api/errors?type=1h")
     errors = err_res.get_json()["errors"]
-    assert len(errors) == 2
+    assert len(errors) == 1
+    assert errors[0]["question_id"] == qs[1]["id"]
+    assert errors[0]["chosen_option"] == "C"
+
+    # Bootstrap / counts also exclude any historical skipped ErrorEntry rows and purge cleans them up
+    with app.app_context():
+        att_obj = db.session.get(Attempt, attempt_id)
+        skipped_entry = ErrorEntry(
+            user_id=att_obj.user_id,
+            question_id=qs[2]["id"],
+            attempt_id=attempt_id,
+            last_attempt_id=attempt_id,
+            exam_type="1h",
+            status="Unresolved",
+        )
+        db.session.add(skipped_entry)
+        db.session.commit()
+
+    assert len(client.get("/api/errors?type=1h").get_json()["errors"]) == 1
+    assert client.get("/api/bootstrap").get_json()["counts"]["unresolved_errors"] == 1
+
+    runner = app.test_cli_runner()
+    res = runner.invoke(args=["purge-unsolved-errors"])
+    assert res.exit_code == 0
+    assert "Removed 1 unsolved" in res.output
+    with app.app_context():
+        assert ErrorEntry.query.filter_by(question_id=qs[2]["id"]).first() is None
+        assert ErrorEntry.query.filter_by(question_id=qs[1]["id"]).first() is not None
 
 
 def test_rescore_when_answer_key_applied_later(client):
