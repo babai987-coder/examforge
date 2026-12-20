@@ -279,6 +279,9 @@ const ErrorNotebookView = {
                   scope="stem"
                   :figures="err.question?.figures || []"
                 />
+                <div v-if="err.question?.image_path && !(err.question?.text || '').includes('fig:')" class="mt-2 text-center">
+                  <img :src="'/uploads/' + err.question.image_path" class="img-fluid rounded border" style="max-height: 360px;" alt="Question diagram" />
+                </div>
               </div>
 
               <!-- Options (always visible directly) -->
@@ -499,6 +502,9 @@ const ErrorNotebookView = {
                 scope="stem"
                 :figures="activeFlashErr.question?.figures || []"
               />
+              <div v-if="activeFlashErr.question?.image_path && !(activeFlashErr.question?.text || '').includes('fig:')" class="mt-2 text-center">
+                <img :src="'/uploads/' + activeFlashErr.question.image_path" class="img-fluid rounded border" style="max-height: 320px;" alt="Question diagram" />
+              </div>
 
               <div class="mt-3">
                 <button

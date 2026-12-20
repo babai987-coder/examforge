@@ -998,6 +998,17 @@ def parse_v1_structured_lines(
                 continue
 
             qm = V1_QUESTION_RE.match(stripped)
+            # Do not split DI quarter labels like "Q4: 80." wrapped to start of a line mid-stem
+            if (
+                qm
+                and current_q is not None
+                and current_opt is None
+                and re.match(r"^Q\d{1,2}\s*:", stripped, re.IGNORECASE)
+            ):
+                cand_q = int(qm.group(1) or qm.group(2))
+                prev_stem = current_q.get("text") or ""
+                if cand_q < current_q["number"] and cand_q <= 4 and re.search(r"\bQ[1-3]\s*:", prev_stem, re.IGNORECASE):
+                    qm = None
             if not qm and not used_q_prefix and (bm := BARE_NUM_QUESTION_RE.match(stripped)):
                 bnum = int(bm.group(1))
                 # Do not split inner numbered sub-statements (e.g. 1. / 2. / 3. inside a stem before options)
@@ -1531,6 +1542,10 @@ def parse_v1_structured_lines(
         "has_answer_key": bool(key_map) or any(bool(q.get("model_answer") or q.get("rubric")) for q in normalized_qs),
         "has_solutions": bool(sol_map) or any(bool(q.get("explanation") or q.get("model_answer")) for q in normalized_qs),
         "key_entries": key_entries,
+        "question_bounds": [
+            {"number": q["number"], "page": q.get("page_number", 1), "y0": q.get("y0", 0.0), "y1": q.get("y1", 0.0)}
+            for q in questions
+        ],
     }
     return normalized_qs, meta
 
@@ -1679,57 +1694,85 @@ def validate_user_upload_path(upload_root: Any, user_id: int, rel_path: str | No
     return resolved
 
 
-def _enrich_pie_chart_group(content: str) -> str | None:
-    """Append a ```chart pie spec to a pie-chart DI group that has a 2-column percentage Markdown table."""
+def _enrich_pie_chart_group(content: str, title: str = "") -> str | None:
+    """Append a ```chart pie spec to a pie-chart DI group that has a Markdown table with a percentage column."""
     import json
 
     raw = (content or "").strip()
-    if not raw or "pie chart" not in raw.lower() or "```chart" in raw:
+    combined = f"{title or ''}\n{raw}".lower()
+    if not raw or "pie chart" not in combined or "```chart" in raw:
         return None
     lines = [ln.strip() for ln in raw.splitlines()]
-    sep_re = re.compile(r"^\|(?:\s*:?-+:?\s*\|){2}\s*$")
+    sep_re = re.compile(r"^\|(?:\s*:?-+:?\s*\|){2,}\s*$")
     for idx in range(len(lines) - 2):
         if not (lines[idx].startswith("|") and sep_re.match(lines[idx + 1])):
             continue
         hdr_cells = [c.strip() for c in lines[idx].strip("|").split("|")]
-        if len(hdr_cells) != 2:
+        ncols = len(hdr_cells)
+        if ncols < 2:
             continue
-        labels: list[str] = []
-        values: list[float] = []
+        rows_cells: list[list[str]] = []
         r = idx + 2
         while r < len(lines) and lines[r].startswith("|"):
             cells = [c.strip() for c in lines[r].strip("|").split("|")]
-            if len(cells) != 2:
+            if len(cells) != ncols:
                 break
-            num_m = re.match(r"^(-?\d+(?:\.\d+)?)\s*%?$", cells[1])
-            if not num_m or not cells[0]:
-                break
-            labels.append(cells[0][:60])
-            values.append(float(num_m.group(1)))
+            rows_cells.append(cells)
             r += 1
-        if len(labels) < 3 or len(labels) > 12 or any(v <= 0 for v in values):
+        if len(rows_cells) < 3 or len(rows_cells) > 12:
             continue
-        if not (95.0 <= sum(values) <= 105.0):
+        labels = [rc[0][:60] for rc in rows_cells]
+        if any(not lb for lb in labels):
             continue
-        title = ""
-        for prev in lines[:idx]:
-            cand = re.sub(r"^[#>*\-\s]+", "", prev).strip()
-            if cand:
-                title = cand[:120]
-                break
+        # Find a column (preferring columns with '%' in header or cells) whose positive values sum to ~100
+        chosen_col: int | None = None
+        chosen_vals: list[float] = []
+        for col_idx in range(1, ncols):
+            parsed_vals: list[float] = []
+            saw_pct = "%" in hdr_cells[col_idx].lower()
+            valid = True
+            for rc in rows_cells:
+                num_m = re.match(r"^(-?\d+(?:\.\d+)?)\s*(%?)$", rc[col_idx])
+                if not num_m:
+                    valid = False
+                    break
+                if num_m.group(2) == "%":
+                    saw_pct = True
+                val = float(num_m.group(1))
+                if val <= 0:
+                    valid = False
+                    break
+                parsed_vals.append(val)
+            if valid and 95.0 <= sum(parsed_vals) <= 105.0 and (saw_pct or chosen_col is None):
+                chosen_col = col_idx
+                chosen_vals = parsed_vals
+                if saw_pct:
+                    break
+        if chosen_col is None:
+            continue
+        chart_title = (title or "").strip()[:120]
+        if not chart_title:
+            for prev in lines[:idx]:
+                cand = re.sub(r"^[#>*\-\s]+", "", prev).strip()
+                if cand:
+                    chart_title = cand[:120]
+                    break
         chart_spec = {
             "type": "pie",
-            "title": title or f"{hdr_cells[0]} ({hdr_cells[1]})",
+            "title": chart_title or f"{hdr_cells[0]} ({hdr_cells[chosen_col]})",
             "labels": labels,
-            "datasets": [{"label": hdr_cells[1][:60] or "Share", "data": values}],
+            "datasets": [{"label": (hdr_cells[chosen_col][:60] or "Share"), "data": chosen_vals}],
         }
         return raw + "\n\n```chart\n" + json.dumps(chart_spec, ensure_ascii=False) + "\n```"
     return None
 
 
-def backfill_missing_question_groups() -> dict[str, int]:
-    """Backfill missing QuestionGroup rows, sync Question.passage, enrich pie DI tables, and recover clear keys."""
-    from models import Exam, Question, QuestionGroup, db
+def backfill_missing_question_groups(upload_folder: str | None = None) -> dict[str, int]:
+    """Backfill missing QuestionGroup rows, sync Question.passage, enrich pie DI tables, attach PDF figures, and recover clear keys."""
+    import json
+    from pathlib import Path
+
+    from models import Attempt, Exam, Question, QuestionGroup, db
 
     stats = {
         "groups_created": 0,
@@ -1737,7 +1780,84 @@ def backfill_missing_question_groups() -> dict[str, int]:
         "questions_linked": 0,
         "pie_charts_added": 0,
         "answers_recovered": 0,
+        "diagrams_attached": 0,
     }
+    if upload_folder:
+        up_root = Path(upload_folder)
+        pdf_exams = Exam.query.filter(Exam.deleted_at.is_(None), Exam.source == "pdf").order_by(Exam.id).all()
+        for ex in pdf_exams:
+            ex_qs = Question.query.filter_by(exam_id=ex.id, deleted_at=None).order_by(Question.number, Question.id).all()
+            if not ex_qs:
+                continue
+            needs_diag = any(
+                not q.image_path and ("figure below" in (q.text or "").lower() or "shown in the figure" in (q.text or "").lower() or "following figure" in (q.text or "").lower())
+                for q in ex_qs
+            )
+            has_q4_split = any(
+                isinstance(q.options, dict) and len(q.options) == 0 and re.search(r"Q1\s*:.*Q2\s*:.*Q3\s*:", q.text or "", re.S | re.I)
+                for q in ex_qs
+            )
+            if not (needs_diag or has_q4_split):
+                continue
+            pdf_dir: Path | None = None
+            pdf_file: Path | None = None
+            for q in ex_qs:
+                rel = q.page_image_path or q.image_path
+                if rel:
+                    cand_dir = up_root / Path(rel).parent
+                    if cand_dir.is_dir():
+                        pdfs = sorted(cand_dir.glob("*.pdf"))
+                        if pdfs:
+                            pdf_dir = cand_dir
+                            pdf_file = pdfs[0]
+                            break
+            if not pdf_file or not pdf_dir:
+                continue
+            try:
+                from services.importers.pdf_importer import PdfImporter
+
+                importer = PdfImporter(upload_dir=up_root, job_id=pdf_dir.name, user_id=ex.user_id)
+                parsed_qs = importer.parse(pdf_file)
+            except Exception:
+                continue
+            att_count = Attempt.query.filter_by(exam_id=ex.id).count()
+            parsed_by_num = {int(pq["number"]): pq for pq in parsed_qs}
+            if has_q4_split and att_count == 0 and len(parsed_qs) > 0 and len(parsed_qs) < len(ex_qs):
+                # Safe repair for unattempted PDF exam broken by Q4: wrap split
+                db_by_idx = {i: q for i, q in enumerate(ex_qs)}
+                for idx, pq in enumerate(parsed_qs):
+                    target = db_by_idx.get(idx)
+                    if target is None:
+                        continue
+                    target.number = pq["number"]
+                    target.source_number = pq.get("source_number", pq["number"])
+                    target.text = pq["text"]
+                    target.options = pq.get("options") or {}
+                    target.correct_option = pq.get("correct_option") or target.correct_option
+                    target.explanation = pq.get("explanation") or target.explanation
+                    target.subject = pq.get("subject") or target.subject
+                    target.topic = pq.get("topic") or target.topic
+                    target.image_path = pq.get("image_path") or target.image_path
+                    target.figures_json = json.dumps(pq.get("figures") or [])
+                    target.warnings_json = json.dumps(pq.get("warnings") or [])
+                    target.low_confidence = bool(pq.get("low_confidence", False))
+                    target.confidence = float(pq.get("confidence", 1.0))
+                    stats["diagrams_attached"] += 1 if target.image_path else 0
+                for extra_idx in range(len(parsed_qs), len(ex_qs)):
+                    db.session.delete(ex_qs[extra_idx])
+                db.session.flush()
+            else:
+                for q in ex_qs:
+                    pq = parsed_by_num.get(q.number)
+                    if not pq:
+                        continue
+                    if not q.image_path and pq.get("image_path"):
+                        q.image_path = pq["image_path"]
+                        stats["diagrams_attached"] += 1
+                    if (not q.figures) and pq.get("figures"):
+                        q.figures_json = json.dumps(pq["figures"])
+                        stats["diagrams_attached"] += 1
+
     existing_groups: dict[tuple[int, str], QuestionGroup] = {}
     passage_to_key: dict[tuple[int, str], str] = {}
     all_groups = QuestionGroup.query.order_by(QuestionGroup.id).all()
@@ -1750,7 +1870,7 @@ def backfill_missing_question_groups() -> dict[str, int]:
 
     enriched_group_contents: dict[tuple[int, str], str] = {}
     for grp in all_groups:
-        enriched = _enrich_pie_chart_group(grp.content or "")
+        enriched = _enrich_pie_chart_group(grp.content or "", title=grp.title or "")
         if enriched:
             grp.content = enriched
             grp.content_format = "md"

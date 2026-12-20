@@ -687,14 +687,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         for q_row in Question.query.order_by(Question.id).all():
             if repair_stored_question_metadata(q_row):
                 updated += 1
-        grp_stats = backfill_missing_question_groups()
+        grp_stats = backfill_missing_question_groups(upload_folder=app.config.get("UPLOAD_FOLDER"))
         purged = purge_unsolved_error_entries()
         db.session.commit()
         click.echo(
             f"Repaired metadata/formatting on {updated} question(s). Removed {purged} unsolved error entry/entries. "
             f"(Groups created={grp_stats['groups_created']}, synced={grp_stats['passages_synced']}, "
             f"linked={grp_stats['questions_linked']}, pie_charts={grp_stats['pie_charts_added']}, "
-            f"answers_recovered={grp_stats['answers_recovered']}.)"
+            f"answers_recovered={grp_stats['answers_recovered']}, diagrams_attached={grp_stats.get('diagrams_attached', 0)}.)"
         )
 
     @app.cli.command("purge-unsolved-errors")

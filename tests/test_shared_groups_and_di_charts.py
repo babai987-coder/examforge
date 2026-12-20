@@ -124,12 +124,12 @@ def test_backfill_missing_groups_pie_chart_and_recovery_idempotent(app):
         db.session.flush()
 
         pie_content = (
-            "A pie chart shows how 350 chocolates are distributed among five people.\n\n"
-            "| Person | Share |\n| --- | --- |\n"
-            "| Ravi | 30% |\n| Ramesh | 25% |\n| Praful | 20% |\n| Vamshi | 15% |\n| Srujay | 10% |"
+            "A pie chart shows how a total of 350 chocolates is shared among five persons.\n\n"
+            "| Person | Share | Chocolates (of 350) |\n| :--- | :---: | :---: |\n"
+            "| Ravi | 30% | 105 |\n| Ramesh | 25% | 87.5 |\n| Praful | 20% | 70 |\n| Vamshi | 15% | 52.5 |\n| Srujay | 10% | 35 |"
         )
         grp_pie = QuestionGroup(
-            exam_id=ex2.id, group_key="grp_1_pie", title="Chocolate pie",
+            exam_id=ex2.id, group_key="grp_1_pie", title="Chocolate distribution (pie chart data)",
             content=pie_content, content_format="md",
         )
         q2 = Question(
@@ -183,6 +183,58 @@ def test_backfill_missing_groups_pie_chart_and_recovery_idempotent(app):
         assert all(v == 0 for v in s2.values()), f"Expected zero diff on 2nd run, got {s2}"
 
 
+def test_v1_pdf_quarter_wrap_and_di_chart_attachment(tmp_path):
+    """V1.1 PDFs do not split on wrapped 'Q4: 80.' quarter labels and attach raster DI figures to matching questions."""
+    import pymupdf
+    from PIL import Image
+
+    from services.importers.pdf_importer import PdfImporter
+
+    # Create a tiny synthetic PNG chart
+    img_path = tmp_path / "chart.png"
+    Image.new("RGB", (240, 140), (30, 90, 180)).save(str(img_path))
+
+    pdf_path = tmp_path / "v1_di_test.pdf"
+    doc = pymupdf.open()
+    p1 = doc.new_page()
+    p1.insert_text((40, 45), "FORMAT: V1.1\nEXAM TYPE: 1h\nSECTION: DI\n")
+    p1.insert_text((40, 82), "Q1. [Type: MCQ] Warmup?\nA) Yes\nB) No\n")
+    p1.insert_text(
+        (40, 125),
+        "Q56. [Type: MCQ] Store A - Q1: 40, Q2: 55. The same data is shown in the figure below.\n"
+        "Which store led Q1?\nA) A\nB) B\n",
+    )
+    p1.insert_image(pymupdf.Rect(60, 190, 300, 315), filename=str(img_path))
+    p1.insert_text(
+        (40, 340),
+        "Q57. [Type: MCQ] Store B - Q1: 35, Q2: 50, Q3: 45,\n"
+        "Q4: 80. The same data is shown in the figure below.\n"
+        "What is the ratio?\nA) 18:25\nB) 16:25\n",
+    )
+    p1.insert_image(pymupdf.Rect(60, 435, 300, 560), filename=str(img_path))
+    p1.insert_text((40, 580), "Q58. [Type: MCQ] What is area?\nA) 50\nB) 60\n")
+    p1.insert_text((40, 640), "=== ANSWER KEY ===\n1. A\n56. A\n57. B\n58. A\n")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    job_dir = tmp_path / "1" / "job"
+    job_dir.mkdir(parents=True)
+    importer = PdfImporter(upload_dir=tmp_path, job_id="job", user_id=1)
+    qs = importer.parse(pdf_path)
+
+    assert importer.last_metadata.get("format") == "v1.1"
+    assert [q["number"] for q in qs] == [1, 56, 57, 58]
+    q1, q56, q57, _q58 = qs
+    assert q1["image_path"] is None
+    assert "Q4: 80." in q57["text"]
+    assert q57["options"] == {"A": "18:25", "B": "16:25"}
+    assert q56["image_path"] is not None
+    assert len(q56["figures"]) == 1
+    assert q57["image_path"] is not None
+    assert len(q57["figures"]) == 1
+
+
+
 def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_review(app, monkeypatch):
     """Playwright E2E: Verbal paragraph, DM caselet, and DI table+chart render across ExamRunner, Solutions, Error Analysis (card + modal), and TakeTest review with zero axe violations."""
     monkeypatch.setitem(app.config, "MARKDOWN_IMPORT", True)
@@ -194,8 +246,10 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
     chart_spec = json.dumps({
         "type": "pie",
         "title": "Chocolate Share (%)",
-        "labels": ["Ravi", "Ramesh", "Praful", "Vamshi", "Srujay"],
-        "datasets": [{"label": "Share (%)", "data": [30, 25, 20, 15, 10]}],
+        "data": {
+            "labels": ["Ravi", "Ramesh", "Praful", "Vamshi", "Srujay"],
+            "datasets": [{"label": "Share (%)", "data": [30, 25, 20, 15, 10]}],
+        },
     })
     di_markdown = (
         "A pie chart and table describe 350 chocolates.\n\n"

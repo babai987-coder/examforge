@@ -819,15 +819,19 @@ class PdfImporter(BaseImporter):
             pnum = idx + 1
             items: list[dict[str, Any]] = []
 
-            # 1. Raster images on page (convert jpx/jb2/etc. to PNG)
+            # 1. Raster images on page (convert jpx/jb2/etc. to PNG; emit each unique placement rect)
+            seen_xrefs: set[int] = set()
             for img_info in page.get_images(full=True):
                 xref = img_info[0]
+                if xref in seen_xrefs:
+                    continue
+                seen_xrefs.add(xref)
                 try:
                     rects = page.get_image_rects(xref)
                     if not rects:
                         continue
-                    r = rects[0]
-                    if r.width < 20 or r.height < 20:
+                    valid_rects = [r for r in rects if r.width >= 20 and r.height >= 20]
+                    if not valid_rects:
                         continue
                     extracted = doc.extract_image(xref)
                     if not extracted or not extracted.get("image"):
@@ -840,17 +844,19 @@ class PdfImporter(BaseImporter):
                         out_name = f"diag_p{pnum}_x{xref}.png"
                         rgb.save(str(self.job_dir / out_name), format="PNG")
                         rel_p = f"{self.rel_prefix}/{out_name}"
-                        items.append(
-                            {
-                                "rel_path": rel_p,
-                                "asset_key": compute_asset_key(self.user_id, rel_p) if self.user_id else None,
-                                "y0": float(r.y0),
-                                "y1": float(r.y1),
-                                "x0": float(r.x0),
-                                "x1": float(r.x1),
-                                "kind": "raster",
-                            }
-                        )
+                        akey = compute_asset_key(self.user_id, rel_p) if self.user_id else None
+                        for r in valid_rects:
+                            items.append(
+                                {
+                                    "rel_path": rel_p,
+                                    "asset_key": akey,
+                                    "y0": float(r.y0),
+                                    "y1": float(r.y1),
+                                    "x0": float(r.x0),
+                                    "x1": float(r.x1),
+                                    "kind": "raster",
+                                }
+                            )
                 except Exception:
                     continue
 
@@ -883,6 +889,68 @@ class PdfImporter(BaseImporter):
             if items:
                 diagrams_by_page[pnum] = items
         return diagrams_by_page
+
+    @staticmethod
+    def _match_stem_diagrams(
+        q_num: int,
+        q_text: str,
+        qy0: float,
+        qy1: float,
+        next_qy0: float | None,
+        page_diags: list[dict[str, Any]],
+        opt_y_map: dict[str, tuple[float, float]] | None = None,
+        opts: dict[str, str] | None = None,
+    ) -> tuple[bool, str | None, list[dict[str, Any]]]:
+        """Match nearby, captioned, or referenced page diagrams and option images cleanly for a question."""
+        ref_figs = find_referenced_figure_nums(q_text)
+        matched_ref = False
+        first_image: str | None = None
+        q_figures: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        hi_y = (next_qy0 - 4.0) if (next_qy0 is not None and next_qy0 > qy0) else (qy1 + 260.0)
+        lo_y = qy0 - 12.0
+
+        for d in page_diags:
+            d_cy = (d["y0"] + d["y1"]) / 2.0
+            if opt_y_map and opts is not None:
+                matched_opt_keys = [
+                    opt_k
+                    for opt_k, (oy0, oy1) in opt_y_map.items()
+                    if (oy0 - 4.0) <= d_cy <= (oy1 + 4.0) and opt_k in opts
+                ]
+                if (
+                    len(matched_opt_keys) == 1
+                    and (d["y1"] - d["y0"]) <= 95.0
+                    and (d["x1"] - d["x0"]) <= 240.0
+                    and not d.get("caption")
+                ):
+                    opt_k = matched_opt_keys[0]
+                    akey = d.get("asset_key") or d["rel_path"]
+                    if akey not in seen_keys:
+                        seen_keys.add(akey)
+                        q_figures.append({"asset_key": akey, "alt": f"Option {opt_k}", "caption": "", "scope": "option", "option_key": opt_k})
+                    if f"fig:{akey}" not in opts[opt_k]:
+                        opts[opt_k] = f"{opts[opt_k]} ![Option {opt_k}](fig:{akey})".strip()
+                    continue
+
+            fnum = d.get("figure_num")
+            is_ref_hit = bool(ref_figs and fnum in ref_figs)
+            is_y_hit = bool(qy1 >= qy0 and not (d["y1"] < lo_y or d["y0"] > hi_y))
+            if is_ref_hit or is_y_hit:
+                if is_ref_hit:
+                    matched_ref = True
+                if not first_image:
+                    first_image = d["rel_path"]
+                akey = d.get("asset_key") or d["rel_path"]
+                if akey not in seen_keys:
+                    seen_keys.add(akey)
+                    q_figures.append({
+                        "asset_key": akey,
+                        "alt": d.get("alt") or f"Figure for Q{q_num}",
+                        "caption": d.get("caption") or "",
+                        "scope": "stem",
+                    })
+        return matched_ref, first_image, q_figures
 
     def _render_question_bbox_snapshot(
         self, page: pymupdf.Page, q_recs: list[dict[str, Any]], q_num: int, page_num: int
@@ -1138,6 +1206,14 @@ class PdfImporter(BaseImporter):
                 explicit_q_prefix = bool(qm.group(1) or qm.group(2) or qm.group(3))
                 cand_qnum_str = next((g for g in qm.groups()[:5] if g is not None), None)
                 cand_qnum = int(cand_qnum_str) if cand_qnum_str else 0
+                is_quarter_label = bool(
+                    current_q is not None
+                    and not current_q["options"]
+                    and cand_qnum < current_q["number"]
+                    and cand_qnum <= 4
+                    and re.match(r"^\s*Q\d{1,2}\s*:", line, re.IGNORECASE)
+                    and re.search(r"\bQ[1-3]\s*:", current_q.get("text") or "", re.IGNORECASE)
+                )
                 is_inner_stem_num = bool(
                     not explicit_q_prefix
                     and current_q is not None
@@ -1147,7 +1223,7 @@ class PdfImporter(BaseImporter):
                         or bool(re.search(r"(?:^|\n)\s*(?:1\.|\(1\))\s+", current_q.get("text") or ""))
                     )
                 )
-                if not is_inner_stem_num and not (prefer_q_prefix and current_q is not None and not explicit_q_prefix):
+                if not is_quarter_label and not is_inner_stem_num and not (prefer_q_prefix and current_q is not None and not explicit_q_prefix):
                     is_new_question = True
 
             # B5: Disambiguate "2. ..." between numeric option vs new question
@@ -1392,7 +1468,7 @@ class PdfImporter(BaseImporter):
         seen_stems: dict[str, int] = {}
         groups_by_id: dict[str, dict[str, Any]] = {}
         out_questions: list[QuestionDict] = []
-        for q in questions:
+        for idx_raw_q, q in enumerate(questions):
             pnum = q["page_number"]
             page_obj = doc[pnum - 1]
             q_text_clean, stem_issues = _extract_format_issues(q["text"])
@@ -1443,43 +1519,16 @@ class PdfImporter(BaseImporter):
             page_diags = diagrams_by_page.get(pnum, [])
             opt_y_map = q.get("option_y") or {}
             ref_figs = find_referenced_figure_nums(q["text"])
-            matched_ref = False
-
-            for d in page_diags:
-                d_cy = (d["y0"] + d["y1"]) / 2.0
-                matched_opt_keys = [
-                    opt_k
-                    for opt_k, (oy0, oy1) in opt_y_map.items()
-                    if (oy0 - 4.0) <= d_cy <= (oy1 + 4.0) and opt_k in opts
-                ]
-                in_opt_band = False
-                if (
-                    len(matched_opt_keys) == 1
-                    and (d["y1"] - d["y0"]) <= 95.0
-                    and (d["x1"] - d["x0"]) <= 240.0
-                    and not d.get("caption")
-                ):
-                    opt_k = matched_opt_keys[0]
-                    akey = d.get("asset_key") or d["rel_path"]
-                    q_figures.append({"asset_key": akey, "alt": f"Option {opt_k}", "caption": "", "scope": "option", "option_key": opt_k})
-                    if f"fig:{akey}" not in opts[opt_k]:
-                        opts[opt_k] = f"{opts[opt_k]} ![Option {opt_k}](fig:{akey})".strip()
-                    in_opt_band = True
-                if in_opt_band:
-                    continue
-
-                fnum = d.get("figure_num")
-                is_ref_hit = bool(ref_figs and fnum in ref_figs)
-                is_y_hit = bool(q["recs"] and not (d["y1"] < qy0 - 25.0 or d["y0"] > qy1 + 25.0))
-                if is_ref_hit or is_y_hit:
-                    if is_ref_hit:
-                        matched_ref = True
-                    if not image_path:
-                        image_path = d["rel_path"]
-                    akey = d.get("asset_key") or d["rel_path"]
-                    cap = d.get("caption") or ""
-                    alt = d.get("alt") or f"Figure for Q{q['number']}"
-                    q_figures.append({"asset_key": akey, "alt": alt, "caption": cap, "scope": "stem"})
+            next_qy0 = next(
+                (min(r["y0"] for r in nq["recs"]) for nq in questions[idx_raw_q + 1:] if nq["page_number"] == pnum and nq.get("recs")),
+                None,
+            )
+            matched_ref, diag_img, diag_figs = self._match_stem_diagrams(
+                q["number"], q["text"], qy0, qy1, next_qy0, page_diags, opt_y_map=opt_y_map, opts=opts,
+            )
+            if diag_img and not image_path:
+                image_path = diag_img
+            q_figures.extend(diag_figs)
 
             if ref_figs and not matched_ref and not page_diags:
                 conf = min(conf, 0.60)
@@ -1726,11 +1775,35 @@ class PdfImporter(BaseImporter):
             if is_format_v1(full_text):
                 flat = [r for page_recs in pages_lines for r in page_recs]
                 questions, v1_meta = parse_format_v1_lines(flat)
-                for q in questions:
+                for p_num_c, pg_recs in enumerate(pages_lines, start=1):
+                    if p_num_c in diagrams_by_page:
+                        attach_captions_to_diagrams(diagrams_by_page[p_num_c], pg_recs)
+                q_bounds = v1_meta.pop("question_bounds", None) or []
+                for idx_q, q in enumerate(questions):
                     pnum = int(q.get("page_number") or 1)
                     if 1 <= pnum <= len(page_images):
                         q["page_image_path"] = page_images[pnum - 1]
                         q["page_thumb_path"] = page_thumbs[pnum - 1]
+                    page_diags = diagrams_by_page.get(pnum, [])
+                    if page_diags and not q.get("image_path"):
+                        b = q_bounds[idx_q] if idx_q < len(q_bounds) else {"y0": 0.0, "y1": 0.0}
+                        qy0, qy1 = float(b.get("y0", 0.0)), float(b.get("y1", 0.0))
+                        next_qy0 = next(
+                            (
+                                float(q_bounds[nxt_idx].get("y0", 0.0))
+                                for nxt_idx in range(idx_q + 1, len(questions))
+                                if int(questions[nxt_idx].get("page_number") or 1) == pnum and nxt_idx < len(q_bounds)
+                            ),
+                            None,
+                        )
+                        _mref, diag_img, diag_figs = self._match_stem_diagrams(
+                            q["number"], q.get("text") or "", qy0, qy1, next_qy0, page_diags,
+                        )
+                        if diag_img:
+                            q["image_path"] = diag_img
+                        if diag_figs:
+                            existing = {fg.get("asset_key") for fg in (q.get("figures") or [])}
+                            q["figures"] = list(q.get("figures") or []) + [fg for fg in diag_figs if fg.get("asset_key") not in existing]
                 coverage, unassigned_blocks = _finalize_coverage_and_unassigned(raw_pages_lines, page_images)
                 v1_entries = v1_meta.get("key_entries") or []
                 alignment = build_alignment_preview(questions, v1_entries, key_embedded_in_pdf=bool(v1_entries))

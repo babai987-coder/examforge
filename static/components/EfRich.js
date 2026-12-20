@@ -246,7 +246,10 @@ const EfRich = (() => {
     const ctype = String(spec.type || "line").toLowerCase();
     if (!allowedTypes.has(ctype)) return null;
 
-    const rawDatasets = Array.isArray(spec.datasets) ? spec.datasets : [];
+    const nestedData = spec.data && typeof spec.data === "object" && !Array.isArray(spec.data) ? spec.data : null;
+    const rawDatasets = Array.isArray(spec.datasets)
+      ? spec.datasets
+      : (Array.isArray(nestedData?.datasets) ? nestedData.datasets : []);
     if (!rawDatasets.length || rawDatasets.length > 16) return null;
 
     let totalPts = 0;
@@ -286,9 +289,10 @@ const EfRich = (() => {
       });
     }
 
-    const labels = Array.isArray(spec.labels)
-      ? spec.labels.slice(0, MAX_CHART_POINTS).map((x) => String(x).slice(0, 60))
-      : [];
+    const rawLabels = Array.isArray(spec.labels)
+      ? spec.labels
+      : (Array.isArray(nestedData?.labels) ? nestedData.labels : []);
+    const labels = rawLabels.slice(0, MAX_CHART_POINTS).map((x) => String(x).slice(0, 60));
 
     const yScaleType = String(spec.yScale || spec.y_scale || spec.scales?.y?.type || "linear").toLowerCase() === "logarithmic"
       ? "logarithmic"
