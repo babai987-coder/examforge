@@ -77,6 +77,7 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
             Attempt.status == "submitted",
             Attempt.is_retry.is_(False),
             Exam.is_demo.is_(False),
+            Exam.deleted_at.is_(None),
         )
     )
     if exam_type in {"1h", "2h", "3h"}:
@@ -301,19 +302,26 @@ def get_dashboard_summary(user_id: int, exam_type: str = "all", user_tz_name: st
 
     in_progress = (
         Attempt.query.join(Exam)
-        .filter(Attempt.user_id == user_id, Attempt.status == "in_progress", Attempt.is_retry.is_(False))
+        .filter(
+            Attempt.user_id == user_id,
+            Attempt.status == "in_progress",
+            Attempt.is_retry.is_(False),
+            Exam.deleted_at.is_(None),
+        )
         .order_by(Attempt.started_at.desc())
         .first()
     )
 
     recent_out = []
-    for a in reversed(attempts[-5:]):
+    for a in reversed(attempts[-50:]):
         c_cnt, w_cnt, tot_cnt = per_att_counts.get(a.id, (0, 0, 0))
         recent_out.append({
             "id": a.id,
             "exam_id": a.exam_id,
             "exam_title": a.exam.title if a.exam else "",
             "exam_type": a.exam.type if a.exam else "1h",
+            "started_at": a.started_at.isoformat() if a.started_at else None,
+            "submitted_at": a.submitted_at.isoformat() if a.submitted_at else None,
             "score": round(float(a.score or 0.0), 2),
             "max_score": round(float(a.max_score or 0.0), 2),
             "correct_count": c_cnt,

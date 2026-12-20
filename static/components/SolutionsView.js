@@ -9,11 +9,28 @@ const SolutionsView = {
         help-tip="Upload an answer key PDF or fill the Manual Key Grid, inspect wrong/skipped items, or save self-review points for written answers."
       >
         <template #actions>
-          <select aria-label="Select submitted test attempt" class="form-select ef-touch-target" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
-            <option v-for="att in attempts" :key="att.id" :value="att.id">
-              {{ att.is_retry ? '[Retry] ' : '' }}{{ att.exam_title }} · {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }} ({{ att.exam_type }})
-            </option>
-          </select>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="solutionsTestSearch" class="visually-hidden">Search submitted tests</label>
+            <input
+              id="solutionsTestSearch"
+              type="search"
+              aria-label="Search submitted tests"
+              class="form-control ef-touch-target"
+              style="width: 185px;"
+              placeholder="Search tests..."
+              v-model="testSearch"
+            />
+            <select id="solutionsSortSelect" aria-label="Sort submitted tests by date" class="form-select ef-touch-target" style="width: auto;" v-model="attemptSort">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+            <select aria-label="Select submitted test attempt" class="form-select ef-touch-target" style="max-width: 340px;" v-model="selectedAttemptId" @change="loadAttempt">
+              <option v-if="sortedAttempts.length === 0" disabled value="">No matching tests</option>
+              <option v-for="att in sortedAttempts" :key="att.id" :value="att.id">
+                {{ att.is_retry ? '[Retry] ' : '' }}{{ att.exam_title }} · {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }} ({{ att.exam_type }}){{ att.started_at ? ' · ' + formatAttemptDate(att.submitted_at || att.started_at) : '' }}
+              </option>
+            </select>
+          </div>
         </template>
       </ef-page-header>
 
@@ -74,17 +91,38 @@ const SolutionsView = {
                 <i class="bi bi-file-earmark-text me-1"></i>Upload Solutions PDF
                 <input type="file" accept=".pdf" class="d-none" @change="uploadSolutionsPdf" />
               </label>
+              <button
+                v-if="detail.exam?.id"
+                id="solutionsDeleteExamBtn"
+                type="button"
+                class="btn btn-outline-danger btn-sm"
+                title="Remove this test from your library, solutions & errors"
+                @click="removeCurrentExam"
+              >
+                <i class="bi bi-trash3 me-1" aria-hidden="true"></i>Remove Test
+              </button>
             </div>
           </div>
         </div>
 
-        <!-- Filters -->
-        <div class="mb-3">
+        <!-- Filters & Question / Answer Key Search -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <ef-segmented
             :options="['All', 'Wrong', 'Skipped', 'Correct', 'Marked', 'Needs Review'].map((f) => ({ id: f, label: f }))"
             v-model="filter"
             aria-label="Filter solutions by result"
           />
+          <div style="min-width: 220px; flex: 1 1 240px; max-width: 340px;">
+            <label for="solutionsQuestionSearch" class="visually-hidden">Search questions, answer keys, or explanations</label>
+            <input
+              id="solutionsQuestionSearch"
+              type="search"
+              aria-label="Search questions, answer keys, or explanations"
+              class="form-control ef-touch-target"
+              placeholder="Search questions, keys, or notes..."
+              v-model="questionSearch"
+            />
+          </div>
         </div>
 
         <!-- Question Cards -->
@@ -476,6 +514,9 @@ const SolutionsView = {
     const selectedAttemptId = ref(null);
     const detail = ref(null);
     const filter = ref("All");
+    const testSearch = ref("");
+    const attemptSort = ref("newest");
+    const questionSearch = ref("");
     const manualKeyOpen = ref(false);
     const manualGrid = reactive({});
     const alignModalOpen = ref(false);
@@ -535,15 +576,47 @@ const SolutionsView = {
       return rows;
     });
 
+    const sortedAttempts = computed(() => {
+      const q = testSearch.value.trim().toLowerCase();
+      const base = q
+        ? attempts.value.filter((a) => `${a.exam_title || ""} ${a.exam_type || ""} ${formatAttemptDate(a.submitted_at || a.started_at)}`.toLowerCase().includes(q))
+        : attempts.value;
+      const dir = attemptSort.value === "oldest" ? 1 : -1;
+      return [...base].sort((a, b) => {
+        const ta = Date.parse(a.submitted_at || a.started_at || "") || 0;
+        const tb = Date.parse(b.submitted_at || b.started_at || "") || 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+      });
+    });
+
+    function formatAttemptDate(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (Number.isNaN(dt.getTime())) return "";
+      try {
+        return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(dt);
+      } catch (_) {
+        return isoStr.slice(0, 10);
+      }
+    }
+
     const filteredQuestions = computed(() => {
       if (!detail.value) return [];
+      const qSearch = questionSearch.value.trim().toLowerCase();
       return detail.value.questions.filter((q) => {
         const r = q.response || {};
-        if (filter.value === "Needs Review") return WRITTEN_QTYPES.has(q.question_type) && r.review_status === "pending";
-        if (filter.value === "Wrong") return r.chosen_option && r.is_correct === false;
-        if (filter.value === "Skipped") return !r.chosen_option && !r.answer_text;
-        if (filter.value === "Correct") return r.is_correct === true;
-        if (filter.value === "Marked") return !!r.marked;
+        if (filter.value === "Needs Review" && !(WRITTEN_QTYPES.has(q.question_type) && r.review_status === "pending")) return false;
+        else if (filter.value === "Wrong" && !(r.chosen_option && r.is_correct === false)) return false;
+        else if (filter.value === "Skipped" && !(!r.chosen_option && !r.answer_text)) return false;
+        else if (filter.value === "Correct" && r.is_correct !== true) return false;
+        else if (filter.value === "Marked" && !r.marked) return false;
+        if (qSearch) {
+          const optsStr = q.options ? Object.values(q.options).join(" ") : "";
+          const accStr = Array.isArray(q.accepted_answers) ? JSON.stringify(q.accepted_answers) : "";
+          const hay = `${q.number} ${q.subject || ""} ${q.topic || ""} ${q.text || ""} ${optsStr} ${q.correct_option || ""} ${accStr} ${q.explanation || ""} ${q.model_answer || ""} ${q.note || ""}`.toLowerCase();
+          if (!hay.includes(qSearch)) return false;
+        }
         return true;
       });
     });
@@ -565,10 +638,36 @@ const SolutionsView = {
       const qAttempt = parseInt(route.query.attempt, 10);
       if (qAttempt && attempts.value.some((a) => a.id === qAttempt)) {
         selectedAttemptId.value = qAttempt;
-      } else if (attempts.value.length > 0) {
-        selectedAttemptId.value = attempts.value[0].id;
+      } else if (sortedAttempts.value.length > 0) {
+        selectedAttemptId.value = sortedAttempts.value[0].id;
+      } else {
+        selectedAttemptId.value = null;
+        detail.value = null;
       }
       if (selectedAttemptId.value) await loadAttempt();
+    }
+
+    async function removeCurrentExam() {
+      const exId = detail.value?.exam?.id;
+      const exTitle = detail.value?.exam?.title || "test";
+      if (!exId) return;
+      try {
+        await api.del(`/api/exams/${exId}`);
+        if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+          await localDb.clearSwrCache(store.user.id);
+        }
+        detail.value = null;
+        store.toast(`Removed "${exTitle}" everywhere.`, "info", async () => {
+          await api.post(`/api/exams/${exId}/restore`, {});
+          if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+            await localDb.clearSwrCache(store.user.id);
+          }
+          await loadAttempts();
+        });
+        await loadAttempts();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
     }
 
     async function loadAttempt() {
@@ -928,6 +1027,12 @@ const SolutionsView = {
 
     return {
       attempts,
+      sortedAttempts,
+      formatAttemptDate,
+      testSearch,
+      attemptSort,
+      questionSearch,
+      removeCurrentExam,
       selectedAttemptId,
       detail,
       filter,

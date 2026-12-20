@@ -154,10 +154,13 @@ def list_attempts():
     finalize_expired_attempts(current_user.id)
     page = max(1, request.args.get("page", 1, type=int))
     per_page = min(100, max(1, request.args.get("per_page", 50, type=int)))
+    sort_dir = (request.args.get("sort") or "newest").strip().lower()
+    order_cols = (Attempt.started_at.asc(), Attempt.id.asc()) if sort_dir == "oldest" else (Attempt.started_at.desc(), Attempt.id.desc())
     pag = (
-        Attempt.query.options(joinedload(Attempt.exam))
-        .filter_by(user_id=current_user.id)
-        .order_by(Attempt.started_at.desc())
+        Attempt.query.join(Exam, Attempt.exam_id == Exam.id)
+        .options(joinedload(Attempt.exam))
+        .filter(Attempt.user_id == current_user.id, Exam.deleted_at.is_(None))
+        .order_by(*order_cols)
         .paginate(page=page, per_page=per_page, error_out=False)
     )
     att_ids = [a.id for a in pag.items]
@@ -257,7 +260,7 @@ def get_attempt(attempt_id: int):
         .filter_by(id=attempt_id, user_id=current_user.id)
         .first()
     )
-    if not attempt:
+    if not attempt or not attempt.exam or attempt.exam.deleted_at is not None:
         return jsonify({"error": "Attempt not found."}), 404
     exam = attempt.exam
     include_answer = attempt.status == "submitted"
@@ -344,7 +347,7 @@ def get_attempt(attempt_id: int):
 @login_required
 def autosave_attempt(attempt_id: int):
     attempt = Attempt.query.filter_by(id=attempt_id, user_id=current_user.id).first()
-    if not attempt:
+    if not attempt or not attempt.exam or attempt.exam.deleted_at is not None:
         return jsonify({"error": "Attempt not found."}), 404
     if attempt.status == "submitted":
         return jsonify({"expired": True, "attempt": attempt.to_dict()})
@@ -393,7 +396,7 @@ def autosave_attempt(attempt_id: int):
 @login_required
 def submit_attempt(attempt_id: int):
     attempt = Attempt.query.filter_by(id=attempt_id, user_id=current_user.id).first()
-    if not attempt:
+    if not attempt or not attempt.exam or attempt.exam.deleted_at is not None:
         return jsonify({"error": "Attempt not found."}), 404
     if attempt.status == "submitted":
         return jsonify({
@@ -468,7 +471,7 @@ def submit_attempt(attempt_id: int):
 def self_review_response(attempt_id: int, response_id: int):
     """Score a short_answer/long_answer response using rubric checkboxes (plus keyword hints)."""
     attempt = Attempt.query.filter_by(id=attempt_id, user_id=current_user.id).first()
-    if not attempt:
+    if not attempt or not attempt.exam or attempt.exam.deleted_at is not None:
         return jsonify({"error": "Attempt not found."}), 404
     if attempt.status != "submitted":
         return jsonify({"error": "Self-review is only available after submitting the test."}), 400
@@ -536,7 +539,7 @@ def self_review_response(attempt_id: int, response_id: int):
 @login_required
 def override_response_grade(attempt_id: int, response_id: int):
     attempt = Attempt.query.filter_by(id=attempt_id, user_id=current_user.id).first()
-    if not attempt:
+    if not attempt or not attempt.exam or attempt.exam.deleted_at is not None:
         return jsonify({"error": "Attempt not found."}), 404
     if attempt.status != "submitted":
         return jsonify({"error": "Only submitted attempts can have response grades overridden."}), 400

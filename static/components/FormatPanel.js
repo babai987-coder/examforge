@@ -34,8 +34,13 @@ const FormatPanel = (() => {
     },
     {
       id: "chart",
-      label: "Chart Spec",
-      code: "```chart\n{\"type\":\"line\",\"title\":\"Loss Curve\",\"xLabel\":\"Epoch\",\"yLabel\":\"Loss\",\"labels\":[\"1\",\"2\",\"3\"],\"datasets\":[{\"label\":\"Train\",\"data\":[1.1,0.45,0.18]}]}\n```\n\n",
+      label: "Bar / Line Chart",
+      code: "```chart\n{\"type\":\"bar\",\"title\":\"Quarterly Sales\",\"xLabel\":\"Quarter\",\"yLabel\":\"Units (hundreds)\",\"labels\":[\"Q1\",\"Q2\",\"Q3\",\"Q4\"],\"datasets\":[{\"label\":\"Store A\",\"data\":[40,55,60,45]},{\"label\":\"Store B\",\"data\":[35,50,45,70]}]}\n```\n\n",
+    },
+    {
+      id: "di_pie",
+      label: "DI Table + Pie Chart",
+      code: ":::group 1-2 title=\"DI: Chocolate Distribution (Pie Chart)\"\nA pie chart shows how 350 chocolates are shared among five people.\n\n| Person | Share | Count |\n| :--- | :---: | :---: |\n| Ravi | 30% | 105 |\n| Ramesh | 25% | 87.5 |\n| Praful | 20% | 70 |\n| Vamshi | 15% | 52.5 |\n| Srujay | 10% | 35 |\n\n```chart\n{\"type\":\"pie\",\"title\":\"Chocolate Distribution (%)\",\"labels\":[\"Ravi\",\"Ramesh\",\"Praful\",\"Vamshi\",\"Srujay\"],\"datasets\":[{\"label\":\"Share (%)\",\"data\":[30,25,20,15,10]}]}\n```\n:::\nQ1. [Type: MCQ] [Subject: Data Interpretation] How many chocolates did Ramesh receive?\nA) 105\nB) 87.5\nC) 70\nD) 52.5\n\nS1. Answer: B. 25% of 350 = 87.5.\n\n",
     },
     {
       id: "confusion",
@@ -54,8 +59,13 @@ const FormatPanel = (() => {
     },
     {
       id: "group",
-      label: "Shared Group",
-      code: ":::group g_pass1 Passage Title\nShared context paragraph or dataset table for multiple questions.\n:::\nQ5. First grouped question referencing the table above. {group=g_pass1}\nA) Option A\nB) Option B\nC) Option C\nD) Option D\n\nS5. Answer: A\n\n",
+      label: "Verbal Passage Group",
+      code: ":::group 1-2 title=\"Verbal Passage: Key Theme\"\nWrite or paste the shared reading comprehension passage or Decision Making caselet here.\n:::\nQ1. [Type: Passage] [Subject: Verbal Ability] What is the main idea of the passage?\nA) First option\nB) Second option\nC) Third option\nD) Fourth option\n\nS1. Answer: A. Explain clearly.\n\n",
+    },
+    {
+      id: "dm_group",
+      label: "DM Caselet Group",
+      code: ":::group 1-2 title=\"DM Caselet: Policy Choice\"\nDescribe the business or ethical dilemma shared across Q1–Q2 here.\n:::\nQ1. [Type: Passage] [Subject: Decision Making] Which action best balances stakeholder impact?\nA) Action A\nB) Action B\nC) Action C\nD) Action D\n\nS1. Answer: A.\n\n",
     },
   ];
 
@@ -64,7 +74,7 @@ const FormatPanel = (() => {
     props: {
       markdownText: { type: String, default: "" },
     },
-    emits: ["insert-snippet", "load-sample", "jump-line", "open-screenshot"],
+    emits: ["insert-snippet", "load-sample", "jump-line", "open-screenshot", "tidy-markdown"],
     template: `
       <aside class="card ef-card border shadow-sm" aria-label="Format V1.2 Assistant">
         <div class="card-header py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-body-tertiary">
@@ -93,12 +103,15 @@ const FormatPanel = (() => {
                 </thead>
                 <tbody>
                   <tr><th scope="row">Topics</th><td><code>## Subject</code>, <code>### Topic</code>, <code>#### Subtopic</code></td></tr>
+                  <tr><th scope="row">Shared Groups</th><td><code>:::group 1-3 title="DI / Verbal / DM Title"</code> ... <code>:::</code> (binds Q1–Q3; or <code>Passage (Q. 1-3):</code>)</td></tr>
+                  <tr><th scope="row">DI Charts</th><td>Fenced <code>chart</code> JSON (<code>pie</code>, <code>bar</code>, <code>line</code>, <code>scatter</code>; top-level or <code>data:{labels,datasets}</code>)</td></tr>
                   <tr><th scope="row">Metadata</th><td><code>{type=msq marks=4 negative=1 tags="cnn,dl" year=2025}</code></td></tr>
                   <tr><th scope="row">STEM TITA</th><td><code>{answer_kind=tuple|set|matrix}</code>, <code>0.693 [SigFigs: 3]</code></td></tr>
                   <tr><th scope="row">Written</th><td><code>{type=short_answer|long_answer word_min=40 word_max=200}</code></td></tr>
                   <tr><th scope="row">Rubric</th><td><code>Model answer:</code> followed by <code>Rubric:</code> bullets with <code>(2 marks) [keywords: ...]</code></td></tr>
                   <tr><th scope="row">Math</th><td>Inline <code>$x^2$</code> (Pandoc space rule keeps ₹5 and $10 safe), display <code>$$...$$</code></td></tr>
                   <tr><th scope="row">Widgets</th><td>Fenced <code>python</code>, <code>chart</code>, <code>confusion</code>, <code>graph</code>, <code>mermaid</code>, <code>svg</code></td></tr>
+                  <tr><th scope="row">Safe Rules</th><td>Number <code>Q1.</code>..<code>QN.</code>; keep quarters <code>Q1:..Q4:</code> inline/in tables; omit <code>---</code> directly after options</td></tr>
                   <tr><th scope="row">Figures</th><td><code>![alt text](fig:KEY "Caption")</code> (zip bundle, paste Ctrl+V, or <strong>+ Screenshot</strong>)</td></tr>
                   <tr><th scope="row">Underlines &amp; Blanks</th><td><code>&lt;u&gt;word&lt;/u&gt;</code>, <code>__word__</code> or <code>++word++</code>; blanks <code>____</code></td></tr>
                 </tbody>
@@ -132,11 +145,14 @@ const FormatPanel = (() => {
                 <i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copy V1.2 AI Prompt
               </button>
               <a class="btn btn-outline-secondary btn-sm" href="/api/import/generator-prompt-v1-2" target="_blank" rel="noopener">
-                <i class="bi bi-download me-1" aria-hidden="true"></i>Download .txt
+                <i class="bi bi-download me-1" aria-hidden="true"></i>Download V1.2 .txt
               </a>
+              <button type="button" class="btn btn-outline-secondary btn-sm" @click="$emit('tidy-markdown')" :disabled="!markdownText.trim()">
+                <i class="bi bi-magic me-1" aria-hidden="true"></i>Tidy Paste
+              </button>
               <span v-if="copiedMsg" class="small text-success align-self-center">{{ copiedMsg }}</span>
             </div>
-            <p class="small text-muted mb-2">Paste this prompt into an LLM to turn STEM notes or PDFs into valid Format V1.2 Markdown.</p>
+            <p class="small text-muted mb-2">Paste this prompt into an LLM so Verbal passages, DM caselets, DI tables/charts, and answer keys match ExamForge's parser directly.</p>
             <pre class="p-2 rounded border bg-body-tertiary small ef-mono mb-0" tabindex="0" style="max-height: 300px; overflow: auto; white-space: pre-wrap;">{{ promptText || 'Loading prompt...' }}</pre>
           </div>
 

@@ -35,15 +35,15 @@ You can also override per question with `[Topic: Deep Learning / CNN / Pooling]`
 
 ## 3. Shared Context Groups (`:::group ... :::`)
 
-Share a passage, dataset table, architecture description, or figure across consecutive questions without duplicating text:
+Share a Verbal Reading Comprehension passage, Decision Making caselet, Data Interpretation dataset/table/chart, architecture description, or figure across consecutive questions without duplicating text:
 
 ```markdown
-:::group title="Residual Block Passage (Q10-Q12)"
+:::group 10-12 title="Residual Block Passage (Q10-Q12)"
 Consider $y = \mathcal{F}(x, \{W_i\}) + x$ where $x \in \mathbb{R}^{32 \times 64 \times 28 \times 28}$.
 :::
 ```
 
-Classic `Passage (Q. 10-12):` syntax is also supported and stored cleanly as a shared group.
+Specify the question range `<start>-<end>` right after `:::group` (e.g. `:::group 1-3 title="DI: Sales Share"`), and place GFM tables or ```` ```chart ```` blocks cleanly inside the group fence. Classic `Passage (Q. 10-12):` syntax is also supported and stored cleanly as a shared group.
 
 ---
 
@@ -76,7 +76,7 @@ Rubric:
 - **Math (Pandoc dollar rule):** `$x^2$` inline, `$$...$$` display (`₹5 and $10` renders literally as currency).
 - **Code blocks:** ```` ```python ```` (supported: `python`, `javascript`, `typescript`, `java`, `c`, `cpp`, `sql`, `bash`, `json`, `yaml`, `r`, `matlab`, `latex`). Lines inside code fences never split questions.
 - **GFM tables & Confusion Matrix:** standard `| col |` tables or ```` ```confusion ```` JSON (`{"labels":["Pos","Neg"],"matrix":[[45,5],[3,47]]}`).
-- **Charts (```` ```chart ````):** schema-validated Chart.js JSON (`line`, `bar`, `scatter`, `pie`, max 2,000 points, optional `yScale: "logarithmic"`).
+- **Charts (```` ```chart ````):** schema-validated Chart.js JSON (`line`, `bar`, `scatter`, `pie`, max 2,000 points, optional `xLabel`, `yLabel`, and `yScale: "logarithmic"`). Accepts both flat `{"type":"pie","labels":[...],"datasets":[...]}` and standard nested `{"type":"pie","data":{"labels":[...],"datasets":[...]}}`. Any `QuestionGroup` mentioning `pie chart` alongside a 2+ column `%` Markdown table is also auto-enriched with an interactive pie chart on repair/backfill.
 - **Diagrams:** ```` ```mermaid ```` (`flowchart`, `sequence`, `class`, `state`), ```` ```graph ```` (`{directed, layout: "circular"|"force"|"layers", nodes, edges}`), and sanitized ```` ```svg ````.
 - **Local/ZIP Figures:** `![Clear alt text](images/plot.png "Optional caption")` or `fig:KEY`. Always provide descriptive alt text.
 

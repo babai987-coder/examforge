@@ -365,13 +365,33 @@ const DashboardView = {
           </div>
           <div class="col-lg-7">
             <div class="ef-card h-100">
-              <h2 class="h6 mb-3">Recent Attempts</h2>
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h2 class="h6 mb-0">Recent Attempts</h2>
+                <div class="d-flex flex-wrap align-items-center gap-2" v-if="(summary.recent_attempts || []).length > 0">
+                  <label for="dashRecentSearch" class="visually-hidden">Search taken tests</label>
+                  <input
+                    id="dashRecentSearch"
+                    type="search"
+                    aria-label="Search taken tests"
+                    class="form-control form-control-sm ef-touch-target"
+                    style="width: 170px;"
+                    placeholder="Search tests..."
+                    v-model="recentSearch"
+                  />
+                  <select id="dashRecentSort" aria-label="Sort recent tests by date" class="form-select form-select-sm ef-touch-target" style="width: auto;" v-model="recentSort">
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                  </select>
+                </div>
+              </div>
               <div v-if="summary.recent_attempts.length === 0" class="text-muted small">No attempts recorded yet.</div>
+              <div v-else-if="filteredRecentAttempts.length === 0" class="text-muted small">No taken tests match "{{ recentSearch }}".</div>
               <div v-else class="table-responsive">
                 <table class="table table-sm align-middle mb-0">
                   <thead>
                     <tr>
                       <th scope="col">Test</th>
+                      <th scope="col">Date</th>
                       <th scope="col">Type</th>
                       <th scope="col">Score</th>
                       <th scope="col">Correct / Wrong</th>
@@ -379,8 +399,9 @@ const DashboardView = {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="att in summary.recent_attempts" :key="att.id">
+                    <tr v-for="att in filteredRecentAttempts" :key="att.id">
                       <td class="fw-medium">{{ att.exam_title }}</td>
+                      <td class="small text-muted">{{ formatRecentDate(att.submitted_at || att.started_at) || '—' }}</td>
                       <td><span class="badge ef-badge-accent">{{ att.exam_type }}</span></td>
                       <td class="ef-mono">{{ att.score }} / {{ att.max_score }}</td>
                       <td class="small">
@@ -388,9 +409,21 @@ const DashboardView = {
                         <span class="text-danger">{{ att.wrong_count }}✗</span>
                       </td>
                       <td class="text-end">
-                        <button class="btn btn-sm btn-outline-primary" @click="openDeepAnalysis(att.id)">
-                          Deep Analysis
-                        </button>
+                        <div class="d-inline-flex gap-1 align-items-center">
+                          <button class="btn btn-sm btn-outline-primary" @click="openDeepAnalysis(att.id)">
+                            Deep Analysis
+                          </button>
+                          <button
+                            v-if="att.exam_id"
+                            type="button"
+                            class="btn btn-sm btn-outline-danger dash-remove-exam-btn"
+                            :aria-label="'Remove test ' + att.exam_title"
+                            title="Remove test everywhere"
+                            @click="deleteDashboardExam(att.exam_id, att.exam_title)"
+                          >
+                            <i class="bi bi-trash3" aria-hidden="true"></i>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   </tbody>
@@ -572,6 +605,55 @@ const DashboardView = {
     const extendedModalDate = ref("");
     const weakestFirst = ref(false);
     const expandedTopics = reactive({});
+    const recentSearch = ref("");
+    const recentSort = ref("newest");
+
+    function formatRecentDate(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (Number.isNaN(dt.getTime())) return "";
+      try {
+        return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(dt);
+      } catch (_) {
+        return isoStr.slice(0, 10);
+      }
+    }
+
+    const filteredRecentAttempts = computed(() => {
+      const list = Array.isArray(summary.value?.recent_attempts) ? [...summary.value.recent_attempts] : [];
+      const q = recentSearch.value.trim().toLowerCase();
+      const matched = q
+        ? list.filter((att) => `${att.exam_title || ""} ${att.exam_type || ""} ${formatRecentDate(att.submitted_at || att.started_at)}`.toLowerCase().includes(q))
+        : list;
+      const dir = recentSort.value === "oldest" ? 1 : -1;
+      matched.sort((a, b) => {
+        const ta = Date.parse(a.submitted_at || a.started_at || "") || 0;
+        const tb = Date.parse(b.submitted_at || b.started_at || "") || 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+      });
+      return q ? matched : matched.slice(0, 8);
+    });
+
+    async function deleteDashboardExam(examId, examTitle) {
+      if (!examId) return;
+      try {
+        await api.del(`/api/exams/${examId}`);
+        if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+          await localDb.clearSwrCache(store.user.id);
+        }
+        store.toast(`Removed "${examTitle || "test"}" from your library, solutions & errors.`, "info", async () => {
+          await api.post(`/api/exams/${examId}/restore`, {});
+          if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+            await localDb.clearSwrCache(store.user.id);
+          }
+          await load();
+        });
+        await load();
+      } catch (err) {
+        store.toast(err.message, "error");
+      }
+    }
 
     const checklistSteps = computed(() => {
       const hero = summary.value?.hero || {};
@@ -963,6 +1045,11 @@ const DashboardView = {
       formatDuration,
       formatTime,
       weakestFirst,
+      recentSearch,
+      recentSort,
+      formatRecentDate,
+      filteredRecentAttempts,
+      deleteDashboardExam,
       expandedTopics,
       visibleTopicNodes,
       toggleTopicBranch,

@@ -414,7 +414,166 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
             assert page.locator("[data-testid='review-shared-context'] table").is_visible()
             _assert_zero_axe(axe, page, "TakeTest Review Shared Context")
 
+            # 5. FormatPanel DI/Verbal/DM snippets, Tidy Paste & date-wise exam sort
+            page.get_by_role("button", name="Cancel").first.click()
+            # Ensure older + newer exams appear sorted date-wise and switch newest <-> oldest
+            with app.app_context():
+                u = User.query.filter_by(username="va_dm_di_student").first()
+                ex_old = Exam(
+                    user_id=u.id, title="Older Archive Test", type="1h", duration_min=60,
+                    created_at=datetime.now(timezone.utc) - timedelta(days=5),
+                )
+                db.session.add(ex_old)
+                db.session.flush()
+                db.session.add(Question(exam_id=ex_old.id, number=1, question_type="single_correct", text="Old Q?", options_json='{"A":"1","B":"2"}', correct_option="A"))
+                db.session.commit()
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("#examSortSelect", timeout=10000)
+            titles_newest = page.locator("h3.h5").all_text_contents()
+            assert titles_newest[0] == "VA DM DI Combined" and "Older Archive Test" in titles_newest
+            page.select_option("#examSortSelect", "oldest")
+            page.wait_for_timeout(300)
+            titles_oldest = page.locator("h3.h5").all_text_contents()
+            assert titles_oldest[0] == "Older Archive Test"
+
+            # Search tests on Take Test
+            page.fill("#examSearchInput", "Older Archive")
+            page.wait_for_timeout(150)
+            assert page.locator("h3.h5").all_text_contents() == ["Older Archive Test"]
+            page.fill("#examSearchInput", "")
+
+            # Paste outer-fenced LLM output with DI pie chart + stray --- divider, run Tidy Paste, then Parse & check Chart.js renders!
+            if page.locator("button:has-text('Paste Markdown')").is_visible(timeout=1500):
+                page.locator("button:has-text('Paste Markdown')").click()
+            raw_llm_paste = (
+                "```markdown\n"
+                "FORMAT: V1.2\n"
+                "EXAM TITLE: Tidy Paste DI Test\n"
+                "EXAM TYPE: 1h\n\n"
+                "::: group 1-1 title=\"DI: Tidy Chart Set\"\n"
+                "| Segment | Share |\n| --- | --- |\n| Alpha | 60% |\n| Beta | 40% |\n\n"
+                "```chart\n"
+                '{"type":"pie","title":"Segments","labels":["Alpha","Beta"],"datasets":[{"label":"Share","data":[60,40]}]}\n'
+                "```\n"
+                ":::\n"
+                "Q1. [Type: Passage] What is Alpha's share?\n"
+                "A) 60%\n"
+                "B) 40%\n"
+                "---\n\n"
+                "S1. Answer: A. Directly from table.\n"
+                "```\n"
+            )
+            page.fill("#markdownQuestions", raw_llm_paste)
+            page.click("#tidyMarkdownBtn")
+            tidied_val = page.input_value("#markdownQuestions")
+            assert not tidied_val.startswith("```markdown")
+            assert ":::group 1-1" in tidied_val
+            assert "\n---\n" not in tidied_val
+            page.get_by_role("button", name="Parse Markdown").click()
+            if page.locator("button:has-text('Keep all as-is & review')").is_visible(timeout=2000):
+                page.locator("button:has-text('Keep all as-is & review')").click()
+            page.wait_for_selector("[data-testid='review-shared-context'] canvas.ef-chart-canvas", timeout=10000)
+            _assert_zero_axe(axe, page, "TakeTest Tidy Paste DI Chart Review")
+            page.get_by_role("button", name="Cancel").first.click()
+
+            # 6. Dashboard recent attempts search/sort & Solutions/Error search + Remove Test everywhere
+            page.goto(f"{base_url}/#/", wait_until="networkidle")
+            page.wait_for_selector("#dashRecentSearch", timeout=10000)
+            page.fill("#dashRecentSearch", "VA DM DI")
+            page.wait_for_timeout(150)
+            assert page.get_by_text("VA DM DI Combined").first.is_visible()
+            _assert_zero_axe(axe, page, "Dashboard Recent Search & Sort")
+
+            page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.wait_for_selector("#solutionsQuestionSearch", timeout=10000)
+            page.fill("#solutionsQuestionSearch", "Plasticity supports transfer")
+            page.wait_for_timeout(150)
+            assert page.get_by_text("PASSAGE_VA_UNIQUE").is_visible()
+            page.fill("#solutionsQuestionSearch", "")
+            page.click("#solutionsDeleteExamBtn")
+            page.wait_for_selector("text=No submitted attempts yet", timeout=10000)
+            _assert_zero_axe(axe, page, "Solutions After Exam Removal")
+
+            # Verify Error Analysis & Dashboard also cleared the removed test automatically
+            page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("text=No mistakes found", timeout=10000)
+            page.goto(f"{base_url}/#/", wait_until="networkidle")
+            page.wait_for_selector("text=No attempts recorded yet", timeout=10000)
+
             ctx.close()
             browser.close()
     finally:
         server.shutdown()
+
+
+def test_exams_date_sort_api_and_updated_prompts_and_samples(client, app):
+    """GET /api/exams?sort=newest|oldest orders strictly by date, and AI prompts/samples teach parser-exact DI/group rules."""
+    with app.app_context():
+        u = User.query.order_by(User.id).first()
+        ex_old = Exam(user_id=u.id, title="Jan Test", type="1h", duration_min=60, created_at=datetime.now(timezone.utc) - timedelta(days=10))
+        ex_new = Exam(user_id=u.id, title="Dec Test", type="1h", duration_min=60, created_at=datetime.now(timezone.utc))
+        db.session.add_all([ex_old, ex_new])
+        db.session.commit()
+
+    r_newest = client.get("/api/exams?type=1h&sort=newest")
+    assert r_newest.status_code == 200
+    titles_new = [e["title"] for e in r_newest.get_json()["exams"]]
+    assert titles_new.index("Dec Test") < titles_new.index("Jan Test")
+
+    r_oldest = client.get("/api/exams?type=1h&sort=oldest")
+    assert r_oldest.status_code == 200
+    titles_old = [e["title"] for e in r_oldest.get_json()["exams"]]
+    assert titles_old.index("Jan Test") < titles_old.index("Dec Test")
+
+    pr12 = client.get("/api/import/generator-prompt-v1-2").data.decode("utf-8")
+    assert ":::group 1-3" in pr12
+    assert "```chart" in pr12
+    assert "Q4: 80." in pr12
+
+    pr11 = client.get("/api/import/generator-prompt").data.decode("utf-8")
+    assert "Passage (Q. a-b):" in pr11
+    assert ":::group a-b" in pr11
+
+    samples = client.get("/api/import/samples").get_json()["samples"]
+    assert any(s["id"] == "di_va_dm_mini" and "```chart" in s["markdown"] for s in samples)
+
+
+def test_delete_exam_hides_from_attempts_errors_analytics_and_retry(client, app):
+    """Deleting a test hides it across /api/exams, /api/attempts, /api/errors, /api/analytics/summary, and /api/errors/retry; restore brings it back."""
+    with app.app_context():
+        u = User.query.order_by(User.id).first()
+        ex = Exam(user_id=u.id, title="Delete Cascade Verification Test", type="1h", duration_min=60)
+        db.session.add(ex)
+        db.session.flush()
+        q1 = Question(
+            exam_id=ex.id, number=1, question_type="single_correct", subject="Quant",
+            topic="Arithmetic", text="2+2=?", options_json='{"A":"3","B":"4"}', correct_option="B",
+        )
+        db.session.add(q1)
+        db.session.flush()
+        now = datetime.now(timezone.utc)
+        att = Attempt(
+            user_id=u.id, exam_id=ex.id, started_at=now - timedelta(minutes=5),
+            submitted_at=now, status="submitted", score=0.0, max_score=4.0,
+        )
+        db.session.add(att)
+        db.session.flush()
+        db.session.add(Response(user_id=u.id, attempt_id=att.id, question_id=q1.id, chosen_option="A", status="answered", is_correct=False))
+        db.session.add(ErrorEntry(user_id=u.id, question_id=q1.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", status="Unresolved"))
+        db.session.commit()
+        ex_id, att_id = ex.id, att.id
+
+    assert client.delete(f"/api/exams/{ex_id}").status_code == 200
+    assert ex_id not in [e["id"] for e in client.get("/api/exams?type=1h").get_json()["exams"]]
+    assert att_id not in [a["id"] for a in client.get("/api/attempts").get_json()["attempts"]]
+    assert client.get(f"/api/attempts/{att_id}").status_code == 404
+    assert ex_id not in [err["exam_id"] for err in client.get("/api/errors").get_json()["errors"]]
+    assert ex_id not in [ra["exam_id"] for ra in client.get("/api/analytics/summary?type=all").get_json()["recent_attempts"]]
+    assert client.post("/api/errors/retry", json={"exam_type": "all"}).status_code == 400
+
+    assert client.post(f"/api/exams/{ex_id}/restore").status_code == 200
+    assert att_id in [a["id"] for a in client.get("/api/attempts").get_json()["attempts"]]
+    assert client.get(f"/api/attempts/{att_id}").status_code == 200
+    assert ex_id in [err["exam_id"] for err in client.get("/api/errors").get_json()["errors"]]
+
+

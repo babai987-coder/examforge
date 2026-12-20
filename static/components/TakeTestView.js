@@ -833,6 +833,9 @@ const TakeTestView = {
                   <button type="button" id="mdAddScreenshotBtn" class="btn btn-outline-primary btn-sm py-0 px-2" @click="openScreenshotModal(null)" title="Paste, upload, or crop a screenshot into Markdown">
                     <i class="bi bi-image me-1" aria-hidden="true"></i>+ Screenshot
                   </button>
+                  <button type="button" id="tidyMarkdownBtn" class="btn btn-outline-secondary btn-sm py-0 px-2" @click="tidyMarkdownInput" :disabled="!markdownText.trim()" title="Clean LLM fences, spacing, group tags, and option dividers to match the ExamForge parser">
+                    <i class="bi bi-magic me-1" aria-hidden="true"></i>Tidy Paste
+                  </button>
                   <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 d-xl-none" @click="formatPanelOpen = !formatPanelOpen" :aria-expanded="formatPanelOpen ? 'true' : 'false'">
                     <i class="bi bi-stars me-1" aria-hidden="true"></i>{{ formatPanelOpen ? 'Hide guide' : 'Format studio' }}
                   </button>
@@ -857,6 +860,7 @@ const TakeTestView = {
                 @load-sample="loadMdSample"
                 @jump-line="jumpToMdLine"
                 @open-screenshot="openScreenshotModal(null)"
+                @tidy-markdown="tidyMarkdownInput"
               />
             </div>
           </div>
@@ -900,13 +904,27 @@ const TakeTestView = {
       </div>
 
       <!-- Test Library -->
-      <div class="d-flex justify-content-between align-items-center mb-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h2 class="h5 mb-0">{{ activeTypeLabel }} Test Library</h2>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <label for="examSearchInput" class="visually-hidden">Search tests</label>
+          <input
+            id="examSearchInput"
+            type="search"
+            aria-label="Search tests"
+            class="form-control form-control-sm ef-touch-target"
+            style="width: 200px;"
+            placeholder="Search tests..."
+            v-model="examSearch"
+          />
+          <select id="examSortSelect" aria-label="Sort tests by date" class="form-select form-select-sm ef-touch-target" style="width: auto;" v-model="examSort" @change="loadExams">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
           <button v-if="trashCount > 0" class="btn btn-sm btn-outline-danger" @click="emptyTrash">
             <i class="bi bi-trash3 me-1"></i>Empty Trash ({{ trashCount }})
           </button>
-          <span class="text-muted small">{{ exams.length }} test{{ exams.length === 1 ? '' : 's' }}</span>
+          <span class="text-muted small">{{ sortedExams.length }} test{{ sortedExams.length === 1 ? '' : 's' }}</span>
         </div>
       </div>
 
@@ -924,8 +942,12 @@ const TakeTestView = {
         />
       </div>
 
+      <div v-else-if="sortedExams.length === 0" class="ef-card">
+        <p class="small text-muted mb-0">No {{ activeTypeLabel }} tests match "{{ examSearch }}".</p>
+      </div>
+
       <div v-else class="row g-3">
-        <div class="col-md-6 col-xl-4" v-for="exam in exams" :key="exam.id">
+        <div class="col-md-6 col-xl-4" v-for="exam in sortedExams" :key="exam.id">
           <div class="ef-card h-100 d-flex flex-column justify-content-between">
             <div>
               <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
@@ -933,6 +955,7 @@ const TakeTestView = {
                 <span class="badge ef-badge-accent">{{ exam.type }}</span>
               </div>
               <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
+                <span v-if="exam.created_at"><i class="bi bi-calendar3 me-1" aria-hidden="true"></i>{{ formatExamDate(exam.created_at) }}</span>
                 <span><i class="bi bi-list-ol me-1"></i>{{ exam.question_count }} Qs</span>
                 <span><i class="bi bi-clock me-1"></i>{{ exam.duration_min }} min</span>
                 <span><i class="bi bi-award me-1"></i>+{{ exam.marks_correct }} / -{{ exam.marks_negative }}</span>
@@ -1062,6 +1085,8 @@ const TakeTestView = {
     const ocrAvailable = ref(true);
     const ocrLanguages = ref([{ code: "eng", label: "English (eng)" }]);
     const exams = ref([]);
+    const examSearch = ref("");
+    const examSort = ref("newest");
     const trashCount = ref(0);
     const loadingExams = ref(true);
     const isDragging = ref(false);
@@ -1114,6 +1139,31 @@ const TakeTestView = {
       const found = examTypes.find((t) => t.key === activeType.value);
       return found ? found.label : "1 Hour Test";
     });
+
+    const sortedExams = computed(() => {
+      const q = examSearch.value.trim().toLowerCase();
+      const base = q
+        ? exams.value.filter((ex) => `${ex.title || ""} ${ex.source || ""} ${ex.type || ""} ${formatExamDate(ex.created_at)}`.toLowerCase().includes(q))
+        : exams.value;
+      const dir = examSort.value === "oldest" ? 1 : -1;
+      return [...base].sort((a, b) => {
+        const ta = Date.parse(a.created_at || "") || 0;
+        const tb = Date.parse(b.created_at || "") || 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+      });
+    });
+
+    function formatExamDate(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (Number.isNaN(dt.getTime())) return "";
+      try {
+        return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(dt);
+      } catch (_) {
+        return isoStr.slice(0, 10);
+      }
+    }
 
     const lowConfCount = computed(() => {
       if (!reviewDraft.value) return 0;
@@ -1253,7 +1303,7 @@ const TakeTestView = {
 
     async function loadExams() {
       const uid = store.user?.id;
-      const cacheKey = `exams:${activeType.value}`;
+      const cacheKey = `exams:${activeType.value}:${examSort.value}`;
       let usedSwr = false;
       if (uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
         const cached = await localDb.getSwrCache(uid, cacheKey);
@@ -1266,7 +1316,7 @@ const TakeTestView = {
       }
       if (!usedSwr) loadingExams.value = true;
       try {
-        const res = await api.get(`/api/exams?type=${activeType.value}`);
+        const res = await api.get(`/api/exams?type=${activeType.value}&sort=${examSort.value}`);
         exams.value = res.exams || [];
         trashCount.value = res.trash_count || 0;
         if (uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
@@ -1618,6 +1668,46 @@ const TakeTestView = {
     function loadMdSample(sampleMd) {
       markdownText.value = sampleMd || "";
       store.toast("Sample loaded into the Markdown box.", "info");
+    }
+
+    function tidyMarkdownInput() {
+      let text = String(markdownText.value || "");
+      if (!text.trim()) return;
+      // 1. Strip BOM, zero-width chars, and normalize line endings
+      text = text.replace(/^\uFEFF/, "").replace(/[\u200B-\u200D\u2060]/g, "").replace(/\r\n?/g, "\n");
+      // 2. Unwrap single outer ```markdown / ```md / ``` code block when user pastes LLM wrapper verbatim
+      const outerMatch = text.match(/^\s*```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i);
+      if (outerMatch) {
+        text = outerMatch[1];
+      }
+      const lines = text.split("\n");
+      const out = [];
+      let inCodeFence = false;
+      for (let i = 0; i < lines.length; i++) {
+        let ln = lines[i];
+        const trimmed = ln.trim();
+        if (/^```/.test(trimmed)) {
+          inCodeFence = !inCodeFence;
+          out.push(ln);
+          continue;
+        }
+        if (inCodeFence) {
+          out.push(ln);
+          continue;
+        }
+        // Normalize "::: group ..." -> ":::group ..."
+        ln = ln.replace(/^(\s*):::\s+group\b/i, "$1:::group");
+        // Drop stray horizontal rules directly after an option line (prevents trailing divider attachment)
+        if (/^(?:---+|\*\*\*+|===+)\s*$/.test(trimmed)) {
+          const prevNonEmpty = [...out].reverse().find((p) => p.trim() !== "") || "";
+          if (/^(?:[-*]\s+)?(?:\*{1,2})?(?:\([A-Ja-j]\)|[A-Ja-j]\s*[).:])\s*/.test(prevNonEmpty.trim())) {
+            continue;
+          }
+        }
+        out.push(ln);
+      }
+      markdownText.value = out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+      store.toast("Formatted Markdown to match the ExamForge parser.", "success");
     }
 
     function jumpToMdLine(lineNum) {
@@ -2466,8 +2556,14 @@ const TakeTestView = {
     async function deleteExam(examId) {
       try {
         await api.del(`/api/exams/${examId}`);
-        store.toast("Test moved to trash.", "info", async () => {
+        if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+          await localDb.clearSwrCache(store.user.id);
+        }
+        store.toast("Test moved to trash (removed from tests, solutions & errors).", "info", async () => {
           await api.post(`/api/exams/${examId}/restore`, {});
+          if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+            await localDb.clearSwrCache(store.user.id);
+          }
           loadExams();
         });
         loadExams();
@@ -2529,6 +2625,10 @@ const TakeTestView = {
       markdownImportEnabled,
       activeTypeLabel,
       exams,
+      examSearch,
+      examSort,
+      sortedExams,
+      formatExamDate,
       trashCount,
       loadingExams,
       isDragging,
@@ -2560,6 +2660,7 @@ const TakeTestView = {
       onMarkdownFileSelected,
       insertMdSnippet,
       loadMdSample,
+      tidyMarkdownInput,
       jumpToMdLine,
       isWrittenQ,
       clearingCache,

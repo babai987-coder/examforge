@@ -238,10 +238,12 @@ def publish_exam():
 def list_exams():
     finalize_expired_attempts(current_user.id)
     exam_type = request.args.get("type")
+    sort_dir = (request.args.get("sort") or "newest").strip().lower()
     page = max(1, request.args.get("page", 1, type=int))
     per_page = min(100, max(1, request.args.get("per_page", 50, type=int)))
 
-    query = Exam.query.filter_by(user_id=current_user.id).filter(Exam.deleted_at.is_(None)).order_by(Exam.created_at.desc())
+    order_cols = (Exam.created_at.asc(), Exam.id.asc()) if sort_dir == "oldest" else (Exam.created_at.desc(), Exam.id.desc())
+    query = Exam.query.filter_by(user_id=current_user.id).filter(Exam.deleted_at.is_(None)).order_by(*order_cols)
     if exam_type in DURATION_MAP:
         query = query.filter_by(type=exam_type)
     pag = query.paginate(page=page, per_page=per_page, error_out=False)

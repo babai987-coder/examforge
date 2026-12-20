@@ -85,8 +85,12 @@ def list_errors():
         q = q.filter(
             or_(
                 Question.text.ilike(like_pat),
+                Question.subject.ilike(like_pat),
                 Question.topic.ilike(like_pat),
                 Question.topic_path.ilike(like_pat),
+                Question.explanation.ilike(like_pat),
+                Question.correct_option.ilike(like_pat),
+                Exam.title.ilike(like_pat),
                 ErrorEntry.note.ilike(like_pat),
             )
         )
@@ -167,7 +171,13 @@ def create_retry_quiz():
     unique_questions: list[Question] = []
     seen_qids: set[int] = set()
     for e in entries:
-        if e.question and e.question.deleted_at is None and e.question.id not in seen_qids:
+        if (
+            e.question
+            and e.question.deleted_at is None
+            and e.question.exam
+            and e.question.exam.deleted_at is None
+            and e.question.id not in seen_qids
+        ):
             seen_qids.add(e.question.id)
             unique_questions.append(e.question)
 

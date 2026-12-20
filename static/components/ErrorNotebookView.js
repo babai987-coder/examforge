@@ -11,22 +11,46 @@ const ErrorNotebookView = {
         class="no-print"
       >
         <template #actions>
-          <select
-            v-if="availableExams.length > 0"
-            id="errExamSelect"
-            aria-label="Select test"
-            class="form-select ef-touch-target"
-            style="max-width: 340px;"
-            v-model="selectedExamKey"
-            @change="visibleCount = 25"
-          >
-            <option v-for="ex in availableExams" :key="ex.key" :value="ex.key">
-              {{ ex.title }} · {{ ex.count }} wrong ({{ ex.examType }})
-            </option>
-            <option v-if="availableExams.length > 1" value="__all__">
-              All Tests ({{ errors.length }} wrong)
-            </option>
-          </select>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="errTestSearchInput" class="visually-hidden">Search tests</label>
+            <input
+              v-if="availableExams.length > 0"
+              id="errTestSearchInput"
+              type="search"
+              aria-label="Search tests"
+              class="form-control ef-touch-target"
+              style="width: 170px;"
+              placeholder="Filter tests..."
+              v-model="testSearchText"
+            />
+            <select
+              v-if="availableExams.length > 0"
+              id="errExamSortSelect"
+              aria-label="Sort tests by date"
+              class="form-select ef-touch-target"
+              style="width: auto;"
+              v-model="errSortOrder"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+            <select
+              v-if="availableExams.length > 0"
+              id="errExamSelect"
+              aria-label="Select test"
+              class="form-select ef-touch-target"
+              style="max-width: 340px;"
+              v-model="selectedExamKey"
+              @change="visibleCount = 25"
+            >
+              <option v-for="ex in filteredAvailableExams" :key="ex.key" :value="ex.key">
+                {{ ex.title }} · {{ ex.count }} wrong ({{ ex.examType }}){{ ex.latestDate ? ' · ' + formatErrDate(ex.latestDate) : '' }}
+              </option>
+              <option v-if="filteredAvailableExams.length > 1" value="__all__">
+                All Tests ({{ errors.length }} wrong)
+              </option>
+            </select>
+          </div>
           <button
             type="button"
             class="btn btn-outline-secondary btn-sm ef-touch-target"
@@ -139,7 +163,7 @@ const ErrorNotebookView = {
               type="search"
               aria-label="Search question or note"
               class="form-control ef-touch-target"
-              placeholder="Search mistakes or personal notes..."
+              placeholder="Search mistakes, keys, explanations, or notes..."
               v-model="searchText"
               @input="loadErrors"
             />
@@ -189,9 +213,20 @@ const ErrorNotebookView = {
               <h2 class="h5 mb-1">{{ activeExamMeta.title }}</h2>
               <div class="small ef-text-secondary">
                 <span class="ef-chip ef-tone-accent me-2">{{ activeExamMeta.examType }}</span>
+                <span v-if="activeExamMeta.latestDate" class="me-2">{{ formatErrDate(activeExamMeta.latestDate) }}</span>
                 <span>{{ activeExamMeta.count }} wrong {{ activeExamMeta.count === 1 ? 'attempt' : 'attempts' }}</span>
               </div>
             </div>
+            <button
+              v-if="activeExamMeta.examId"
+              id="errDeleteExamBtn"
+              type="button"
+              class="btn btn-outline-danger btn-sm ef-touch-target"
+              title="Remove this test from your library, solutions & errors"
+              @click="removeSelectedExam(activeExamMeta.examId, activeExamMeta.title)"
+            >
+              <i class="bi bi-trash3 me-1" aria-hidden="true"></i>Remove Test
+            </button>
           </div>
         </div>
         <div v-for="group in groupedVisibleErrors" :key="group.key" class="ef-section-card">
@@ -564,6 +599,8 @@ const ErrorNotebookView = {
     const loading = ref(true);
     const errors = ref([]);
     const selectedExamKey = ref("");
+    const testSearchText = ref("");
+    const errSortOrder = ref("newest");
     const visibleCount = ref(25);
     const errListRef = ref(null);
     const expandedIds = reactive({});
@@ -574,10 +611,22 @@ const ErrorNotebookView = {
     const flashIdx = ref(0);
     const flashRevealed = ref(false);
 
+    function formatErrDate(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (Number.isNaN(dt.getTime())) return "";
+      try {
+        return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(dt);
+      } catch (_) {
+        return isoStr.slice(0, 10);
+      }
+    }
+
     const availableExams = computed(() => {
       const map = new Map();
       for (const e of errors.value) {
         const key = String(e.exam_id || e.exam_title || "exam");
+        const ts = Date.parse(e.created_at || "") || 0;
         if (!map.has(key)) {
           map.set(key, {
             key,
@@ -585,11 +634,28 @@ const ErrorNotebookView = {
             title: e.exam_title || "Test",
             examType: e.exam_type || "Mock",
             count: 0,
+            latestMs: ts,
+            latestDate: e.created_at || null,
           });
         }
-        map.get(key).count += 1;
+        const entry = map.get(key);
+        entry.count += 1;
+        if (ts > entry.latestMs) {
+          entry.latestMs = ts;
+          entry.latestDate = e.created_at || entry.latestDate;
+        }
       }
-      return Array.from(map.values());
+      const dir = errSortOrder.value === "oldest" ? 1 : -1;
+      return Array.from(map.values()).sort((a, b) => {
+        if (b.latestMs !== a.latestMs) return (a.latestMs - b.latestMs) * dir;
+        return ((Number(a.examId) || 0) - (Number(b.examId) || 0)) * dir;
+      });
+    });
+
+    const filteredAvailableExams = computed(() => {
+      const q = testSearchText.value.trim().toLowerCase();
+      if (!q) return availableExams.value;
+      return availableExams.value.filter((ex) => `${ex.title || ""} ${ex.examType || ""} ${formatErrDate(ex.latestDate)}`.toLowerCase().includes(q));
     });
 
     const activeExamMeta = computed(() => {
@@ -598,8 +664,16 @@ const ErrorNotebookView = {
     });
 
     const scopedErrors = computed(() => {
-      if (!selectedExamKey.value || selectedExamKey.value === "__all__") return errors.value;
-      return errors.value.filter((e) => String(e.exam_id || e.exam_title || "exam") === selectedExamKey.value);
+      const base = (!selectedExamKey.value || selectedExamKey.value === "__all__")
+        ? [...errors.value]
+        : errors.value.filter((e) => String(e.exam_id || e.exam_title || "exam") === selectedExamKey.value);
+      const dir = errSortOrder.value === "oldest" ? 1 : -1;
+      return base.sort((a, b) => {
+        const ta = Date.parse(a.created_at || "") || 0;
+        const tb = Date.parse(b.created_at || "") || 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+      });
     });
 
     const visibleErrors = computed(() => scopedErrors.value.slice(0, visibleCount.value));
@@ -761,8 +835,30 @@ const ErrorNotebookView = {
       filterYear.value = "";
       filterSource.value = "";
       searchText.value = "";
+      testSearchText.value = "";
       dueTodayOnly.value = false;
       loadErrors();
+    }
+
+    async function removeSelectedExam(examId, examTitle) {
+      if (!examId) return;
+      try {
+        await api.del(`/api/exams/${examId}`);
+        if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+          await localDb.clearSwrCache(store.user.id);
+        }
+        selectedExamKey.value = "";
+        store.toast(`Removed "${examTitle || "test"}" everywhere.`, "info", async () => {
+          await api.post(`/api/exams/${examId}/restore`, {});
+          if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+            await localDb.clearSwrCache(store.user.id);
+          }
+          await loadErrors();
+        });
+        await loadErrors();
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
     }
 
     function isTypedErr(err) {
@@ -1003,8 +1099,13 @@ const ErrorNotebookView = {
       loading,
       errors,
       selectedExamKey,
+      testSearchText,
+      errSortOrder,
+      formatErrDate,
       availableExams,
+      filteredAvailableExams,
       activeExamMeta,
+      removeSelectedExam,
       scopedErrors,
       visibleCount,
       visibleErrors,
