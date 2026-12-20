@@ -13,6 +13,41 @@ const FormatPanel = (() => {
       code: "## Machine Learning / Fundamentals\nQ1. Question stem with math $L(\\theta) = \\frac{1}{2}\\|y - \\hat{y}\\|^2$? {type=mcq difficulty=Medium tags=\"ml,loss\" year=2025}\nA) First option\nB) Second option\nC) Third option\nD) Fourth option\n\nS1. Answer: A. Brief explanation.\n\n",
     },
     {
+      id: "msq",
+      label: "Multi-Correct (MSQ)",
+      code: "Q1. Which of the following regularizers reduce overfitting? {type=msq marks=4 negative=1 tags=\"regularization\"}\nA) L2 Weight Decay\nB) Dropout\nC) Increasing learning rate 100x\nD) Early stopping\n\nS1. Answer: A, B, D. Weight decay, dropout, and early stopping constrain capacity.\n\n",
+    },
+    {
+      id: "tf",
+      label: "True / False",
+      code: "Q1. BatchNorm behaves identically during training and evaluation without running stats. {type=tf marks=2 negative=0}\nA) True\nB) False\n\nS1. Answer: B. Eval uses accumulated running mean and variance.\n\n",
+    },
+    {
+      id: "fill",
+      label: "Fill in Blank",
+      code: "Q1. In a residual block, the shortcut adds _____ directly to the stacked _____ output. {type=fill_blank}\n\nS1. Answer: input ;; layer | residual\n\n",
+    },
+    {
+      id: "grammar",
+      label: "Grammar / PYQ",
+      code: "## Verbal Ability / Grammar\nQ1. Identify whether the underlined segment contains an error: Neither the manager nor the analysts <u>was aware of</u> the missing _____ report. {type=mcq difficulty=Medium tags=\"grammar,subject-verb\" year=2024 source=\"SNAP 2024\"}\nA) were aware of\nB) was aware of (No correction needed)\nC) has been aware of\nD) are aware with\n\nS1. Answer: A. With 'Neither...nor', the verb agrees with the nearer plural subject 'analysts'.\n\n",
+    },
+    {
+      id: "assertion",
+      label: "Assertion-Reason",
+      code: "Q1. Assertion (A): LayerNorm normalizes across features for each token independently. Reason (R): Sequence lengths vary across NLP mini-batches. {type=assertion_reason}\nA) Both A and R are true, and R is the correct explanation of A.\nB) Both A and R are true, but R is NOT the correct explanation of A.\nC) A is true, but R is false.\nD) A is false, but R is true.\n\nS1. Answer: A.\n\n",
+    },
+    {
+      id: "matching",
+      label: "Match Following",
+      code: "Q1. Match the activation function to its property: (1) ReLU — (i) Zero for x < 0, (2) Softmax — (ii) Probability simplex, (3) Tanh — (iii) Zero-centered (-1, 1). {type=match_following}\nA) 1-i, 2-ii, 3-iii\nB) 1-ii, 2-i, 3-iii\nC) 1-iii, 2-ii, 3-i\nD) 1-i, 2-iii, 3-ii\n\nS1. Answer: A.\n\n",
+    },
+    {
+      id: "short_written",
+      label: "Short Written + Rubric",
+      code: "Q1. Why is cross-entropy preferred over MSE for softmax classification? {type=short_answer marks=3 word_min=20 word_max=100}\nModel answer:\nCross-entropy pairs with softmax to yield a clean gradient $\\hat{y} - y$, avoiding the flat saturation plateaus of squared error.\nRubric:\n- Mentions sigmoid/softmax gradient saturation under MSE (2 marks) [keywords: gradient, saturation]\n- Notes linear $\\hat{y} - y$ gradient or convex log-likelihood objective (1 mark) [keywords: cross-entropy, log]\n\n",
+    },
+    {
       id: "tensor",
       label: "Tensor Shape",
       code: "Q2. Compute output shape after Conv2d(3, 16, 3, padding=1) on `(8, 3, 32, 32)`. {type=tita answer_kind=tuple}\n\nS2. Answer: (8, 16, 32, 32)\n\n",
@@ -112,8 +147,9 @@ const FormatPanel = (() => {
                   <tr><th scope="row">Math</th><td>Inline <code>$x^2$</code> (Pandoc space rule keeps ₹5 and $10 safe), display <code>$$...$$</code></td></tr>
                   <tr><th scope="row">Widgets</th><td>Fenced <code>python</code>, <code>chart</code>, <code>confusion</code>, <code>graph</code>, <code>mermaid</code>, <code>svg</code></td></tr>
                   <tr><th scope="row">Safe Rules</th><td>Number <code>Q1.</code>..<code>QN.</code>; keep quarters <code>Q1:..Q4:</code> inline/in tables; omit <code>---</code> directly after options</td></tr>
+                  <tr><th scope="row">Assertion &amp; Match</th><td><code>{type=assertion_reason}</code>, <code>{type=match_following}</code>, inner items <code>(1)</code>/<code>(2)</code> or <code>I.</code>/<code>II.</code></td></tr>
                   <tr><th scope="row">Figures</th><td><code>![alt text](fig:KEY "Caption")</code> (zip bundle, paste Ctrl+V, or <strong>+ Screenshot</strong>)</td></tr>
-                  <tr><th scope="row">Underlines &amp; Blanks</th><td><code>&lt;u&gt;word&lt;/u&gt;</code>, <code>__word__</code> or <code>++word++</code>; blanks <code>____</code></td></tr>
+                  <tr><th scope="row">Underlines &amp; Blanks</th><td><code>&lt;u&gt;word&lt;/u&gt;</code>, <code>__word__</code> or <code>++word++</code>; blanks <code>_____</code> (key <code>a ;; b</code>); PYQ <code>year=2024 source="SNAP 2024"</code></td></tr>
                 </tbody>
               </table>
             </div>
@@ -140,20 +176,38 @@ const FormatPanel = (() => {
 
           <!-- AI Prompt Tab -->
           <div v-if="activeTab === 'prompt'">
-            <div class="d-flex flex-wrap gap-2 mb-2">
-              <button type="button" class="btn btn-primary btn-sm" @click="copyPrompt">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+              <div class="btn-group btn-group-sm" role="group" aria-label="Select AI prompt format">
+                <button type="button" id="fpPromptModeV12" class="btn"
+                  :class="promptFormat === 'v12' ? 'btn-primary' : 'btn-outline-secondary'"
+                  @click="promptFormat = 'v12'">Markdown (V1.2)</button>
+                <button type="button" id="fpPromptModeV11" class="btn"
+                  :class="promptFormat === 'v11' ? 'btn-primary' : 'btn-outline-secondary'"
+                  @click="promptFormat = 'v11'">PDF / Plain (V1.1)</button>
+              </div>
+              <button v-if="promptFormat === 'v12'" type="button" class="btn btn-primary btn-sm" @click="copyPrompt">
                 <i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copy V1.2 AI Prompt
               </button>
-              <a class="btn btn-outline-secondary btn-sm" href="/api/import/generator-prompt-v1-2" target="_blank" rel="noopener">
+              <button v-else type="button" class="btn btn-primary btn-sm" @click="copyPrompt">
+                <i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copy V1.1 PDF Prompt
+              </button>
+              <a v-if="promptFormat === 'v12'" class="btn btn-outline-secondary btn-sm" href="/api/import/generator-prompt-v1-2" target="_blank" rel="noopener">
                 <i class="bi bi-download me-1" aria-hidden="true"></i>Download V1.2 .txt
+              </a>
+              <a v-else class="btn btn-outline-secondary btn-sm" href="/api/import/generator-prompt" target="_blank" rel="noopener">
+                <i class="bi bi-download me-1" aria-hidden="true"></i>Download V1.1 .txt
               </a>
               <button type="button" class="btn btn-outline-secondary btn-sm" @click="$emit('tidy-markdown')" :disabled="!markdownText.trim()">
                 <i class="bi bi-magic me-1" aria-hidden="true"></i>Tidy Paste
               </button>
               <span v-if="copiedMsg" class="small text-success align-self-center">{{ copiedMsg }}</span>
             </div>
-            <p class="small text-muted mb-2">Paste this prompt into an LLM so Verbal passages, DM caselets, DI tables/charts, and answer keys match ExamForge's parser directly.</p>
-            <pre class="p-2 rounded border bg-body-tertiary small ef-mono mb-0" tabindex="0" style="max-height: 300px; overflow: auto; white-space: pre-wrap;">{{ promptText || 'Loading prompt...' }}</pre>
+            <p class="small text-muted mb-2">
+              {{ promptFormat === 'v11'
+                ? 'Paste this prompt into an LLM to format clean PDFs or structured plain text with Verbal passages, DM caselets, DI sets, grammar blanks, and PYQ tags.'
+                : 'Paste this prompt into an LLM so Verbal passages, DM caselets, DI tables/charts, grammar PYQs, STEM code/math, and answer keys match ExamForge directly.' }}
+            </p>
+            <pre class="p-2 rounded border bg-body-tertiary small ef-mono mb-0" tabindex="0" style="max-height: 300px; overflow: auto; white-space: pre-wrap;">{{ activePromptText || 'Loading prompt...' }}</pre>
           </div>
 
           <!-- Samples Tab -->
@@ -223,7 +277,7 @@ const FormatPanel = (() => {
       </aside>
     `,
     setup(props) {
-      const { ref, watch, onMounted } = Vue;
+      const { ref, computed, watch, onMounted } = Vue;
       const activeTab = ref("guide");
       const tabs = [
         { id: "guide", label: "Guide" },
@@ -234,7 +288,12 @@ const FormatPanel = (() => {
         { id: "preview", label: "Preview" },
       ];
       const snippets = SNIPPETS;
+      const promptFormat = ref("v12");
       const promptText = ref("");
+      const promptTextV11 = ref("");
+      const activePromptText = computed(() =>
+        promptFormat.value === "v11" ? (promptTextV11.value || promptText.value) : promptText.value
+      );
       const guideMd = ref("");
       const samples = ref([]);
       const samplesLoaded = ref(false);
@@ -251,6 +310,7 @@ const FormatPanel = (() => {
         try {
           const data = await api.get("/api/import/samples");
           promptText.value = data.prompt_v12 || "";
+          promptTextV11.value = data.prompt_v11 || "";
           guideMd.value = data.guide_md || "";
           samples.value = data.samples || [];
           samplesLoaded.value = true;
@@ -286,10 +346,10 @@ const FormatPanel = (() => {
       }
 
       async function copyPrompt() {
-        if (!promptText.value) await loadResources();
+        if (!promptText.value && !promptTextV11.value) await loadResources();
         try {
-          await navigator.clipboard?.writeText(promptText.value || "");
-          copiedMsg.value = "Prompt copied!";
+          await navigator.clipboard?.writeText(activePromptText.value || "");
+          copiedMsg.value = promptFormat.value === "v11" ? "V1.1 PDF prompt copied!" : "V1.2 prompt copied!";
           setTimeout(() => { copiedMsg.value = ""; }, 2000);
         } catch (_) { }
       }
@@ -319,7 +379,10 @@ const FormatPanel = (() => {
         activeTab,
         tabs,
         snippets,
+        promptFormat,
         promptText,
+        promptTextV11,
+        activePromptText,
         guideMd,
         samples,
         samplesLoading,

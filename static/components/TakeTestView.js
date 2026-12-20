@@ -808,7 +808,7 @@ const TakeTestView = {
               class="btn btn-outline-secondary btn-sm"
               href="/api/import/generator-prompt"
               download="ExamForge_AI_Formatter_Prompt_V1_1.txt"
-              title="Download AI prompt template to format question PDFs cleanly in Format V1.1"
+              title="Download PDF / plain AI prompt template (Markdown V1.2 & PDF V1.1 prompts are also inside Format studio -> AI prompt)"
             >
               <i class="bi bi-robot me-1" aria-hidden="true"></i>AI Formatter Prompt
             </a>

@@ -529,12 +529,23 @@ def test_exams_date_sort_api_and_updated_prompts_and_samples(client, app):
     assert ":::group 1-3" in pr12
     assert "```chart" in pr12
     assert "Q4: 80." in pr12
+    assert "SNAP 2019" in pr12
+    assert "<u>phrase</u>" in pr12
+    assert "[SigFigs: 3]" in pr12
+    assert "PRE-OUTPUT VALIDATION CHECKLIST" in pr12
 
     pr11 = client.get("/api/import/generator-prompt").data.decode("utf-8")
     assert "Passage (Q. a-b):" in pr11
     assert ":::group a-b" in pr11
+    assert "[Year:" in pr11
+    assert "<u>phrase</u>" in pr11
+    assert "Model answer:" in pr11
+    assert "Q4:" in pr11
 
-    samples = client.get("/api/import/samples").get_json()["samples"]
+    samples_payload = client.get("/api/import/samples").get_json()
+    assert "FORMAT: V1.2" in samples_payload["prompt_v12"]
+    assert "FORMAT: V1.1" in samples_payload["prompt_v11"]
+    samples = samples_payload["samples"]
     assert any(s["id"] == "di_va_dm_mini" and "```chart" in s["markdown"] for s in samples)
 
 

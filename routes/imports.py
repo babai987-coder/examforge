@@ -439,11 +439,13 @@ def download_sample_stem_pdf():
 @bp.get("/api/import/samples")
 @login_required
 def list_import_samples():
-    """Return built-in original STEM samples and Format V1.2 guide snippets for the Format Panel."""
+    """Return built-in original STEM samples and Format V1.2/V1.1 prompts for the Format Panel."""
+    from services.sample_pdf import get_generator_prompt_text
     from services.sample_stem import get_sample_stem_markdown
 
     prompt_path = Path(current_app.root_path) / "docs" / "GENERATOR_PROMPT_V1_2.txt"
     prompt_v12 = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
+    prompt_v11 = get_generator_prompt_text()
     guide_path = Path(current_app.root_path) / "docs" / "FORMAT_V1_2.md"
     guide_md = guide_path.read_text(encoding="utf-8") if guide_path.is_file() else ""
     full_md = get_sample_stem_markdown()
@@ -539,6 +541,7 @@ def list_import_samples():
     ])
     return jsonify({
         "prompt_v12": prompt_v12,
+        "prompt_v11": prompt_v11,
         "guide_md": guide_md,
         "samples": [
             {"id": "ml_dl_30q", "title": "ML & Deep Learning 30Q Bank (Full V1.2)", "count": 30, "markdown": full_md},

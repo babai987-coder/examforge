@@ -43,7 +43,7 @@ Consider $y = \mathcal{F}(x, \{W_i\}) + x$ where $x \in \mathbb{R}^{32 \times 64
 :::
 ```
 
-Specify the question range `<start>-<end>` right after `:::group` (e.g. `:::group 1-3 title="DI: Sales Share"`), and place GFM tables or ```` ```chart ```` blocks cleanly inside the group fence. Classic `Passage (Q. 10-12):` syntax is also supported and stored cleanly as a shared group.
+Specify the question range `<start>-<end>` right after `:::group` (e.g. `:::group 1-3 title="DI: Sales Share"`), and place GFM tables or ```` ```chart ```` blocks cleanly inside the group fence. Classic `Passage (Q. 10-12):` syntax is also supported and stored cleanly as a shared group. For DI quarter labels (`Q1:`–`Q4:`), keep them in a Markdown pipe table or on one inline line rather than letting `Q4:` start a wrapped continuation line.
 
 ---
 
@@ -51,7 +51,8 @@ Specify the question range `<start>-<end>` right after `:::group` (e.g. `:::grou
 
 Questions start with `Q1.`, `Q2.`, or `1.`, `2.` and support BOTH bracket tags `[Key: Val]` and brace attributes `{key=val ...}`:
 
-- **Choice types:** `mcq` (`single_correct`), `msq` / `multi` (`multiple_correct`), `tf` (`true_false`), `assertion_reason`, `match_following`, `passage` (with 2 to 10 options `A)`–`J)`).
+- **Choice types:** `mcq` (`single_correct`), `msq` / `multi` (`multiple_correct`), `tf` (`true_false`), `assertion_reason`, `match_following`, `passage` (2 to 10 contiguous options `A)`–`J)` one per line; never place `---` directly below an option).
+- **Grammar, Blanks & PYQs:** Use `<u>phrase</u>` or `++phrase++` for underlines, `_____` (3+ underscores; multi-blank keys use `ans1 ;; ans2`), and `(1)`/`(2)` or `I.`/`II.` for inner numbered statements. Store exam provenance in `year=2024 source="SNAP 2024"` rather than cluttering stems.
 - **Typed auto-graded (`tita`, `fill_blank`):**
   - Numbers with tolerance, scientific notation, sig figs, units: `1.5e-4`, `25%`, `120 ms`, `3.14 ±0.05`, `0.693 [SigFigs: 3]`
   - Tensor shapes / tuples: `answer_kind=tuple` -> `(32, 64, 28, 28)` (matches `32x64x28x28`, `32 × 64 × 28 × 28`)

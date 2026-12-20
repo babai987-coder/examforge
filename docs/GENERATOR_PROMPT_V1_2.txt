@@ -1,4 +1,4 @@
-Convert the provided study notes, PDF text, problem set, or notebook into clean **ExamForge Format V1.2 Markdown**. Follow EVERY parser rule strictly so ExamForge imports every question, passage, table, and chart with zero warnings:
+Convert the provided study notes, PDF text, question bank, PYQ sheet, problem set, or notebook into clean **ExamForge Format V1.2 Markdown**. Follow EVERY parser rule strictly so ExamForge imports every question, passage, caselet, DI table/chart, grammar mark, PYQ tag, diagram, model answer, and answer key with zero warnings:
 
 1. DOCUMENT HEADER (top lines before any section or question):
    FORMAT: V1.2
@@ -8,17 +8,18 @@ Convert the provided study notes, PDF text, problem set, or notebook into clean 
    NEGATIVE MARKING: 1
    SUBMIT UNLOCK: 0
 
-2. SECTION & TOPIC HIERARCHY (`topic_path`):
-   Use Markdown headings outside code blocks:
-   `## Subject` (e.g. `## Verbal Ability`, `## Decision Making`, `## Quantitative Ability & Data Interpretation`, `## Deep Learning`)
-   `### Topic` and `#### Subtopic` build `Subject / Topic / Subtopic` automatically.
+2. SECTION, HIERARCHICAL TOPICS (`topic_path`) & PYQ METADATA:
+   - Use Markdown headings outside code blocks:
+     `## Subject` (e.g. `## Verbal Ability`, `## Decision Making`, `## Quantitative Ability & Data Interpretation`, `## Deep Learning`)
+     `### Topic` and `#### Subtopic` automatically build `Subject / Topic / Subtopic`.
+   - PYQ CITATIONS: Move inline past-paper tags like `(SNAP 2019)` or `[XAT 2023]` out of the question stem and place them cleanly in question metadata: `{year=2019 source="SNAP 2019" tags="grammar,modifiers"}` or `[Year: 2019] [Source: SNAP 2019] [Tags: grammar, modifiers]`.
 
-3. SHARED PASSAGES, DM CASELETS & DI DATASETS / CHARTS (`:::group ... :::`):
-   - NEVER repeat a long reading passage inside each question or leave it detached without a group block.
-   - ALWAYS wrap any shared Verbal Reading Comprehension passage, Decision Making caselet, or Data Interpretation (DI) dataset/table/chart BEFORE its questions using exact range syntax:
+3. SHARED VERBAL PASSAGES, DM CASELETS & DI DATASETS / CHARTS (`:::group ... :::`):
+   - NEVER repeat a long reading passage inside each question, and NEVER leave a DI table/chart or DM scenario detached from its questions.
+   - ALWAYS wrap every shared Verbal Reading Comprehension passage, Decision Making caselet, or Data Interpretation (DI) dataset/table/chart BEFORE its questions using exact range syntax:
      ```markdown
      :::group 1-3 title="Passage: Urban Transit Caselet"
-     Full shared passage or Decision Making scenario goes here cleanly.
+     Full shared reading passage, Decision Making scenario, or DI introduction goes here cleanly.
 
      Optional GFM Markdown dataset table:
      | Person | Share | Chocolates (of 350) |
@@ -26,52 +27,64 @@ Convert the provided study notes, PDF text, problem set, or notebook into clean 
      | Ravi | 30% | 105 |
      | Ramesh | 25% | 87.5 |
 
-     Optional interactive chart (pie, bar, line, or scatter — strict JSON):
+     Optional interactive chart (`pie`, `bar`, `line`, or `scatter` — strict JSON):
      ```chart
      {"type":"pie","title":"Chocolate Distribution (%)","labels":["Ravi","Ramesh","Praful","Vamshi","Srujay"],"datasets":[{"label":"Share","data":[30,25,20,15,10]}]}
      ```
      :::
      ```
-   - Bind questions cleanly using the numeric range `<start>-<end>` in `:::group <start>-<end> title="..."` right before `Q<start>.` through `Q<end>.` (do NOT add fake `{group=...}` attributes on `Q` lines).
-   - If using single-paragraph prose without Markdown blocks, `Passage (Q. <start>-<end>): <text>` is also supported.
+   - Bind questions cleanly using the numeric range `<start>-<end>` in `:::group <start>-<end> title="..."` right before `Q<start>.` through `Q<end>.` (do NOT invent fake `{group=...}` attributes on `Q` lines).
+   - If using single-paragraph prose without Markdown blocks, `Passage (Q. <start>-<end>): <text>` or `Directions (Q. <start>-<end>): <text>` is also supported.
 
-4. DI CHARTS & RICH BLOCKS (Exact Schema Rules):
+4. DI CHARTS, CONFUSION MATRICES, DIAGRAMS, CODE & FIGURES:
    - Charts MUST be fenced ```` ```chart ```` blocks containing **strict valid JSON** (double quotes, numeric values, no comments, no JS functions, max 2,000 points):
      - Supported `"type"`: `"line"`, `"bar"`, `"scatter"`, or `"pie"`.
      - Preferred schema:
        `{"type":"bar","title":"Quarterly Laptop Sales","xLabel":"Quarter","yLabel":"Sales (hundreds)","labels":["Q1","Q2","Q3","Q4"],"datasets":[{"label":"Store A","data":[40,55,60,45]},{"label":"Store B","data":[35,50,45,70]}]}`
-       (Standard Chart.js nested `{"type":"pie","title":"...","data":{"labels":[...],"datasets":[{"label":"...","data":[...]}]}}` also works. Optional `"yScale": "logarithmic"` for log plots.)
-     - Pie charts whose caption/title says `pie chart` and include a Markdown table with a `%` column automatically get both the table and an interactive pie chart.
+       (Standard Chart.js nested `{"type":"pie","title":"...","data":{"labels":[...],"datasets":[{"label":"...","data":[...]}]}}` also works. Optional `"yScale": "logarithmic"` for log-scale plots.)
+     - Pie charts whose caption/title says `pie chart` and include a Markdown table with a `%` column automatically render both the table and an interactive pie chart.
    - Confusion matrices: ```` ```confusion ```` JSON (`{"title":"...","labels":["Neg","Pos"],"matrix":[[45,5],[4,46]]}`).
    - GNN / graph structures: ```` ```graph ```` JSON (`{"directed":true,"layout":"layers","nodes":[...],"edges":[...]}`).
-   - Diagrams: ```` ```mermaid ```` (`flowchart`, `sequence`, `class`, `state` — avoid HTML tags in labels).
-   - Code blocks: fenced with language (```` ```python ````, `sql`, `cpp`, etc.).
-   - Images/figures: `![clear alt text](fig:KEY "Caption")` or `![alt text](images/file.png)`. Always provide meaningful alt text.
+   - Diagrams: ```` ```mermaid ```` (`flowchart`, `sequence`, `class`, `state` — avoid HTML tags in labels) and sanitized ```` ```svg ````.
+   - Code blocks: fenced with language (```` ```python ````, `sql`, `cpp`, `bash`, `json`, `r`, `matlab`, `latex`, etc.).
+   - Images/figures: `![clear descriptive alt text](fig:KEY "Caption")` or `![alt text](images/file.png)`. Always provide meaningful alt text, and NEVER emit remote `https://...` image URLs (blocked by strict CSP).
 
-5. SEQUENTIAL QUESTION RULES & SAFE FORMATTING:
+5. QUESTION TYPES, OPTIONS, GRAMMAR & SAFE FORMATTING:
    - Number questions strictly continuously `Q1.`, `Q2.`, ..., `QN.` (use a period `.`, NEVER `Q1:`).
-   - Do NOT split DI quarter labels (`Q1:`, `Q2:`, `Q3:`, `Q4:`) onto the start of a wrapped line (`Q4: 80.`); put them in a GFM Markdown table or keep `Store D - Q1: 60, Q2: 45, Q3: 50, Q4: 80` on a single inline prose line.
-   - Keep inner numbered statements inside stems formatted as `(1)`, `(2)` or `I.`, `II.` (so they stay inside the stem rather than looking like bare `1.` question splits).
-   - Tags on the `Q<n>.` line:
-     - Choice: `{type=mcq}` (`A)`–`J)` contiguous options), `{type=msq}`, `{type=tf}`, `{type=passage}`, `{type=assertion_reason}`, `{type=match_following}`
-     - Typed auto-graded: `{type=tita answer_kind=number|tuple|set|matrix marks=4}`, `{type=fill_blank}` (use `_____` 3+ underscores per blank)
+   - Do NOT wrap DI quarter labels (`Q1:`, `Q2:`, `Q3:`, `Q4:`) onto the start of a line (`Q4: 80.`); format tabular data in a GFM Markdown pipe table or keep `Store D - Q1: 60, Q2: 45, Q3: 50, Q4: 80` on a single inline prose line.
+   - Inner numbered statements inside stems (statement/grammar questions): ALWAYS write `(1)`, `(2)` or `I.`, `II.` — NEVER bare `1.` or `2.` at the start of a line inside a stem.
+   - Grammar underlines & blanks:
+     - Underlines: use `<u>phrase</u>` (or `++phrase++`).
+     - Fill-in-the-blank: use `_____` (5 underscores, at least 3) for every blank.
+   - Tags on the `Q<n>.` line (both `{key=val}` braces and `[Key: Val]` brackets work):
+     - Choice: `{type=mcq}`, `{type=msq}`, `{type=tf}`, `{type=passage}`, `{type=assertion_reason}`, `{type=match_following}`
+     - Typed auto-graded: `{type=tita answer_kind=number|tuple|set|matrix marks=4}`, `{type=fill_blank}`
      - Written: `{type=short_answer marks=4 word_min=25 word_max=150}` or `{type=long_answer marks=6 word_min=60 word_max=350}`
-     - Taxonomy/PYQ: `difficulty=Easy|Medium|Hard tags="cnn,pooling" year=2025 source="Original Notes"`
-   - Underlines: use `<u>phrase</u>` or `++phrase++`.
-   - Option rules: keep `A)` through `J)` contiguous with NO skipped letters, and NEVER put `---` horizontal rule dividers directly after an option line.
-   - Math (Pandoc `$...$` rule): NEVER put a space right after opening `$` or right before closing `$` (`$x^2$`, NEVER `$ x^2 $`), so currency like `₹5` or `$10` stays literal. Use `$$...$$` for display math.
-   - Written questions (`short_answer` / `long_answer`): include `Model answer:` and bulleted `Rubric:` items with marks and `[keywords: ...]` directly under the question.
+     - Metadata: `difficulty=Easy|Medium|Hard tags="cnn,pooling" year=2025 source="Original Notes"`
+   - Option rules (for choice questions):
+     - Use 2 to 10 contiguous options `A)` through `J)`, EACH on its own line (NEVER skip letters, NEVER put `A) ... B) ...` inline on one line).
+     - NEVER put `---` or `***` horizontal rule dividers directly below the last option line.
+   - Math (Pandoc `$...$` rule): NEVER put a space right after opening `$` or right before closing `$` (`$x^2$`, NEVER `$ x^2 $`), so currency like `₹5` or `$10` stays literal text. Use `$$...$$` for display math.
+   - Written questions (`short_answer` / `long_answer`): include `Model answer:` (multi-paragraph Markdown/LaTeX/code allowed) and bulleted `Rubric:` lines with marks and `[keywords: ...]` directly below the question.
 
-6. ANSWER KEY & SOLUTIONS (after all `Q1..QN`):
+6. ANSWER KEY & SOLUTIONS (after all `Q1..QN`, or inline `S<n>. Answer: ...` after each question):
    === ANSWER KEY ===
    1. B
    2. A, C
-   3. (32, 64, 14, 14)
-   4. SGD | AdamW ;unordered
-   5. [[1,0],[0,1]]
-   6. Written   (or Model answer / Rubric on written questions)
+   3. 3.14 ±0.05
+   4. 0.693 [SigFigs: 3]
+   5. (32, 64, 14, 14)
+   6. SGD | AdamW ;unordered
+   7. [[1,0],[0,1]]
+   8. sunlight | light ;; plant | leaf
+   9. Written
 
    === SOLUTIONS ===
    S1. Answer: B. Clear step-by-step explanation (multi-paragraph Markdown, tables, code, and LaTeX supported).
 
-7. Output ONLY raw ExamForge Format V1.2 Markdown ready to paste — do NOT wrap the entire document inside an outer ```` ```markdown ... ``` ```` code fence.
+7. PRE-OUTPUT VALIDATION CHECKLIST:
+   - Questions numbered continuously `Q1.`..`QN.` with matching `1.`..`N.` lines in `=== ANSWER KEY ===`?
+   - Every Verbal passage, DM caselet, and DI table/chart wrapped in `:::group a-b title="..."` right before `Qa.`?
+   - No `Q4: 80.` or bare `1.` at the start of a continuation line, and no `---` immediately after options?
+   - All ```` ```chart ````, ```` ```confusion ````, and ```` ```graph ```` blocks contain strict double-quoted JSON?
+   - Output ONLY raw ExamForge Format V1.2 Markdown ready to paste — do NOT wrap the entire document inside an outer ```` ```markdown ... ``` ```` code fence.

@@ -250,10 +250,19 @@ def test_parts_5_6_8_format_panel_written_runner_self_review_and_axe(app, tmp_pa
             page.wait_for_selector("#markdownQuestions")
             page.wait_for_selector("aside[aria-label='Format V1.2 Assistant']")
 
-            # Test Format Panel Insert tab & Samples tab
+            # Test Format Panel Insert tab, AI Prompt dual-mode tab & Samples tab
             page.get_by_role("tab", name="Insert").click()
+            page.get_by_role("button", name="+ Grammar / PYQ").click()
+            assert "SNAP 2024" in page.locator("#markdownQuestions").input_value()
             page.get_by_role("button", name="+ Long Written + Rubric").click()
             assert "long_answer" in page.locator("#markdownQuestions").input_value()
+
+            page.get_by_role("tab", name="AI prompt").click()
+            page.wait_for_selector("#fpPromptModeV11")
+            assert "FORMAT: V1.2" in page.locator("aside[aria-label='Format V1.2 Assistant'] pre").inner_text()
+            page.locator("#fpPromptModeV11").click()
+            assert "FORMAT: V1.1" in page.locator("aside[aria-label='Format V1.2 Assistant'] pre").inner_text()
+            page.locator("#fpPromptModeV12").click()
 
             page.get_by_role("tab", name="Samples").click()
             page.get_by_role("button", name="Load", exact=True).nth(2).click()

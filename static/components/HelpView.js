@@ -70,12 +70,12 @@ const HelpView = {
         </div>
       </div>
 
-      <div class="ef-card mt-4" id="formatTemplateHelpCard" v-if="matchesHelp('structured pdf template ai prompt format v1.1 v1.2 mcq msq tita numerical')">
+      <div class="ef-card mt-4" id="formatTemplateHelpCard" v-if="matchesHelp('structured pdf template ai prompt format v1.1 v1.2 mcq msq tita numerical markdown di verbal grammar')">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
           <div>
-            <h2 class="h5 mb-1"><i class="bi bi-file-earmark-richtext me-2" aria-hidden="true"></i>Structured PDF Template &amp; AI Prompt (Format V1.1)</h2>
+            <h2 class="h5 mb-1"><i class="bi bi-file-earmark-richtext me-2" aria-hidden="true"></i>Structured PDF &amp; Markdown AI Prompts (Format V1.1 &amp; V1.2)</h2>
             <p class="small text-muted mb-2">
-              Generating a question paper with ChatGPT, Claude, or Gemini? Download the sample Format V1.1 PDF and AI prompt below so your paper includes clean tags and sections for Single MCQ, Multiple Correct (MSQ), True/False, Assertion-Reason, Match the Following, TITA, Numerical Tolerance (<code>±</code>), Multi-Blank Fill-in-the-Blank (<code>;;</code>), Answer Keys, and Solutions.
+              Generating a question paper with ChatGPT, Claude, or Gemini? Use the <strong>PDF Format V1.1</strong> or <strong>Markdown Format V1.2</strong> prompt below so your paper includes clean tags and blocks for Single/Multi MCQ, Assertion-Reason, Match Following, Grammar underlines &amp; blanks (PYQ year/source), Verbal passages &amp; DM caselets, DI tables &amp; interactive charts, TITA tuples/matrices/tolerance/SigFigs, Written Rubric answers, Keys, and Solutions.
             </p>
             <p class="small text-muted mb-0">
               You can also upload the downloaded sample PDF directly under <strong>Take Test</strong> to preview every question type end-to-end.
@@ -106,6 +106,23 @@ const HelpView = {
               :disabled="copying"
             >
               <i class="bi bi-clipboard me-1" aria-hidden="true"></i>{{ copying ? 'Copying...' : 'Copy AI Prompt' }}
+            </button>
+            <a
+              id="helpDownloadV12PromptBtn"
+              class="btn btn-outline-secondary btn-sm"
+              href="/api/import/generator-prompt-v1-2"
+              download="ExamForge_AI_Formatter_Prompt_V1_2_STEM.txt"
+            >
+              <i class="bi bi-markdown me-1" aria-hidden="true"></i>Download V1.2 Prompt
+            </a>
+            <button
+              type="button"
+              id="helpCopyV12PromptBtn"
+              class="btn btn-outline-secondary btn-sm"
+              @click="copyV12Prompt"
+              :disabled="copying"
+            >
+              <i class="bi bi-clipboard-check me-1" aria-hidden="true"></i>Copy V1.2 Prompt
             </button>
           </div>
         </div>
@@ -151,7 +168,7 @@ const HelpView = {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(txt);
         }
-        store.toast("AI formatter prompt copied to clipboard!", "success");
+        store.toast("PDF Format V1.1 AI prompt copied to clipboard!", "success");
       } catch (err) {
         store.toast(err.message || "Could not copy prompt.", "error");
       } finally {
@@ -159,7 +176,24 @@ const HelpView = {
       }
     }
 
-    return { copying, copyAiPrompt, helpQuery, matchesHelp };
+    async function copyV12Prompt() {
+      copying.value = true;
+      try {
+        const res = await fetch("/api/import/generator-prompt-v1-2", { credentials: "same-origin" });
+        if (!res.ok) throw new Error("Failed to load V1.2 prompt");
+        const txt = await res.text();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+        }
+        store.toast("Markdown Format V1.2 AI prompt copied to clipboard!", "success");
+      } catch (err) {
+        store.toast(err.message || "Could not copy prompt.", "error");
+      } finally {
+        copying.value = false;
+      }
+    }
+
+    return { copying, copyAiPrompt, copyV12Prompt, helpQuery, matchesHelp };
   },
 };
 if (typeof window !== "undefined") window.HelpView = HelpView;
