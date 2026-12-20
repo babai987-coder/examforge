@@ -99,19 +99,58 @@ def publish_exam():
     db.session.add(exam)
     db.session.flush()
 
+    grp_by_key: dict[str, QuestionGroup] = {}
+    passage_to_key: dict[str, str] = {}
     for gd in payload.groups:
+        gkey = gd.group_id.strip()[:64]
         grp = QuestionGroup(
             exam_id=exam.id,
-            group_key=gd.group_id.strip()[:64],
+            group_key=gkey,
             title=gd.title.strip()[:200] or None,
             content=gd.content,
             content_format=gd.content_format,
         )
         grp.figures = [fg.model_dump() for fg in gd.figures]
         db.session.add(grp)
+        grp_by_key[gkey] = grp
+        if (gd.content or "").strip():
+            passage_to_key[gd.content.strip()] = gkey
 
     for qd in payload.questions:
         normalized_opts = dict(qd.options or {})
+        raw_gid = (qd.group_id or "").strip()[:64] or None
+        raw_passage = (qd.passage or "").strip() or None
+        if raw_gid and raw_gid not in grp_by_key and raw_passage:
+            gfmt = "md" if (qd.content_format == "md" or ("|" in raw_passage and "\n" in raw_passage)) else "plain"
+            grp = QuestionGroup(
+                exam_id=exam.id,
+                group_key=raw_gid,
+                title=None,
+                content=raw_passage,
+                content_format=gfmt,
+            )
+            db.session.add(grp)
+            grp_by_key[raw_gid] = grp
+            passage_to_key[raw_passage] = raw_gid
+        elif not raw_gid and raw_passage:
+            if raw_passage in passage_to_key:
+                raw_gid = passage_to_key[raw_passage]
+            else:
+                raw_gid = f"grp_auto_{len(grp_by_key) + 1}"[:64]
+                gfmt = "md" if (qd.content_format == "md" or ("|" in raw_passage and "\n" in raw_passage)) else "plain"
+                grp = QuestionGroup(
+                    exam_id=exam.id,
+                    group_key=raw_gid,
+                    title=None,
+                    content=raw_passage,
+                    content_format=gfmt,
+                )
+                db.session.add(grp)
+                grp_by_key[raw_gid] = grp
+                passage_to_key[raw_passage] = raw_gid
+        elif raw_gid and raw_gid in grp_by_key and not raw_passage:
+            raw_passage = (grp_by_key[raw_gid].content or "").strip() or None
+
         q = Question(
             exam_id=exam.id,
             number=qd.number,
@@ -140,9 +179,9 @@ def publish_exam():
             model_answer=(qd.model_answer or "").strip() or None,
             word_min=qd.word_min,
             word_max=qd.word_max,
-            group_id=(qd.group_id or "").strip()[:64] or None,
+            group_id=raw_gid,
             difficulty=(qd.difficulty or "").strip() or None,
-            passage=(qd.passage or "").strip() or None,
+            passage=raw_passage,
             confidence=qd.confidence,
             low_confidence=(bool(qd.low_confidence) if qd.low_confidence is not None else float(qd.confidence or 1.0) < 0.7),
         )

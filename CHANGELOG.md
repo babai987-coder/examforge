@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.1.5 — Shared Verbal Paragraphs, DM Caselets & DI Datasets/Charts Everywhere
+- **Group Lookup & `q.passage` Fallback (`ExamRunnerView.js`, `SolutionsView.js`, `TakeTestView.js`, `ErrorNotebookView.js`)**: Fixed `groupsMap` / `groupsById` indexing to look up string `group_id` / `group_key` values (previously keyed only by SQLite numeric `id`, hiding shared Verbal passages, DM caselets, and DI tables across exams), added `q.passage` fallback synthesis whenever a `QuestionGroup` row is absent, upgraded `TakeTestView.js` review preview to render rich shared context with `<ef-rich>`, and added Shared Context boxes above question stems on both `ErrorNotebookView.js` cards and One-by-One Quick Review modal.
+- **Error Payload & Publish Auto-Group (`models.py`, `routes/errors.py`, `routes/exams.py`)**: Batch-loaded `QuestionGroup` rows in `/api/errors` (`zero N+1`) so Error Analysis renders linked paragraphs/tables/charts without extra requests, and updated `publish_exam` to auto-create `QuestionGroup` rows from `Question.group_id` + `Question.passage` when missing.
+- **DB Backfill & DI Pie Chart Upgrade (`services/importers/core.py`, `app.py`)**: Added idempotent `backfill_missing_question_groups()` inside `flask repair-imported-metadata` to create missing `QuestionGroup` rows for legacy PDF imports, sync `Question.passage`, cross-link unlinked duplicate questions for the same user, recover unambiguous `(X)` answer keys missing in PDFs, and attach interactive ```` ```chart ```` pie visuals alongside 2-column percentage Markdown tables on DI pie-chart groups.
+
 ## v3.1.4 — Error Analysis: Test Selector Layout & "To practice" Labels
 - **Error Analysis Test-First Layout (`ErrorNotebookView.js`)**: Added a top `Select test` dropdown (`#errExamSelect`, matching `Answers & Solutions`) + Selected Test summary header showing that test's wrong questions & explanations, scoped `Review one by one` and `Practice these mistakes` to the selected test (with an `All Tests` option), and renamed all visible `"Unresolved"` chips/badges/filters to `"To practice"`.
 

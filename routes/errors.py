@@ -15,6 +15,7 @@ from models import (
     Exam,
     Note,
     Question,
+    QuestionGroup,
     Response,
     db,
     utcnow,
@@ -100,7 +101,7 @@ def list_errors():
 
     pag = q.paginate(page=page, per_page=per_page, error_out=False)
 
-    # Batch-load linked responses in one query (zero N+1)
+    # Batch-load linked responses and shared groups in two queries (zero N+1)
     pairs = [(e.last_attempt_id or e.attempt_id, e.question_id) for e in pag.items]
     resp_map: dict[tuple[int, int], Response] = {}
     if pairs:
@@ -109,8 +110,21 @@ def list_errors():
         for r in Response.query.filter(Response.attempt_id.in_(att_ids), Response.question_id.in_(q_ids)).all():
             resp_map[(r.attempt_id, r.question_id)] = r
 
+    grp_map: dict[tuple[int, str], QuestionGroup] = {}
+    grp_exam_ids = list({e.question.exam_id for e in pag.items if e.question and e.question.group_id})
+    if grp_exam_ids:
+        for grp in QuestionGroup.query.filter(QuestionGroup.exam_id.in_(grp_exam_ids)).all():
+            grp_map[(grp.exam_id, grp.group_key)] = grp
+            grp_map[(grp.exam_id, str(grp.id))] = grp
+
     return jsonify({
-        "errors": [e.to_dict(resp=resp_map.get((e.last_attempt_id or e.attempt_id, e.question_id))) for e in pag.items],
+        "errors": [
+            e.to_dict(
+                resp=resp_map.get((e.last_attempt_id or e.attempt_id, e.question_id)),
+                group=grp_map.get((e.question.exam_id, e.question.group_id)) if e.question and e.question.group_id else None,
+            )
+            for e in pag.items
+        ],
         "total": pag.total,
         "page": page,
     })

@@ -256,6 +256,20 @@ const ErrorNotebookView = {
                 </button>
               </div>
 
+              <!-- Shared Context / Paragraph / DI Dataset / Graph -->
+              <div v-if="errorGroup(err)" class="mb-3 p-3 rounded-3 border bg-body-tertiary" data-testid="error-shared-context">
+                <div class="fw-semibold small text-uppercase text-muted mb-1">
+                  {{ errorGroup(err).title || 'Shared Context / Paragraph / Dataset' }}
+                </div>
+                <ef-rich
+                  :content="errorGroup(err).content || ''"
+                  :content-format="errorGroup(err).content_format || 'md'"
+                  :question-id="'err-grp-' + err.id + '-' + (errorGroup(err).group_id || errorGroup(err).id)"
+                  scope="group"
+                  :figures="errorGroup(err).figures || []"
+                />
+              </div>
+
               <!-- Question Stem (always visible directly) -->
               <div class="mb-3">
                 <ef-rich
@@ -466,6 +480,18 @@ const ErrorNotebookView = {
               <button type="button" class="btn-close" aria-label="Close review mode" @click="closeFlashReview"></button>
             </div>
             <div class="modal-body">
+              <div v-if="errorGroup(activeFlashErr)" class="mb-3 p-3 rounded-3 border bg-body-tertiary" data-testid="flash-shared-context">
+                <div class="fw-semibold small text-uppercase text-muted mb-1">
+                  {{ errorGroup(activeFlashErr).title || 'Shared Context / Paragraph / Dataset' }}
+                </div>
+                <ef-rich
+                  :content="errorGroup(activeFlashErr).content || ''"
+                  :content-format="errorGroup(activeFlashErr).content_format || 'md'"
+                  :question-id="'flash-grp-' + activeFlashErr.id + '-' + (errorGroup(activeFlashErr).group_id || errorGroup(activeFlashErr).id)"
+                  scope="group"
+                  :figures="errorGroup(activeFlashErr).figures || []"
+                />
+              </div>
               <ef-rich
                 :content="activeFlashErr.question?.text || ''"
                 :content-format="activeFlashErr.question?.content_format || 'plain'"
@@ -933,6 +959,22 @@ const ErrorNotebookView = {
       loadErrors();
     });
 
+    function errorGroup(err) {
+      if (!err) return null;
+      if (err.group && (err.group.content || "").trim()) return err.group;
+      const q = err.question;
+      const p = (q?.passage || "").trim();
+      if (!p) return null;
+      return {
+        id: q.group_id || `p-${err.id}`,
+        group_id: q.group_id || `p-${err.id}`,
+        title: "",
+        content: p,
+        content_format: q.content_format || "md",
+        figures: [],
+      };
+    }
+
     onUnmounted(() => {
       window.removeEventListener("keydown", onFlashKey);
     });
@@ -988,6 +1030,7 @@ const ErrorNotebookView = {
       exportPrintPdf,
       questionOptionKeys,
       errorOptionClass,
+      errorGroup,
       isTypedErr,
       formatAcceptedErr,
       overrideErrorGrade,

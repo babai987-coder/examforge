@@ -498,13 +498,29 @@ const SolutionsView = {
     const groupsById = computed(() => {
       const map = {};
       for (const g of detail.value?.groups || []) {
-        if (g && g.id) map[g.id] = g;
+        if (!g) continue;
+        if (g.group_id) map[g.group_id] = g;
+        if (g.group_key) map[g.group_key] = g;
+        if (g.id != null) map[g.id] = g;
       }
       return map;
     });
 
     function questionGroup(q) {
-      return q && q.group_id ? (groupsById.value[q.group_id] || null) : null;
+      if (!q) return null;
+      if (q.group_id && groupsById.value[q.group_id]) {
+        return groupsById.value[q.group_id];
+      }
+      const p = (q.passage || "").trim();
+      if (!p) return null;
+      return {
+        id: q.group_id || `p-${q.id}`,
+        group_id: q.group_id || `p-${q.id}`,
+        title: "",
+        content: p,
+        content_format: q.content_format || "md",
+        figures: [],
+      };
     }
 
     const pendingSelfReviewCount = computed(() => {

@@ -434,8 +434,18 @@ const ExamRunnerView = {
     const currentQ = computed(() => questions.value[currentIdx.value] || null);
     const currentGroup = computed(() => {
       const q = currentQ.value;
-      if (!q || !q.group_id) return null;
-      return groupsMap[q.group_id] || null;
+      if (!q) return null;
+      if (q.group_id && groupsMap[q.group_id]) return groupsMap[q.group_id];
+      const p = (q.passage || "").trim();
+      if (!p) return null;
+      return {
+        id: q.group_id || `p-${q.id}`,
+        group_id: q.group_id || `p-${q.id}`,
+        title: "",
+        content: p,
+        content_format: q.content_format || "md",
+        figures: [],
+      };
     });
     const lowConfQuestionCount = computed(() => questions.value.filter((q) => q.low_confidence).length);
     const currentResp = computed(() => (currentQ.value ? responses[currentQ.value.id] : {}));
@@ -1024,8 +1034,12 @@ const ExamRunnerView = {
           return;
         }
         questions.value = res.questions || [];
+        Object.keys(groupsMap).forEach((k) => { delete groupsMap[k]; });
         (res.groups || []).forEach((g) => {
-          if (g && g.id) groupsMap[g.id] = g;
+          if (!g) return;
+          if (g.group_id) groupsMap[g.group_id] = g;
+          if (g.group_key) groupsMap[g.group_key] = g;
+          if (g.id != null) groupsMap[g.id] = g;
         });
         totalDurationSec.value = (exam.value.duration_min || 60) * 60;
         elapsedSec.value = attempt.value.time_spent_sec || 0;

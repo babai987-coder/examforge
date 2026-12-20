@@ -1,0 +1,366 @@
+"""Unit, API, CLI repair, and Playwright + Axe tests for shared paragraphs, DM caselets & DI datasets/charts."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from werkzeug.serving import make_server
+
+from models import Attempt, ErrorEntry, Exam, Question, QuestionGroup, Response, User, db
+from services.importers.core import backfill_missing_question_groups
+
+pw = pytest.importorskip("playwright.sync_api")
+axe_mod = pytest.importorskip("axe_playwright_python.sync_playwright")
+
+
+def _launch_browser(p):
+    chrome_path = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if os.path.exists(chrome_path):
+        return p.chromium.launch(executable_path=chrome_path, headless=True)
+    return p.chromium.launch(headless=True)
+
+
+def _assert_zero_axe(axe, page, label: str):
+    res = axe.run(page)
+    violations = res.response.get("violations", [])
+    assert not violations, (
+        f"Axe violations on {label}: "
+        f"{[(v.get('id'), v.get('nodes', [{}])[0].get('html'), v.get('nodes', [{}])[0].get('failureSummary')) for v in violations]}"
+    )
+
+
+def _register_and_login(page, base_url: str, username: str):
+    page.goto(base_url, wait_until="networkidle")
+    page.wait_for_selector("#authUsername")
+    page.get_by_role("button", name="Sign Up").click()
+    page.fill("#authUsername", username)
+    page.fill("#authPassword", "SharedGrp123!")
+    if page.locator("#authInvite").is_visible():
+        page.fill("#authInvite", "TESTINVITE")
+    page.get_by_role("button", name="Create Account").click()
+    page.wait_for_selector("header.ef-header, button:has-text('Skip Tour')", timeout=12000)
+    skip_btn = page.get_by_role("button", name="Skip Tour")
+    if skip_btn.is_visible(timeout=2000):
+        skip_btn.click()
+
+
+def test_publish_auto_creates_missing_question_groups(client, app):
+    """Publishing questions with passage / group_id auto-synthesizes QuestionGroup rows cleanly."""
+    payload = {
+        "title": "Auto Group Publish Test",
+        "type": "1h",
+        "groups": [],
+        "questions": [
+            {
+                "number": 1,
+                "question_type": "passage",
+                "subject": "Verbal Ability",
+                "topic": "RC",
+                "text": "What is the author's primary argument?",
+                "options": {"A": "Alpha", "B": "Beta", "C": "Gamma", "D": "Delta"},
+                "correct_option": "A",
+                "content_format": "md",
+                "group_id": "grp_va_pub",
+                "passage": "Shared Verbal paragraph explaining epistemic humility.",
+            },
+            {
+                "number": 2,
+                "question_type": "passage",
+                "subject": "Data Interpretation",
+                "topic": "Tables",
+                "text": "Which store grew fastest?",
+                "options": {"A": "Store A", "B": "Store B"},
+                "correct_option": "B",
+                "content_format": "md",
+                "passage": "| Store | Growth |\n| --- | --- |\n| Store A | 10% |\n| Store B | 25% |",
+            },
+        ],
+    }
+    resp = client.post("/api/exams/publish", json=payload)
+    assert resp.status_code in (200, 201), resp.get_data(as_text=True)
+    data = resp.get_json()
+    exam_id = data.get("exam_id") or (data.get("exam") or {}).get("id")
+
+    with app.app_context():
+        groups = QuestionGroup.query.filter_by(exam_id=exam_id).order_by(QuestionGroup.id).all()
+        assert len(groups) == 2
+        keys = {g.group_key for g in groups}
+        assert "grp_va_pub" in keys
+        qs = Question.query.filter_by(exam_id=exam_id).order_by(Question.number).all()
+        assert all(q.group_id in keys for q in qs)
+        assert all((q.passage or "").strip() for q in qs)
+
+
+def test_backfill_missing_groups_pie_chart_and_recovery_idempotent(app):
+    """backfill_missing_question_groups creates missing PDF QuestionGroups, adds pie ```chart```, links duplicates, and recovers (A) keys."""
+    with app.app_context():
+        u = User(username="backfill_tester", password_hash="pbkdf2:sha256:1$abc$def")
+        db.session.add(u)
+        db.session.flush()
+
+        # Legacy PDF exam without QuestionGroup rows + missing (A) answer
+        ex1 = Exam(user_id=u.id, title="PDF Legacy Exam", type="3h", duration_min=180)
+        db.session.add(ex1)
+        db.session.flush()
+
+        q1 = Question(
+            exam_id=ex1.id, number=1, question_type="single_correct",
+            subject="Decision Making", topic="Caselets",
+            text="A long decision making stem that uniquely identifies the problem across exams?",
+            options_json='{"A":"Option one","B":"Option two","C":"Option three"}',
+            correct_option=None,
+            explanation="(A) Option one aligns incentives best.",
+            group_id="grp_1_legacy",
+            passage="DM Caselet: Priya runs a boutique coffee roastery in Bengaluru.",
+            content_format="plain",
+        )
+        # Pie chart group already stored in QuestionGroup with 2-column % table
+        ex2 = Exam(user_id=u.id, title="MD DI Pie Exam", type="1h", duration_min=60)
+        db.session.add(ex2)
+        db.session.flush()
+
+        pie_content = (
+            "A pie chart shows how 350 chocolates are distributed among five people.\n\n"
+            "| Person | Share |\n| --- | --- |\n"
+            "| Ravi | 30% |\n| Ramesh | 25% |\n| Praful | 20% |\n| Vamshi | 15% |\n| Srujay | 10% |"
+        )
+        grp_pie = QuestionGroup(
+            exam_id=ex2.id, group_key="grp_1_pie", title="Chocolate pie",
+            content=pie_content, content_format="md",
+        )
+        q2 = Question(
+            exam_id=ex2.id, number=1, question_type="passage",
+            subject="Quantitative Ability", topic="DI",
+            text="How many chocolates did Ravi receive?",
+            options_json='{"A":"105","B":"90","C":"70"}',
+            correct_option="A",
+            group_id="grp_1_pie",
+            passage=None,
+            content_format="md",
+        )
+        # Separate exam belonging to same user missing its paragraph for exact duplicate Q1
+        ex3 = Exam(user_id=u.id, title="Sectional Copy", type="1h", duration_min=60)
+        db.session.add(ex3)
+        db.session.flush()
+        q3 = Question(
+            exam_id=ex3.id, number=1, question_type="single_correct",
+            subject="Decision Making", topic="Caselets",
+            text="A long decision making stem that uniquely identifies the problem across exams?",
+            options_json='{"A":"Option one","B":"Option two","C":"Option three"}',
+            correct_option="A",
+            group_id=None,
+            passage=None,
+            content_format="plain",
+        )
+        db.session.add_all([q1, grp_pie, q2, q3])
+        db.session.commit()
+
+        s1 = backfill_missing_question_groups()
+        db.session.commit()
+        assert s1["groups_created"] >= 2  # grp_1_legacy on ex1 + auto group on ex3
+        assert s1["answers_recovered"] == 1
+        assert s1["pie_charts_added"] == 1
+        assert s1["passages_synced"] == 1
+        assert s1["questions_linked"] == 1
+
+        db.session.refresh(q1)
+        db.session.refresh(q2)
+        db.session.refresh(q3)
+        db.session.refresh(grp_pie)
+        assert q1.correct_option == "A"
+        assert QuestionGroup.query.filter_by(exam_id=ex1.id, group_key="grp_1_legacy").first() is not None
+        assert "```chart" in (grp_pie.content or "")
+        assert "```chart" in (q2.passage or "")
+        assert q3.group_id is not None
+        assert "Bengaluru" in (q3.passage or "")
+
+        # Idempotent on second run
+        s2 = backfill_missing_question_groups()
+        assert all(v == 0 for v in s2.values()), f"Expected zero diff on 2nd run, got {s2}"
+
+
+def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_review(app, monkeypatch):
+    """Playwright E2E: Verbal paragraph, DM caselet, and DI table+chart render across ExamRunner, Solutions, Error Analysis (card + modal), and TakeTest review with zero axe violations."""
+    monkeypatch.setitem(app.config, "MARKDOWN_IMPORT", True)
+    axe = axe_mod.Axe()
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    chart_spec = json.dumps({
+        "type": "pie",
+        "title": "Chocolate Share (%)",
+        "labels": ["Ravi", "Ramesh", "Praful", "Vamshi", "Srujay"],
+        "datasets": [{"label": "Share (%)", "data": [30, 25, 20, 15, 10]}],
+    })
+    di_markdown = (
+        "A pie chart and table describe 350 chocolates.\n\n"
+        "| Person | Share |\n| --- | --- |\n"
+        "| Ravi | 30% |\n| Ramesh | 25% |\n| Praful | 20% |\n| Vamshi | 15% |\n| Srujay | 10% |\n\n"
+        f"```chart\n{chart_spec}\n```"
+    )
+
+    try:
+        with pw.sync_playwright() as p:
+            browser = _launch_browser(p)
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
+            page = ctx.new_page()
+            _register_and_login(page, base_url, "va_dm_di_student")
+
+            with app.app_context():
+                u = User.query.filter_by(username="va_dm_di_student").first()
+                ex = Exam(user_id=u.id, title="VA DM DI Combined", type="1h", duration_min=60)
+                db.session.add(ex)
+                db.session.flush()
+
+                # String-keyed QuestionGroups (like real Markdown imports!)
+                g_va = QuestionGroup(
+                    exam_id=ex.id, group_key="grp_va_str", title="Verbal Reading Passage",
+                    content="PASSAGE_VA_UNIQUE: Cognitive plasticity allows rapid skill transfer across domains.",
+                    content_format="md",
+                )
+                g_dm = QuestionGroup(
+                    exam_id=ex.id, group_key="grp_dm_str", title="Decision Making Caselet",
+                    content="CASELET_DM_UNIQUE: Metro Transit must reduce peak congestion within fixed capex.",
+                    content_format="md",
+                )
+                db.session.add_all([g_va, g_dm])
+
+                # Q1: Verbal with QuestionGroup (q.passage intentionally None to test groupsMap lookup by string group_key!)
+                q1 = Question(
+                    exam_id=ex.id, number=1, question_type="passage",
+                    subject="Verbal Ability", topic="RC",
+                    text="Which conclusion follows from cognitive plasticity?",
+                    options_json='{"A":"Transfer improves","B":"Transfer fails","C":"None","D":"Unknown"}',
+                    correct_option="A", explanation="Plasticity supports transfer.",
+                    group_id="grp_va_str", passage=None, content_format="md",
+                )
+                # Q2: Decision Making with QuestionGroup
+                q2 = Question(
+                    exam_id=ex.id, number=2, question_type="passage",
+                    subject="Decision Making", topic="Urban Policy",
+                    text="Which policy balances congestion and budget?",
+                    options_json='{"A":"Staggered pricing","B":"Freeze buses"}',
+                    correct_option="A", explanation="Staggered pricing eases peaks.",
+                    group_id="grp_dm_str", passage=None, content_format="md",
+                )
+                # Q3: DI set WITHOUT a QuestionGroup row (tests q.passage fallback + Chart.js pie!)
+                q3 = Question(
+                    exam_id=ex.id, number=3, question_type="passage",
+                    subject="Data Interpretation", topic="Pie Charts",
+                    text="How many chocolates did Ramesh receive?",
+                    options_json='{"A":"87.5","B":"105"}',
+                    correct_option="A", explanation="25% of 350 = 87.5.",
+                    group_id="grp_di_missing_row", passage=di_markdown, content_format="md",
+                )
+                db.session.add_all([q1, q2, q3])
+                db.session.flush()
+
+                now = datetime.now(timezone.utc)
+                att = Attempt(
+                    user_id=u.id, exam_id=ex.id, started_at=now - timedelta(minutes=12),
+                    submitted_at=now - timedelta(minutes=1), status="submitted",
+                    score=1.0, max_score=3.0,
+                )
+                db.session.add(att)
+                db.session.flush()
+
+                db.session.add_all([
+                    Response(user_id=u.id, attempt_id=att.id, question_id=q1.id, chosen_option="B", status="answered", is_correct=False),
+                    Response(user_id=u.id, attempt_id=att.id, question_id=q2.id, chosen_option="A", status="answered", is_correct=True),
+                    Response(user_id=u.id, attempt_id=att.id, question_id=q3.id, chosen_option="B", status="answered", is_correct=False),
+                ])
+                db.session.add_all([
+                    ErrorEntry(user_id=u.id, question_id=q1.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Concept gap", status="Unresolved"),
+                    ErrorEntry(user_id=u.id, question_id=q3.id, attempt_id=att.id, last_attempt_id=att.id, miss_count=1, exam_type="1h", reason_tag="Calculation error", status="Unresolved"),
+                ])
+                # Also create an in-progress attempt for ExamRunner check
+                att_run = Attempt(
+                    user_id=u.id, exam_id=ex.id, started_at=now,
+                    ends_at=now + timedelta(minutes=60),
+                    remaining_sec=3600,
+                    status="in_progress", score=0.0, max_score=3.0,
+                )
+                db.session.add(att_run)
+                db.session.flush()
+                db.session.add_all([
+                    Response(user_id=u.id, attempt_id=att_run.id, question_id=q1.id, status="not_visited"),
+                    Response(user_id=u.id, attempt_id=att_run.id, question_id=q2.id, status="not_visited"),
+                    Response(user_id=u.id, attempt_id=att_run.id, question_id=q3.id, status="not_visited"),
+                ])
+                db.session.commit()
+                att_run_id = att_run.id
+
+            # 1. ExamRunner: Q1 Verbal -> Q2 DM -> Q3 DI table + chart
+            page.goto(f"{base_url}/#/exam/{att_run_id}", wait_until="networkidle")
+            page.wait_for_selector("text=PASSAGE_VA_UNIQUE", timeout=10000)
+            _assert_zero_axe(axe, page, "ExamRunner Q1 Verbal Passage")
+            page.get_by_role("button", name="Next").click()
+            page.wait_for_selector("text=CASELET_DM_UNIQUE", timeout=10000)
+            page.get_by_role("button", name="Next").click()
+            page.wait_for_selector("canvas.ef-chart-canvas", timeout=10000)
+            assert page.locator("table").first.is_visible()
+            _assert_zero_axe(axe, page, "ExamRunner Q3 DI Table & Chart")
+
+            # 2. Solutions View: Q1 Verbal, Q2 DM, Q3 DI table + chart all visible
+            page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.wait_for_selector("text=PASSAGE_VA_UNIQUE", timeout=10000)
+            assert page.get_by_text("CASELET_DM_UNIQUE").is_visible()
+            assert page.locator("canvas.ef-chart-canvas").first.is_visible()
+            _assert_zero_axe(axe, page, "Solutions Light Desktop")
+
+            # 3. Error Analysis: main cards & Quick Review modal both show shared paragraph + DI chart
+            page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("[data-testid='error-shared-context']", timeout=10000)
+            # Expand any collapsed subject accordion headers so both Verbal & DI contexts are visible
+            collapsed = page.locator("button[aria-expanded='false']:has-text('VA DM DI Combined')")
+            while collapsed.count() > 0:
+                collapsed.first.click()
+                page.wait_for_timeout(100)
+            assert page.get_by_text("PASSAGE_VA_UNIQUE").is_visible()
+            assert page.locator("[data-testid='error-shared-context'] canvas.ef-chart-canvas").count() >= 1
+            _assert_zero_axe(axe, page, "Error Analysis Light Desktop")
+
+            # Open Quick Review modal
+            page.get_by_role("button", name="Review one by one").click()
+            page.wait_for_selector("[data-testid='flash-shared-context']", timeout=10000)
+            assert page.locator("[data-testid='flash-shared-context']").is_visible()
+            page.get_by_role("button", name="Close review mode").click()
+
+            # Dark theme + Mobile 390x844 check
+            page.evaluate("""() => {
+                document.documentElement.setAttribute('data-bs-theme', 'dark');
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }""")
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(200)
+            _assert_zero_axe(axe, page, "Error Analysis Dark Mobile")
+
+            # 4. Take Test Paste Markdown Review renders rich DI table via <ef-rich>
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(f"{base_url}/#/take-test", wait_until="networkidle")
+            page.wait_for_selector("button:has-text('Paste Markdown')", timeout=10000)
+            page.locator("button:has-text('Paste Markdown')").click()
+            md_sample = (
+                ":::group 1-1\nTitle: Retail DI\n\n"
+                "| Quarter | Sales |\n| --- | --- |\n| Q1 | 120 |\n| Q2 | 150 |\n:::\n\n"
+                "Q1. [Type: MCQ] [Subject: Data Interpretation] Which quarter had higher sales?\n"
+                "A) Q1\nB) Q2\n\nAnswers:\n1. B\n"
+            )
+            page.fill("#markdownQuestions", md_sample)
+            page.get_by_role("button", name="Parse Markdown").click()
+            # If triage notice appears first, click Review or check if triage banner vs review draft
+            if page.locator("button:has-text('Keep all as-is & review')").is_visible(timeout=2000):
+                page.locator("button:has-text('Keep all as-is & review')").click()
+            page.wait_for_selector("[data-testid='review-shared-context']", timeout=10000)
+            assert page.locator("[data-testid='review-shared-context'] table").is_visible()
+            _assert_zero_axe(axe, page, "TakeTest Review Shared Context")
+
+            ctx.close()
+            browser.close()
+    finally:
+        server.shutdown()

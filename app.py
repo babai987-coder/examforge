@@ -47,6 +47,7 @@ from services.hosting import (
 )
 from services.importers.core import (
     MAX_PDF_PAGES,
+    backfill_missing_question_groups,
     repair_stored_question_metadata,
     validate_user_upload_path,
 )
@@ -56,7 +57,7 @@ from services.job_manager import (
 
 load_dotenv()
 
-APP_VERSION = "3.1.4"
+APP_VERSION = "3.1.5"
 DURATION_MAP = {"1h": 60, "2h": 120, "3h": 180}
 DEV_SECRET_PLACEHOLDER = "dev-examforge-secret-change-in-prod"
 GRACE_PERIOD_SEC = 10
@@ -681,14 +682,20 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.cli.command("repair-imported-metadata")
     def cli_repair_imported_metadata():
-        """Losslessly extract stored inline {key=val}/PYQ metadata & clean option dividers on existing questions."""
+        """Losslessly extract stored inline {key=val}/PYQ metadata, backfill QuestionGroups & clean unsolved errors."""
         updated = 0
         for q_row in Question.query.order_by(Question.id).all():
             if repair_stored_question_metadata(q_row):
                 updated += 1
+        grp_stats = backfill_missing_question_groups()
         purged = purge_unsolved_error_entries()
         db.session.commit()
-        click.echo(f"Repaired metadata/formatting on {updated} question(s). Removed {purged} unsolved error entry/entries.")
+        click.echo(
+            f"Repaired metadata/formatting on {updated} question(s). Removed {purged} unsolved error entry/entries. "
+            f"(Groups created={grp_stats['groups_created']}, synced={grp_stats['passages_synced']}, "
+            f"linked={grp_stats['questions_linked']}, pie_charts={grp_stats['pie_charts_added']}, "
+            f"answers_recovered={grp_stats['answers_recovered']}.)"
+        )
 
     @app.cli.command("purge-unsolved-errors")
     def cli_purge_unsolved_errors():

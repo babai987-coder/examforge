@@ -727,7 +727,7 @@ class ErrorEntry(db.Model):
 
     attempt = db.relationship("Attempt", foreign_keys=[attempt_id], lazy=True)
 
-    def to_dict(self, resp: Response | None = None) -> dict:
+    def to_dict(self, resp: Response | None = None, group: QuestionGroup | None = None) -> dict:
         q = self.question
         return {
             "id": self.id,
@@ -752,6 +752,7 @@ class ErrorEntry(db.Model):
             "override_correct": resp.override_correct if resp else None,
             "is_correct": resp.is_correct if resp else None,
             "time_spent_sec": resp.time_spent_sec if resp else 0,
+            "group": group.to_dict() if group else None,
             "question": q.to_dict(include_answer=True) if q else None,
         }
 

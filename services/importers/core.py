@@ -1677,3 +1677,200 @@ def validate_user_upload_path(upload_root: Any, user_id: int, rel_path: str | No
     except ValueError as exc:
         raise ValueError("Access denied: file path outside your upload directory.") from exc
     return resolved
+
+
+def _enrich_pie_chart_group(content: str) -> str | None:
+    """Append a ```chart pie spec to a pie-chart DI group that has a 2-column percentage Markdown table."""
+    import json
+
+    raw = (content or "").strip()
+    if not raw or "pie chart" not in raw.lower() or "```chart" in raw:
+        return None
+    lines = [ln.strip() for ln in raw.splitlines()]
+    sep_re = re.compile(r"^\|(?:\s*:?-+:?\s*\|){2}\s*$")
+    for idx in range(len(lines) - 2):
+        if not (lines[idx].startswith("|") and sep_re.match(lines[idx + 1])):
+            continue
+        hdr_cells = [c.strip() for c in lines[idx].strip("|").split("|")]
+        if len(hdr_cells) != 2:
+            continue
+        labels: list[str] = []
+        values: list[float] = []
+        r = idx + 2
+        while r < len(lines) and lines[r].startswith("|"):
+            cells = [c.strip() for c in lines[r].strip("|").split("|")]
+            if len(cells) != 2:
+                break
+            num_m = re.match(r"^(-?\d+(?:\.\d+)?)\s*%?$", cells[1])
+            if not num_m or not cells[0]:
+                break
+            labels.append(cells[0][:60])
+            values.append(float(num_m.group(1)))
+            r += 1
+        if len(labels) < 3 or len(labels) > 12 or any(v <= 0 for v in values):
+            continue
+        if not (95.0 <= sum(values) <= 105.0):
+            continue
+        title = ""
+        for prev in lines[:idx]:
+            cand = re.sub(r"^[#>*\-\s]+", "", prev).strip()
+            if cand:
+                title = cand[:120]
+                break
+        chart_spec = {
+            "type": "pie",
+            "title": title or f"{hdr_cells[0]} ({hdr_cells[1]})",
+            "labels": labels,
+            "datasets": [{"label": hdr_cells[1][:60] or "Share", "data": values}],
+        }
+        return raw + "\n\n```chart\n" + json.dumps(chart_spec, ensure_ascii=False) + "\n```"
+    return None
+
+
+def backfill_missing_question_groups() -> dict[str, int]:
+    """Backfill missing QuestionGroup rows, sync Question.passage, enrich pie DI tables, and recover clear keys."""
+    from models import Exam, Question, QuestionGroup, db
+
+    stats = {
+        "groups_created": 0,
+        "passages_synced": 0,
+        "questions_linked": 0,
+        "pie_charts_added": 0,
+        "answers_recovered": 0,
+    }
+    existing_groups: dict[tuple[int, str], QuestionGroup] = {}
+    passage_to_key: dict[tuple[int, str], str] = {}
+    all_groups = QuestionGroup.query.order_by(QuestionGroup.id).all()
+    for grp in all_groups:
+        if grp.group_key:
+            existing_groups[(grp.exam_id, grp.group_key)] = grp
+            if (grp.content or "").strip():
+                passage_to_key.setdefault((grp.exam_id, grp.content.strip()), grp.group_key)
+        existing_groups[(grp.exam_id, str(grp.id))] = grp
+
+    enriched_group_contents: dict[tuple[int, str], str] = {}
+    for grp in all_groups:
+        enriched = _enrich_pie_chart_group(grp.content or "")
+        if enriched:
+            grp.content = enriched
+            grp.content_format = "md"
+            stats["pie_charts_added"] += 1
+            if grp.group_key:
+                enriched_group_contents[(grp.exam_id, grp.group_key)] = enriched
+
+    questions = Question.query.order_by(Question.exam_id, Question.number, Question.id).all()
+    auto_seq = 1
+    for q in questions:
+        opts = q.options if isinstance(q.options, dict) else {}
+        if not (q.correct_option or "").strip() and q.question_type in {"single_correct", "passage", "assertion_reason", "match_following"}:
+            exp_m = re.match(r"^\s*\(([A-J])\)(?:\s|$)", q.explanation or "")
+            if exp_m and exp_m.group(1) in opts and str(opts[exp_m.group(1)] or "").strip():
+                q.correct_option = exp_m.group(1)
+                if not q.answer_source or q.answer_source == "manual":
+                    q.answer_source = "parsed"
+                stats["answers_recovered"] += 1
+
+        gid = (q.group_id or "").strip()[:64] or None
+        p_txt = (q.passage or "").strip() or None
+        if gid and (q.exam_id, gid) in existing_groups:
+            grp = existing_groups[(q.exam_id, gid)]
+            grp_content = (grp.content or "").strip()
+            if grp_content and (not p_txt or (q.exam_id, gid) in enriched_group_contents):
+                if q.passage != grp_content:
+                    q.passage = grp_content
+                    stats["passages_synced"] += 1
+        elif gid and p_txt:
+            enriched = _enrich_pie_chart_group(p_txt)
+            gfmt = "md" if (enriched or q.content_format == "md" or ("|" in p_txt and "\n" in p_txt) or "$$" in p_txt or "```" in p_txt) else "plain"
+            if enriched:
+                p_txt = enriched
+                q.passage = enriched
+                stats["pie_charts_added"] += 1
+            grp = QuestionGroup(
+                exam_id=q.exam_id,
+                group_key=gid,
+                title=None,
+                content=p_txt,
+                content_format=gfmt,
+            )
+            db.session.add(grp)
+            existing_groups[(q.exam_id, gid)] = grp
+            passage_to_key.setdefault((q.exam_id, p_txt), gid)
+            stats["groups_created"] += 1
+        elif not gid and p_txt:
+            reused = passage_to_key.get((q.exam_id, p_txt))
+            if not reused:
+                while (q.exam_id, f"grp_auto_{auto_seq}") in existing_groups:
+                    auto_seq += 1
+                reused = f"grp_auto_{auto_seq}"[:64]
+                auto_seq += 1
+                enriched = _enrich_pie_chart_group(p_txt)
+                gfmt = "md" if (enriched or q.content_format == "md" or ("|" in p_txt and "\n" in p_txt) or "$$" in p_txt or "```" in p_txt) else "plain"
+                if enriched:
+                    p_txt = enriched
+                    q.passage = enriched
+                    stats["pie_charts_added"] += 1
+                grp = QuestionGroup(
+                    exam_id=q.exam_id,
+                    group_key=reused,
+                    title=None,
+                    content=p_txt,
+                    content_format=gfmt,
+                )
+                db.session.add(grp)
+                existing_groups[(q.exam_id, reused)] = grp
+                passage_to_key[(q.exam_id, p_txt)] = reused
+                stats["groups_created"] += 1
+            q.group_id = reused
+            stats["questions_linked"] += 1
+
+    # Link unlinked questions belonging to the same user when a grouped donor matches stem + options + answer
+    exam_owner = {e.id: e.user_id for e in Exam.query.with_entities(Exam.id, Exam.user_id).all()}
+    donor_index: dict[tuple[int, str, tuple[tuple[str, str], ...], str], tuple[str, str]] = {}
+    ambiguous_keys: set[tuple[int, str, tuple[tuple[str, str], ...], str]] = set()
+    for q in questions:
+        p_txt = (q.passage or "").strip()
+        if not q.group_id or not p_txt:
+            continue
+        uid = exam_owner.get(q.exam_id)
+        norm_stem = re.sub(r"\s+", " ", (q.text or "").strip().lower())
+        if uid is None or len(norm_stem) < 25:
+            continue
+        opts = q.options if isinstance(q.options, dict) else {}
+        sig_opts = tuple(sorted((str(k), re.sub(r"\s+", " ", str(v or "").strip().lower())) for k, v in opts.items() if str(v or "").strip()))
+        key = (uid, norm_stem, sig_opts, (q.correct_option or "").strip())
+        if key in donor_index and donor_index[key][1] != p_txt:
+            ambiguous_keys.add(key)
+        else:
+            donor_index[key] = (q.content_format or "plain", p_txt)
+
+    for q in questions:
+        if q.group_id or (q.passage or "").strip():
+            continue
+        uid = exam_owner.get(q.exam_id)
+        norm_stem = re.sub(r"\s+", " ", (q.text or "").strip().lower())
+        if uid is None or len(norm_stem) < 25:
+            continue
+        opts = q.options if isinstance(q.options, dict) else {}
+        sig_opts = tuple(sorted((str(k), re.sub(r"\s+", " ", str(v or "").strip().lower())) for k, v in opts.items() if str(v or "").strip()))
+        key = (uid, norm_stem, sig_opts, (q.correct_option or "").strip())
+        if key in ambiguous_keys or key not in donor_index:
+            continue
+        fmt, p_txt = donor_index[key]
+        reused = passage_to_key.get((q.exam_id, p_txt))
+        if not reused:
+            while (q.exam_id, f"grp_auto_{auto_seq}") in existing_groups:
+                auto_seq += 1
+            reused = f"grp_auto_{auto_seq}"[:64]
+            auto_seq += 1
+            grp = QuestionGroup(exam_id=q.exam_id, group_key=reused, title=None, content=p_txt, content_format=fmt)
+            db.session.add(grp)
+            existing_groups[(q.exam_id, reused)] = grp
+            passage_to_key[(q.exam_id, p_txt)] = reused
+            stats["groups_created"] += 1
+        q.group_id = reused
+        q.passage = p_txt
+        stats["questions_linked"] += 1
+
+    return stats
+

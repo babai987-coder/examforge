@@ -577,8 +577,15 @@ const TakeTestView = {
                 </div>
               </div>
 
-              <div v-if="q.passage" class="alert alert-light border small py-1 px-2 mb-2">
-                <strong>Passage:</strong> {{ q.passage }}
+              <div v-if="reviewGroupFor(q)" class="alert alert-light border small py-2 px-3 mb-2" data-testid="review-shared-context">
+                <div class="fw-semibold mb-1">{{ reviewGroupFor(q).title || 'Shared Context / Passage / Dataset' }}</div>
+                <ef-rich
+                  :content="reviewGroupFor(q).content || ''"
+                  :content-format="reviewGroupFor(q).content_format || 'md'"
+                  :figures="reviewGroupFor(q).figures || []"
+                  :question-id="'rev-grp-' + (reviewGroupFor(q).group_id || reviewGroupFor(q).id || q.id)"
+                  scope="group"
+                />
               </div>
 
               <textarea class="form-control form-control-sm mb-2" rows="2" :aria-label="'Question ' + q.number + ' text'" v-model="q.text" placeholder="Question text"></textarea>
@@ -2479,6 +2486,27 @@ const TakeTestView = {
       }
     }
 
+    function reviewGroupFor(q) {
+      if (!q) return null;
+      const groups = reviewDraft.value?.groups || [];
+      if (q.group_id) {
+        const hit = groups.find(
+          (g) => g && (g.group_id === q.group_id || g.group_key === q.group_id || String(g.id) === String(q.group_id))
+        );
+        if (hit && (hit.content || "").trim()) return hit;
+      }
+      const p = (q.passage || "").trim();
+      if (!p) return null;
+      return {
+        id: q.group_id || `p-${q.id || q.question_number}`,
+        group_id: q.group_id || `p-${q.id || q.question_number}`,
+        title: "",
+        content: p,
+        content_format: q.content_format || "md",
+        figures: [],
+      };
+    }
+
     onMounted(async () => {
       loadExams();
       try {
@@ -2608,6 +2636,7 @@ const TakeTestView = {
       convertToTrueFalse,
       isReviewAnswerSelected,
       toggleReviewAnswer,
+      reviewGroupFor,
       publishExam,
       startExam,
       deleteExam,
