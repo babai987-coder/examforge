@@ -391,7 +391,7 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
                 document.documentElement.setAttribute('data-theme', 'dark');
             }""")
             page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
             _assert_zero_axe(axe, page, "Error Analysis Dark Mobile")
 
             # 4. Take Test Paste Markdown Review renders rich DI table via <ef-rich>

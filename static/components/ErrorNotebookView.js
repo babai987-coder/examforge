@@ -139,8 +139,88 @@ const ErrorNotebookView = {
         </div>
       </div>
 
+      <!-- Date-Wise Test Cards Grid (click any test card to view its mistakes, or delete directly) -->
+      <section v-if="!loading && availableExams.length > 0" class="ef-err-tests-section mb-3 no-print" aria-label="Tests sorted by date">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h2 class="h6 mb-0">Tests with Mistakes (Sorted Date-Wise)</h2>
+            <small class="ef-text-secondary">Click any test card to inspect its wrong questions and explanations, or delete a test directly.</small>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="ef-chip ef-tabular">{{ filteredAvailableExams.length }} test{{ filteredAvailableExams.length === 1 ? '' : 's' }}</span>
+            <button
+              v-if="filteredAvailableExams.length > 1"
+              type="button"
+              id="errShowAllTestsBtn"
+              class="btn btn-sm ef-touch-target"
+              :class="selectedExamKey === '__all__' ? 'btn-ef-primary' : 'btn-outline-secondary'"
+              @click="selectExamCard('__all__')"
+            >
+              All Tests ({{ errors.length }})
+            </button>
+          </div>
+        </div>
+
+        <div v-if="filteredAvailableExams.length === 0" class="small ef-text-secondary py-2">
+          No tests match "{{ testSearchText }}".
+        </div>
+
+        <div v-else id="errTestCardsGrid" class="ef-err-test-grid">
+          <article
+            v-for="ex in filteredAvailableExams"
+            :key="ex.key"
+            class="ef-err-test-card"
+            :class="{ 'is-active': selectedExamKey === ex.key }"
+            :data-testid="'err-test-card-' + ex.key"
+          >
+            <div class="ef-err-test-card-head">
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <span class="ef-err-date-pill">
+                  <i class="bi bi-calendar3" aria-hidden="true"></i>
+                  {{ formatErrDate(ex.latestDate) || 'Recent' }}
+                </span>
+                <span class="ef-chip ef-tone-accent">{{ ex.examType }}</span>
+              </div>
+              <button
+                v-if="ex.examId"
+                type="button"
+                class="ef-err-card-del-btn"
+                :aria-label="'Delete test ' + ex.title"
+                title="Delete this test everywhere"
+                @click="removeSelectedExam(ex.examId, ex.title)"
+              >
+                <i class="bi bi-trash3" aria-hidden="true"></i>
+                <span class="d-none d-sm-inline">Delete</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="ef-err-test-card-btn"
+              :aria-pressed="selectedExamKey === ex.key ? 'true' : 'false'"
+              @click="selectExamCard(ex.key)"
+            >
+              <div class="ef-err-test-card-title ef-line-clamp-2">{{ ex.title }}</div>
+              <div class="d-flex flex-wrap gap-2 small mb-1">
+                <span class="ef-chip ef-tone-danger ef-tabular">{{ ex.unresolvedCount }} To practice</span>
+                <span v-if="ex.revisedCount > 0" class="ef-chip ef-tone-warning ef-tabular">{{ ex.revisedCount }} Revising</span>
+                <span v-if="ex.masteredCount > 0" class="ef-chip ef-tone-success ef-tabular">{{ ex.masteredCount }} Mastered</span>
+              </div>
+              <div class="ef-err-progress-track" aria-hidden="true">
+                <div class="ef-err-progress-mastered" :style="{ width: (ex.count ? Math.round((ex.masteredCount / ex.count) * 100) : 0) + '%' }"></div>
+                <div class="ef-err-progress-revised" :style="{ width: (ex.count ? Math.round((ex.revisedCount / ex.count) * 100) : 0) + '%' }"></div>
+              </div>
+              <div class="ef-err-card-cta">
+                <span>{{ ex.count }} wrong {{ ex.count === 1 ? 'question' : 'questions' }}</span>
+                <span>{{ selectedExamKey === ex.key ? 'Viewing mistakes ✓' : 'View mistakes →' }}</span>
+              </div>
+            </button>
+          </article>
+        </div>
+      </section>
+
       <!-- Calm Top Filter Row (Exam length + Revise Today + Search + Filters Sheet) -->
-      <div class="ef-card mb-3 p-3 no-print">
+      <div class="ef-err-toolbar-card mb-3 p-3 no-print">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
           <ef-segmented
             :options="typeOptions"
@@ -206,14 +286,16 @@ const ErrorNotebookView = {
       />
 
       <!-- Selected Test Summary Header + Wrong Questions & Explanations -->
-      <div v-else ref="errListRef" class="d-flex flex-column gap-3">
-        <div v-if="activeExamMeta" class="ef-card p-3">
+      <div v-else id="errMistakesPanel" ref="errListRef" class="d-flex flex-column gap-3">
+        <div v-if="activeExamMeta" class="ef-err-selected-banner">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
               <h2 class="h5 mb-1">{{ activeExamMeta.title }}</h2>
-              <div class="small ef-text-secondary">
-                <span class="ef-chip ef-tone-accent me-2">{{ activeExamMeta.examType }}</span>
-                <span v-if="activeExamMeta.latestDate" class="me-2">{{ formatErrDate(activeExamMeta.latestDate) }}</span>
+              <div class="small ef-text-secondary d-flex flex-wrap align-items-center gap-2">
+                <span class="ef-chip ef-tone-accent">{{ activeExamMeta.examType }}</span>
+                <span v-if="activeExamMeta.latestDate" class="ef-err-date-pill">
+                  <i class="bi bi-calendar3" aria-hidden="true"></i>{{ formatErrDate(activeExamMeta.latestDate) }}
+                </span>
                 <span>{{ activeExamMeta.count }} wrong {{ activeExamMeta.count === 1 ? 'attempt' : 'attempts' }}</span>
               </div>
             </div>
@@ -255,7 +337,7 @@ const ErrorNotebookView = {
               v-for="err in group.items"
               :key="err.id"
               class="ef-mistake-row p-3"
-              :class="{ 'is-mastered': err.status === 'Mastered' }"
+              :class="{ 'is-mastered': err.status === 'Mastered', 'is-revising': err.status === 'Revised' }"
             >
               <!-- Card Header Strip + Review Tools Toggle -->
               <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
@@ -292,7 +374,7 @@ const ErrorNotebookView = {
               </div>
 
               <!-- Shared Context / Paragraph / DI Dataset / Graph -->
-              <div v-if="errorGroup(err)" class="mb-3 p-3 rounded-3 border bg-body-tertiary" data-testid="error-shared-context">
+              <div v-if="errorGroup(err)" class="mb-3 ef-err-context-box" data-testid="error-shared-context">
                 <div class="fw-semibold small text-uppercase text-muted mb-1">
                   {{ errorGroup(err).title || 'Shared Context / Paragraph / Dataset' }}
                 </div>
@@ -634,12 +716,18 @@ const ErrorNotebookView = {
             title: e.exam_title || "Test",
             examType: e.exam_type || "Mock",
             count: 0,
+            unresolvedCount: 0,
+            revisedCount: 0,
+            masteredCount: 0,
             latestMs: ts,
             latestDate: e.created_at || null,
           });
         }
         const entry = map.get(key);
         entry.count += 1;
+        if (e.status === "Mastered") entry.masteredCount += 1;
+        else if (e.status === "Revised") entry.revisedCount += 1;
+        else entry.unresolvedCount += 1;
         if (ts > entry.latestMs) {
           entry.latestMs = ts;
           entry.latestDate = e.created_at || entry.latestDate;
@@ -651,6 +739,17 @@ const ErrorNotebookView = {
         return ((Number(a.examId) || 0) - (Number(b.examId) || 0)) * dir;
       });
     });
+
+    function selectExamCard(key) {
+      selectedExamKey.value = key;
+      visibleCount.value = 25;
+      Vue.nextTick(() => {
+        const el = errListRef.value;
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    }
 
     const filteredAvailableExams = computed(() => {
       const q = testSearchText.value.trim().toLowerCase();
@@ -1105,6 +1204,7 @@ const ErrorNotebookView = {
       availableExams,
       filteredAvailableExams,
       activeExamMeta,
+      selectExamCard,
       removeSelectedExam,
       scopedErrors,
       visibleCount,

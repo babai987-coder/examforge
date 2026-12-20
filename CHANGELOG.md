@@ -1,5 +1,8 @@
 # Changelog
 
+## v3.1.7 — Error Analysis Date-Wise Test Cards & Cohesive Studio Styling
+- **Error Analysis Date-Wise Test Cards (`ErrorNotebookView.js`, `styles.css`)**: Added a responsive `#errTestCardsGrid` section showing each exam as a date-stamped card (`.ef-err-test-card` with `.ef-err-date-pill`, duration chip, `To practice` / `Revising` / `Mastered` counts, mastery progress bar, click-to-view mistakes button `.ef-err-test-card-btn`, and direct `Delete` test button `.ef-err-card-del-btn`), plus cohesive Light/Dark styling across `#errTestCardsGrid`, `.ef-err-toolbar-card`, `.ef-err-selected-banner`, `.ef-err-context-box`, and status-accented `.ef-mistake-row` cards.
+
 ## v3.1.6 — Date-Wise Sorting, Universal Search, Remove Test Everywhere & Parser-Aligned Format Studio
 - **Date-Wise Sorting, Search Boxes & "Remove Test" Across Every View (`routes/exams.py`, `routes/attempts.py`, `routes/errors.py`, `services/analytics.py`, `TakeTestView.js`, `SolutionsView.js`, `ErrorNotebookView.js`, `DashboardView.js`)**:
   - Added date-wise `Newest first` / `Oldest first` sorting (`GET /api/exams?sort=newest|oldest`, `GET /api/attempts?sort=newest|oldest`, `#examSortSelect`, `#solutionsSortSelect`, `#errExamSortSelect`, `#dashRecentSort`) with visible creation/attempt dates across Test Library, Answers & Solutions, Error Analysis, and Dashboard Recent Attempts.

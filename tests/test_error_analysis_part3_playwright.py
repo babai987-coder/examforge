@@ -131,12 +131,18 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
 
             # Default selects Mock Paper Alpha -> Maths question from Beta is hidden until Beta is chosen
             assert page.locator("text=Subtract 2 to get").count() == 0
-            beta_opt_val = page.locator("#errExamSelect option:has-text('Mock Paper Beta')").get_attribute("value")
-            page.select_option("#errExamSelect", beta_opt_val)
+            # Verify date-wise test cards grid + click card switches mistakes + sort flips order
+            page.wait_for_selector("#errTestCardsGrid .ef-err-test-card", timeout=5000)
+            card_titles_newest = page.locator("#errTestCardsGrid .ef-err-test-card-title").all_text_contents()
+            assert card_titles_newest == ["Mock Paper Alpha", "Mock Paper Beta"]
+            page.locator(".ef-err-test-card-btn:has-text('Mock Paper Beta')").click()
             page.wait_for_selector("text=Subtract 2 to get", timeout=5000)
             assert page.locator("text=Force unit is").count() == 0
-            alpha_opt_val = page.locator("#errExamSelect option:has-text('Mock Paper Alpha')").get_attribute("value")
-            page.select_option("#errExamSelect", alpha_opt_val)
+            page.select_option("#errExamSortSelect", "oldest")
+            page.wait_for_timeout(150)
+            assert page.locator("#errTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["Mock Paper Beta", "Mock Paper Alpha"]
+            page.select_option("#errExamSortSelect", "newest")
+            page.locator(".ef-err-test-card-btn:has-text('Mock Paper Alpha')").click()
             page.wait_for_selector("text=Force unit is", timeout=5000)
 
             # 1) Unsolved Q3 excluded -> only 2 accordions; only first Subject group accordion is expanded by default
@@ -184,15 +190,20 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
             # 5) Axe Light/Dark Desktop & Mobile
             _assert_zero_axe(axe, page, "Error Analysis Desktop 1440 Light")
             page.evaluate("store.toggleTheme()")
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
             _assert_zero_axe(axe, page, "Error Analysis Desktop 1440 Dark")
 
             page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
             _assert_zero_axe(axe, page, "Error Analysis Mobile 390 Dark")
             page.evaluate("store.toggleTheme()")
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
             _assert_zero_axe(axe, page, "Error Analysis Mobile 390 Light")
+
+            # 6) Delete directly from Test Card removes the card cleanly
+            page.locator("button[aria-label='Delete test Mock Paper Beta']").click()
+            page.wait_for_timeout(300)
+            assert page.locator("#errTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["Mock Paper Alpha"]
 
             ctx.close()
             browser.close()

@@ -1912,14 +1912,20 @@ code {
 .ef-mistake-row {
   background: var(--ef-bg-card);
   border: 1px solid var(--ef-border);
+  border-left: 4px solid var(--ef-danger);
   border-radius: var(--ef-r-lg);
-  transition: border-color var(--ef-dur-fast) ease, box-shadow var(--ef-dur-fast) ease;
+  box-shadow: var(--ef-shadow);
+  transition: border-color var(--ef-dur-fast) ease, box-shadow var(--ef-dur-fast) ease, transform var(--ef-dur-fast) ease;
 }
 .ef-mistake-row:hover {
   border-color: var(--ef-border-strong);
 }
+.ef-mistake-row.is-revising {
+  border-left-color: var(--ef-warning);
+}
 .ef-mistake-row.is-mastered {
-  opacity: 0.85;
+  border-left-color: var(--ef-success);
+  opacity: 0.88;
 }
 .ef-accordion-btn {
   background: var(--ef-bg-raised);
@@ -1927,11 +1933,203 @@ code {
   border-radius: var(--ef-r-md);
   width: 100%;
   text-align: left;
+  transition: border-color var(--ef-dur-fast) ease, background var(--ef-dur-fast) ease;
+}
+.ef-accordion-btn:hover {
+  border-color: var(--ef-border-strong);
+}
+
+/* Error Analysis Date-Wise Test Cards & Calm Section Styling */
+.ef-err-toolbar-card {
+  background: var(--ef-bg-card);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-lg);
+  box-shadow: var(--ef-shadow);
+}
+.ef-err-tests-section {
+  background: var(--ef-bg-card);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-lg);
+  padding: 18px;
+  box-shadow: var(--ef-shadow);
+}
+.ef-err-test-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 14px;
+}
+@media (max-width: 575.98px) {
+  .ef-err-test-grid {
+    grid-template-columns: 1fr;
+  }
+  .ef-err-tests-section {
+    padding: 14px;
+  }
+}
+.ef-err-test-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--ef-bg-card);
+  border: 1.5px solid var(--ef-border);
+  border-radius: var(--ef-r-lg);
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  transition: border-color var(--ef-dur-fast) ease, box-shadow var(--ef-dur-base) ease, transform var(--ef-dur-fast) ease, background var(--ef-dur-fast) ease;
+}
+.ef-err-test-card::before {
+  content: "";
+  display: block;
+  height: 4px;
+  width: 100%;
+  background: var(--ef-border-strong);
+  transition: background var(--ef-dur-fast) ease;
+}
+.ef-err-test-card:hover {
+  border-color: var(--ef-border-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.12);
+}
+.ef-err-test-card.is-active {
+  border-color: var(--ef-accent);
+  background: linear-gradient(180deg, var(--ef-accent-tint-12) 0%, var(--ef-bg-card) 58%);
+  box-shadow: 0 10px 24px -8px var(--ef-accent-tint-20);
+}
+.ef-err-test-card.is-active::before {
+  background: var(--ef-accent);
+}
+.ef-err-test-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 4px;
+}
+.ef-err-date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--ef-r-full);
+  background: var(--ef-bg-raised);
+  border: 1px solid var(--ef-border);
+  color: var(--ef-text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ef-err-card-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: var(--ef-r-sm);
+  border: 1px solid var(--ef-border);
+  background: var(--ef-bg-card);
+  color: var(--ef-danger);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--ef-dur-fast) ease, border-color var(--ef-dur-fast) ease;
+}
+.ef-err-card-del-btn:hover,
+.ef-err-card-del-btn:focus-visible {
+  background: var(--ef-danger-soft);
+  border-color: var(--ef-danger);
+  outline: none;
+}
+[data-bs-theme="dark"] .ef-err-card-del-btn {
+  color: #FCA5A5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+[data-bs-theme="dark"] .ef-err-card-del-btn:hover,
+[data-bs-theme="dark"] .ef-err-card-del-btn:focus-visible {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: #FCA5A5;
+  color: #FECACA;
+}
+.ef-err-test-card-btn {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 8px 14px 14px;
+  color: inherit;
+  cursor: pointer;
+}
+.ef-err-test-card-btn:focus-visible {
+  outline: 2px solid var(--ef-accent);
+  outline-offset: -2px;
+  border-radius: 0 0 var(--ef-r-lg) var(--ef-r-lg);
+}
+.ef-err-test-card-title {
+  font-family: var(--ef-font-heading);
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--ef-text-strong);
+  line-height: 1.35;
+  margin-bottom: 8px;
+}
+.ef-err-progress-track {
+  display: flex;
+  height: 6px;
+  width: 100%;
+  border-radius: var(--ef-r-full);
+  background: var(--ef-bg-raised);
+  overflow: hidden;
+  margin: 10px 0 8px;
+}
+.ef-err-progress-mastered {
+  background: var(--ef-success);
+  transition: width var(--ef-dur-base) ease;
+}
+.ef-err-progress-revised {
+  background: var(--ef-warning);
+  transition: width var(--ef-dur-base) ease;
+}
+.ef-err-card-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ef-text-muted);
+  margin-top: auto;
+  padding-top: 4px;
+}
+.ef-err-test-card.is-active .ef-err-card-cta {
+  color: var(--ef-accent-ink);
+}
+[data-bs-theme="dark"] .ef-err-test-card.is-active .ef-err-card-cta {
+  color: var(--ef-text-strong);
+}
+.ef-err-selected-banner {
+  background: var(--ef-bg-card);
+  border: 1px solid var(--ef-border);
+  border-left: 4px solid var(--ef-accent);
+  border-radius: var(--ef-r-lg);
+  padding: 16px 18px;
+  box-shadow: var(--ef-shadow);
+}
+.ef-err-context-box {
+  background: var(--ef-bg-raised);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md);
+  padding: 12px 14px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ef-arena-task-row, .ef-arena-breathe-circle, .ef-mistake-row {
+  .ef-arena-task-row, .ef-arena-breathe-circle, .ef-mistake-row,
+  .ef-err-test-card, .ef-err-test-card::before, .ef-err-progress-mastered, .ef-err-progress-revised {
     transition: none !important;
     animation: none !important;
+    transform: none !important;
   }
 }
 .ef-underline {
