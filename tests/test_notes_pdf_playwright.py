@@ -83,10 +83,12 @@ def _register_user(page, base_url: str, username: str, password: str = "StrongPa
         page.fill("#authInvite", "TESTINVITE")
     page.get_by_role("button", name="Create Account").click()
     page.wait_for_selector("header.ef-header", timeout=15000)
+    page.wait_for_load_state("networkidle")
     skip_btn = page.get_by_role("button", name="Skip Tour")
     try:
         skip_btn.first.wait_for(state="visible", timeout=8000)
-        skip_btn.first.click()
+        with page.expect_response(lambda r: "/api/auth/onboarding-done" in r.url, timeout=8000):
+            skip_btn.first.click()
     except Exception:
         pass
     page.wait_for_selector(".ef-modal-backdrop", state="detached", timeout=15000)

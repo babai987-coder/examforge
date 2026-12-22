@@ -192,6 +192,27 @@ def test_submit_unlock_ui_boundaries_transition_skew_and_axe(tmp_path: Path, mon
             page.locator("#confirmSubmitBtn").click()
             page.wait_for_selector("text=Answers & Solutions", timeout=10000)
 
+            # 7. Customize Timer on Publish screen (including clamping submit unlock) & verify live runner countdown
+            page.goto(f"{base_url}/#/take-test", wait_until="networkidle")
+            page.wait_for_selector("input[type='file']", state="attached")
+            page.set_input_files("input[type='file']", str(v1_pdf))
+            page.wait_for_selector("#reviewDurationMin", timeout=15000)
+            assert page.locator("#reviewDurationMin").input_value() == "60"
+            page.fill("#reviewExamTitle", "Custom Timer Paper")
+            page.fill("#reviewDurationMin", "5")
+            page.locator("#reviewDurationMin").dispatch_event("change")
+            page.wait_for_timeout(100)
+            assert page.locator("#reviewSubmitUnlock").input_value() == "5"
+            page.fill("#reviewDurationMin", "42")
+            page.locator("#reviewDurationMin").dispatch_event("change")
+            page.get_by_role("button", name="Publish Test (1 Qs)").click()
+            page.wait_for_selector("text=Custom Timer Paper", timeout=10000)
+            assert page.locator(".ef-card:has-text('Custom Timer Paper'):has-text('42 min')").count() == 1
+            page.locator(".ef-card:has-text('Custom Timer Paper') button:has-text('Start')").first.click()
+            page.wait_for_selector("#submitTestBtn", timeout=10000)
+            timer_txt = page.locator(".ef-timer-pill").inner_text()
+            assert ("41:" in timer_txt) or ("42:" in timer_txt), f"Unexpected timer text: {timer_txt}"
+
             ctx.close()
             browser.close()
     finally:

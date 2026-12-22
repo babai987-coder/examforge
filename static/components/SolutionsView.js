@@ -44,9 +44,82 @@ const SolutionsView = {
         />
       </div>
 
-      <template v-else-if="detail">
+      <template v-else>
+        <!-- Date-Wise Submitted Exam Cards -->
+        <section id="solutionsTestCardsGrid" class="ef-err-tests-section mb-4" aria-label="Submitted tests date-wise">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <h2 class="h5 mb-0">Submitted Tests (Sorted Date-Wise)</h2>
+              <p class="small text-muted mb-0">Click any test card to inspect its answers, score breakdown &amp; solutions, or delete a test.</p>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="ef-chip ef-tone-neutral">{{ sortedAttempts.length }} test{{ sortedAttempts.length === 1 ? '' : 's' }}</span>
+            </div>
+          </div>
+
+          <div v-if="sortedAttempts.length === 0" class="border rounded p-3 text-center small text-muted">
+            No submitted tests match your search.
+          </div>
+
+          <div v-else class="ef-err-test-grid">
+            <article
+              v-for="att in sortedAttempts"
+              :key="'sol-card-' + att.id"
+              class="ef-err-test-card"
+              :class="{ 'is-active': att.id === selectedAttemptId }"
+            >
+              <div class="ef-err-test-card-head">
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                  <span class="ef-err-date-pill">
+                    <i class="bi bi-calendar3" aria-hidden="true"></i>
+                    {{ formatAttemptDate(att.submitted_at || att.started_at) || 'Recent' }}
+                  </span>
+                  <span class="ef-chip ef-tone-neutral">{{ att.duration_min ? att.duration_min + 'm' : att.exam_type }}</span>
+                  <span v-if="att.is_retry" class="ef-chip ef-tone-info">Retry</span>
+                </div>
+                <button
+                  v-if="att.exam_id"
+                  type="button"
+                  class="ef-err-card-del-btn"
+                  :aria-label="'Delete test ' + att.exam_title"
+                  :title="'Delete ' + att.exam_title + ' everywhere'"
+                  @click.stop="removeExamById(att.exam_id, att.exam_title)"
+                >
+                  <i class="bi bi-trash3" aria-hidden="true"></i>
+                  <span class="d-none d-sm-inline">Delete</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="ef-err-test-card-btn"
+                :aria-pressed="att.id === selectedAttemptId ? 'true' : 'false'"
+                @click="selectAttemptCard(att.id)"
+              >
+                <div class="ef-err-test-card-title">{{ att.exam_title }}</div>
+                <div class="d-flex flex-wrap gap-1 mt-1">
+                  <span class="ef-chip" :class="att.has_answer_key ? 'ef-tone-accent' : 'ef-tone-warning'">
+                    {{ att.has_answer_key ? (att.score + '/' + att.max_score) : 'Unscored' }}
+                  </span>
+                  <span class="ef-chip ef-tone-success">{{ att.correct_count || 0 }} Correct</span>
+                  <span class="ef-chip ef-tone-danger">{{ att.wrong_count || 0 }} Wrong</span>
+                  <span class="ef-chip ef-tone-neutral">{{ att.skipped_count || 0 }} Skipped</span>
+                </div>
+                <div v-if="(att.total_questions || 0) > 0" class="ef-err-progress-track" aria-hidden="true">
+                  <div class="ef-err-progress-mastered" :style="{ width: (((att.correct_count || 0) / att.total_questions) * 100) + '%' }"></div>
+                  <div class="ef-sol-progress-wrong" :style="{ width: (((att.wrong_count || 0) / att.total_questions) * 100) + '%' }"></div>
+                </div>
+                <div class="ef-err-card-cta">
+                  <span>{{ att.total_questions || 0 }} question{{ (att.total_questions || 0) === 1 ? '' : 's' }}</span>
+                  <span>{{ att.id === selectedAttemptId ? 'Viewing solutions \u2713' : 'View solutions \u2192' }}</span>
+                </div>
+              </button>
+            </article>
+          </div>
+        </section>
+
+        <template v-if="detail">
         <!-- Answer Key & Solutions Action Bar -->
-        <div class="ef-card mb-4">
+        <div ref="solDetailRef" id="solutionsDetailBar" class="ef-card mb-4">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
               <h2 class="h5 mb-1">
@@ -378,6 +451,7 @@ const SolutionsView = {
             </div>
           </div>
         </div>
+        </template>
       </template>
 
       <!-- Manual Answer Key Grid Modal -->
@@ -529,6 +603,7 @@ const SolutionsView = {
       overrides: {},
     });
     const listRef = ref(null);
+    const solDetailRef = ref(null);
 
     const hasUnverifiedPdfKey = computed(() => {
       if (!detail.value) return false;
@@ -647,16 +722,16 @@ const SolutionsView = {
       if (selectedAttemptId.value) await loadAttempt();
     }
 
-    async function removeCurrentExam() {
-      const exId = detail.value?.exam?.id;
-      const exTitle = detail.value?.exam?.title || "test";
+    async function removeExamById(exId, exTitle = "test") {
       if (!exId) return;
       try {
         await api.del(`/api/exams/${exId}`);
         if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
           await localDb.clearSwrCache(store.user.id);
         }
-        detail.value = null;
+        if (detail.value?.exam?.id === exId) {
+          detail.value = null;
+        }
         store.toast(`Removed "${exTitle}" everywhere.`, "info", async () => {
           await api.post(`/api/exams/${exId}/restore`, {});
           if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
@@ -667,6 +742,23 @@ const SolutionsView = {
         await loadAttempts();
       } catch (err) {
         store.toast(err.message, "error");
+      }
+    }
+
+    async function removeCurrentExam() {
+      const exId = detail.value?.exam?.id;
+      const exTitle = detail.value?.exam?.title || "test";
+      await removeExamById(exId, exTitle);
+    }
+
+    async function selectAttemptCard(attId) {
+      if (!attId) return;
+      selectedAttemptId.value = attId;
+      await loadAttempt();
+      await nextTick();
+      if (solDetailRef.value && typeof solDetailRef.value.scrollIntoView === "function") {
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        solDetailRef.value.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
       }
     }
 
@@ -1033,7 +1125,10 @@ const SolutionsView = {
       attemptSort,
       questionSearch,
       removeCurrentExam,
+      removeExamById,
+      selectAttemptCard,
       selectedAttemptId,
+      solDetailRef,
       detail,
       filter,
       filteredQuestions,

@@ -484,7 +484,46 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
             assert page.get_by_text("VA DM DI Combined").first.is_visible()
             _assert_zero_axe(axe, page, "Dashboard Recent Search & Sort")
 
+            # Also seed a submitted attempt for Older Archive Test so Solutions shows date-wise exam cards
+            with app.app_context():
+                u = User.query.filter_by(username="va_dm_di_student").first()
+                ex_old = Exam.query.filter_by(user_id=u.id, title="Older Archive Test").first()
+                q_old = Question.query.filter_by(exam_id=ex_old.id).first()
+                old_dt = datetime.now(timezone.utc) - timedelta(days=5)
+                att_old = Attempt(
+                    user_id=u.id, exam_id=ex_old.id, started_at=old_dt, submitted_at=old_dt + timedelta(minutes=10),
+                    status="submitted", score=4.0, max_score=4.0,
+                )
+                db.session.add(att_old)
+                db.session.flush()
+                db.session.add(Response(user_id=u.id, attempt_id=att_old.id, question_id=q_old.id, chosen_option="A", status="answered", is_correct=True))
+                db.session.commit()
+
             page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.wait_for_selector("#solutionsTestCardsGrid .ef-err-test-card", timeout=10000)
+            sol_titles_newest = page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents()
+            assert sol_titles_newest == ["VA DM DI Combined", "Older Archive Test"]
+
+            # Click Older Archive Test card -> loads its question, sort flips order, axe Light & Dark zero violations, Delete button works directly
+            page.locator("#solutionsTestCardsGrid .ef-err-test-card-btn:has-text('Older Archive Test')").click()
+            page.wait_for_selector("text=Old Q?", timeout=8000)
+            page.select_option("#solutionsSortSelect", "oldest")
+            page.wait_for_timeout(150)
+            assert page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["Older Archive Test", "VA DM DI Combined"]
+            page.select_option("#solutionsSortSelect", "newest")
+            page.locator("#solutionsTestCardsGrid .ef-err-test-card-btn:has-text('VA DM DI Combined')").click()
+            page.wait_for_selector("text=PASSAGE_VA_UNIQUE", timeout=8000)
+            _assert_zero_axe(axe, page, "Solutions Date Cards Light")
+            page.evaluate("store.toggleTheme()")
+            page.wait_for_timeout(300)
+            _assert_zero_axe(axe, page, "Solutions Date Cards Dark")
+            page.evaluate("store.toggleTheme()")
+            page.wait_for_timeout(300)
+
+            page.locator("#solutionsTestCardsGrid button[aria-label='Delete test Older Archive Test']").click()
+            page.wait_for_timeout(300)
+            assert page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["VA DM DI Combined"]
+
             page.wait_for_selector("#solutionsQuestionSearch", timeout=10000)
             page.fill("#solutionsQuestionSearch", "Plasticity supports transfer")
             page.wait_for_timeout(150)

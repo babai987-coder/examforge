@@ -217,6 +217,7 @@ def list_attempts():
             "exam_id": a.exam_id,
             "exam_title": a.exam.title if a.exam else "",
             "exam_type": a.exam.type if a.exam else "1h",
+            "duration_min": int(a.exam.duration_min or 60) if a.exam else 60,
             "submit_unlock_minutes": a.effective_submit_unlock_minutes(),
             "started_at": a.started_at.isoformat() if a.started_at else None,
             "ends_at": a.ends_at.isoformat() if a.ends_at else None,

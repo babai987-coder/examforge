@@ -2093,6 +2093,19 @@ code {
   background: var(--ef-warning);
   transition: width var(--ef-dur-base) ease;
 }
+.ef-sol-progress-wrong {
+  background: var(--ef-danger);
+  transition: width var(--ef-dur-base) ease;
+}
+[data-bs-theme="dark"] .ef-err-progress-mastered {
+  background: #34D399;
+}
+[data-bs-theme="dark"] .ef-err-progress-revised {
+  background: #FBBF24;
+}
+[data-bs-theme="dark"] .ef-sol-progress-wrong {
+  background: #F87171;
+}
 .ef-err-card-cta {
   display: flex;
   align-items: center;

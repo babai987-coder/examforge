@@ -156,31 +156,57 @@ const TakeTestView = {
 
         <!-- Exam Settings Row -->
         <div v-if="reviewStage === 'full'" class="row g-2 mb-3">
-          <div class="col-md-3">
+          <div class="col-12 col-md-4">
             <label for="reviewExamTitle" class="form-label small fw-semibold">Test Title</label>
             <input id="reviewExamTitle" type="text" class="form-control form-control-sm" v-model="reviewDraft.title" />
           </div>
-          <div class="col-4 col-md-2">
+          <div class="col-6 col-md-2">
+            <label for="reviewDurationMin" class="form-label small fw-semibold">Timer (min)</label>
+            <input
+              id="reviewDurationMin"
+              type="number"
+              min="1"
+              max="600"
+              step="1"
+              class="form-control form-control-sm"
+              v-model.number="reviewDraft.duration_min"
+              @change="clampReviewTiming"
+              title="Customize exam timer duration in minutes (1 to 600)"
+            />
+          </div>
+          <div class="col-6 col-md-2">
             <label for="reviewMarksPos" class="form-label small fw-semibold">Marks (+)</label>
             <input id="reviewMarksPos" type="number" step="0.5" class="form-control form-control-sm" v-model.number="reviewDraft.marks_correct" />
           </div>
-          <div class="col-4 col-md-2">
+          <div class="col-6 col-md-2">
             <label for="reviewMarksNeg" class="form-label small fw-semibold">Negative (-)</label>
             <input id="reviewMarksNeg" type="number" step="0.25" class="form-control form-control-sm" v-model.number="reviewDraft.marks_negative" />
           </div>
-          <div class="col-4 col-md-2">
+          <div class="col-6 col-md-2">
             <label for="reviewSubmitUnlock" class="form-label small fw-semibold">Submit Unlock (min)</label>
-            <input id="reviewSubmitUnlock" type="number" min="0" :max="reviewDraft.duration_min" class="form-control form-control-sm" v-model.number="reviewDraft.submit_unlock_minutes" title="Minutes before exam end when Submit unlocks (0 = always unlocked)" />
+            <input
+              id="reviewSubmitUnlock"
+              type="number"
+              min="0"
+              :max="reviewDraft.duration_min"
+              class="form-control form-control-sm"
+              v-model.number="reviewDraft.submit_unlock_minutes"
+              @change="clampReviewTiming"
+              title="Minutes before exam end when Submit unlocks (0 = always unlocked)"
+            />
           </div>
-          <div class="col-md-3 d-flex align-items-end gap-3 pb-1">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="shufQ" v-model="reviewDraft.shuffle_questions" />
-              <label class="form-check-label small" for="shufQ">Shuffle Qs</label>
+          <div class="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+              <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="shufQ" v-model="reviewDraft.shuffle_questions" />
+                <label class="form-check-label small" for="shufQ">Shuffle Qs</label>
+              </div>
+              <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="shufO" v-model="reviewDraft.shuffle_options" />
+                <label class="form-check-label small" for="shufO">Shuffle Options</label>
+              </div>
             </div>
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="shufO" v-model="reviewDraft.shuffle_options" />
-              <label class="form-check-label small" for="shufO">Shuffle Options</label>
-            </div>
+            <span class="small text-muted">Custom timer: <strong>{{ reviewDraft.duration_min || 60 }} min</strong> (1–600 min)</span>
           </div>
           <div class="col-12">
             <div class="d-flex flex-wrap align-items-center gap-2 small bg-body-tertiary rounded p-2 border">
@@ -1356,7 +1382,9 @@ const TakeTestView = {
         const label = examTypes.find((t) => t.key === targetType)?.label || targetType;
         store.toast(`Switched to ${label} tab from PDF header.`, "info");
       }
-      const dur = examTypes.find((t) => t.key === targetType)?.duration || 60;
+      const defaultDur = examTypes.find((t) => t.key === targetType)?.duration || 60;
+      const metaDur = meta && meta.duration_min != null ? Number(meta.duration_min) : NaN;
+      const dur = Number.isFinite(metaDur) && metaDur >= 1 && metaDur <= 600 ? Math.round(metaDur) : defaultDur;
       let defaultByType = {};
       try {
         defaultByType = JSON.parse(store.settings.marks_by_type || "{}");
@@ -2413,8 +2441,20 @@ const TakeTestView = {
       }
     }
 
+    function clampReviewTiming() {
+      if (!reviewDraft.value) return;
+      const fallbackDur = examTypes.find((t) => t.key === reviewDraft.value.type)?.duration || 60;
+      const rawDur = Number(reviewDraft.value.duration_min);
+      const dur = Number.isFinite(rawDur) && rawDur >= 1 ? Math.min(600, Math.round(rawDur)) : fallbackDur;
+      reviewDraft.value.duration_min = dur;
+      const rawUnlock = Number(reviewDraft.value.submit_unlock_minutes);
+      const unlock = Number.isFinite(rawUnlock) && rawUnlock >= 0 ? Math.round(rawUnlock) : 0;
+      reviewDraft.value.submit_unlock_minutes = Math.min(dur, unlock);
+    }
+
     async function publishExam() {
       if (!reviewDraft.value || reviewDraft.value.questions.length === 0) return;
+      clampReviewTiming();
       publishing.value = true;
       try {
         const draft = reviewDraft.value;
@@ -2738,6 +2778,7 @@ const TakeTestView = {
       isReviewAnswerSelected,
       toggleReviewAnswer,
       reviewGroupFor,
+      clampReviewTiming,
       publishExam,
       startExam,
       deleteExam,
