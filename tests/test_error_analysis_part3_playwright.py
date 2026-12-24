@@ -210,3 +210,106 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
     finally:
         server.shutdown()
 
+
+def test_starred_questions_from_solutions_appear_in_error_analysis_and_retry(app):
+    """Starring a question in Answers & Solutions adds it to Error Analysis, persists Review tools notes, works in Retry Mode, and unstarring removes non-wrong items."""
+    from services.error_entries import purge_unsolved_error_entries
+
+    axe = axe_mod.Axe()
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        with pw.sync_playwright() as p:
+            browser = _launch_browser(p)
+            ctx = browser.new_context(viewport={"width": 1280, "height": 844}, service_workers="block")
+            page = ctx.new_page()
+
+            _register_and_login(page, base_url, "star_err_student")
+
+            with app.app_context():
+                u = User.query.filter_by(username="star_err_student").first()
+                ex = Exam(user_id=u.id, title="Starred Sync Mock", type="1h", duration_min=60)
+                db.session.add(ex)
+                db.session.flush()
+                q1 = Question(
+                    exam_id=ex.id, number=1, question_type="single_correct", subject="Quant",
+                    topic="Arithmetic", text="STARRED_CORRECT_Q: What is 12 * 12?",
+                    options_json='{"A":"120","B":"144","C":"132","D":"156"}',
+                    correct_option="B", explanation="12 squared is **144**.",
+                )
+                q2 = Question(
+                    exam_id=ex.id, number=2, question_type="single_correct", subject="Quant",
+                    topic="Algebra", text="UNSTARRED_SKIPPED_MUST_STAY_HIDDEN",
+                    options_json='{"A":"1","B":"2"}',
+                    correct_option="A", explanation="Always 1.",
+                )
+                db.session.add_all([q1, q2])
+                db.session.flush()
+                now = datetime.now(timezone.utc)
+                att = Attempt(
+                    user_id=u.id, exam_id=ex.id, started_at=now - timedelta(minutes=10),
+                    submitted_at=now, status="submitted", score=4.0, max_score=8.0,
+                )
+                db.session.add(att)
+                db.session.flush()
+                db.session.add_all([
+                    Response(user_id=u.id, attempt_id=att.id, question_id=q1.id, chosen_option="B", status="answered", is_correct=True),
+                    Response(user_id=u.id, attempt_id=att.id, question_id=q2.id, chosen_option=None, status="not_visited", is_correct=None),
+                ])
+                db.session.commit()
+                q1_id = q1.id
+
+            # Initially Error Analysis has nothing (Q1 correct, Q2 skipped, nothing starred)
+            page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("text=No mistakes found", timeout=10000)
+
+            # Star Q1 inside Answers & Solutions
+            page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.wait_for_selector("text=STARRED_CORRECT_Q", timeout=10000)
+            page.locator("button[title='Star question']").first.click()
+            page.wait_for_selector("button[title='Star question'] i.bi-star-fill", timeout=5000)
+
+            # Open Error Analysis -> Q1 appears with Starred badge & green answer pill; skipped Q2 stays hidden
+            page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("text=STARRED_CORRECT_Q", timeout=10000)
+            assert page.locator(".ef-mistake-row:has-text('Starred')").count() == 1
+            assert page.locator("text=UNSTARRED_SKIPPED_MUST_STAY_HIDDEN").count() == 0
+            assert page.locator("text=12 squared is").is_visible()
+
+            # Save note/reason on starred question via Review tools -> persists across reload
+            page.locator(".ef-err-expand-btn").first.click()
+            page.wait_for_selector("button:has-text('Concept gap')", timeout=5000)
+            assert page.locator("button:has-text('Mark my answer correct')").count() == 0
+            page.get_by_role("button", name="Concept gap").click()
+            page.wait_for_selector("text=Mistake note saved.", timeout=5000)
+            _assert_zero_axe(axe, page, "Error Analysis Starred Question Light")
+
+            # Purge unsolved errors keeps starred entry intact
+            with app.app_context():
+                assert purge_unsolved_error_entries() == 0
+
+            # Practice Retry Mode includes starred question
+            page.get_by_role("button", name="Practice these mistakes").click()
+            page.wait_for_url("**/#/exam/**", timeout=10000)
+            page.wait_for_selector("text=STARRED_CORRECT_Q", timeout=10000)
+
+            # Unstar Q1 in Answers & Solutions -> Error Analysis removes non-wrong question
+            page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.wait_for_selector("button[title='Star question'] i.bi-star-fill", timeout=10000)
+            page.locator("button[title='Star question']").first.click()
+            page.wait_for_selector("button[title='Star question'] i.bi-star:not(.bi-star-fill)", timeout=5000)
+
+            page.goto(f"{base_url}/#/errors", wait_until="networkidle")
+            page.wait_for_selector("text=No mistakes found", timeout=10000)
+            assert page.locator("text=STARRED_CORRECT_Q").count() == 0
+
+            # Unused helper var check avoided cleanly
+            assert q1_id > 0
+
+            ctx.close()
+            browser.close()
+    finally:
+        server.shutdown()
+

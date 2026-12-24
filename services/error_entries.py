@@ -73,7 +73,17 @@ def purge_unsolved_error_entries() -> int:
         for aid, is_retry in db.session.query(Attempt.id, Attempt.is_retry).filter(Attempt.id.in_(att_ids)).all():
             retry_map[aid] = bool(is_retry)
 
+    starred_qids: set[int] = set()
+    if q_ids:
+        from models import Question
+
+        starred_qids = {
+            qid for (qid,) in db.session.query(Question.id).filter(Question.id.in_(q_ids), Question.starred.is_(True)).all()
+        }
+
     for err in entries:
+        if err.question_id in starred_qids:
+            continue
         orig_resp = resp_map.get((err.attempt_id, err.question_id))
         if orig_resp is None:
             continue

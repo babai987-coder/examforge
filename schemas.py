@@ -557,6 +557,7 @@ class ImportBackupSchema(BaseModel):
 
 class RetryErrorsSchema(BaseModel):
     error_ids: list[int] = Field(default_factory=list, max_length=500)
+    question_ids: list[int] = Field(default_factory=list, max_length=500)
     exam_type: Literal["all", "1h", "2h", "3h"] = "all"
 
 

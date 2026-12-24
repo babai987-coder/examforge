@@ -335,7 +335,7 @@ const ErrorNotebookView = {
           <div v-if="isGroupOpen(group.key)" class="d-flex flex-column gap-2 mt-2">
             <div
               v-for="err in group.items"
-              :key="err.id"
+              :key="errKey(err)"
               class="ef-mistake-row p-3"
               :class="{ 'is-mastered': err.status === 'Mastered', 'is-revising': err.status === 'Revised' }"
             >
@@ -351,6 +351,9 @@ const ErrorNotebookView = {
                     v-if="err.question?.source || err.question?.year"
                     class="badge bg-body-secondary text-body border"
                   >{{ err.question.source || err.question.year }}</span>
+                  <span v-if="err.is_starred || err.question?.starred" class="ef-chip ef-tone-warning">
+                    <i class="bi bi-star-fill me-1" aria-hidden="true"></i>Starred
+                  </span>
                   <span v-if="err.question?.topic_path || err.question?.topic" class="ef-filter-chip">
                     {{ err.question?.topic_path || err.question?.topic }}
                   </span>
@@ -365,11 +368,11 @@ const ErrorNotebookView = {
                 <button
                   type="button"
                   class="btn btn-outline-secondary btn-sm ef-touch-target ef-err-expand-btn no-print"
-                  :aria-expanded="isExpanded(err.id) ? 'true' : 'false'"
-                  @click="toggleExpand(err.id)"
+                  :aria-expanded="isExpanded(errKey(err)) ? 'true' : 'false'"
+                  @click="toggleExpand(errKey(err))"
                 >
-                  <i class="bi me-1" :class="isExpanded(err.id) ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true"></i>
-                  <span>{{ isExpanded(err.id) ? 'Hide tools' : 'Review tools' }}</span>
+                  <i class="bi me-1" :class="isExpanded(errKey(err)) ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true"></i>
+                  <span>{{ isExpanded(errKey(err)) ? 'Hide tools' : 'Review tools' }}</span>
                 </button>
               </div>
 
@@ -381,7 +384,7 @@ const ErrorNotebookView = {
                 <ef-rich
                   :content="errorGroup(err).content || ''"
                   :content-format="errorGroup(err).content_format || 'md'"
-                  :question-id="'err-grp-' + err.id + '-' + (errorGroup(err).group_id || errorGroup(err).id)"
+                  :question-id="'err-grp-' + errKey(err) + '-' + (errorGroup(err).group_id || errorGroup(err).id)"
                   scope="group"
                   :figures="errorGroup(err).figures || []"
                 />
@@ -392,7 +395,7 @@ const ErrorNotebookView = {
                 <ef-rich
                   :content="err.question?.text || ''"
                   :content-format="err.question?.content_format || 'plain'"
-                  :question-id="'err-' + err.id"
+                  :question-id="'err-' + errKey(err)"
                   scope="stem"
                   :figures="err.question?.figures || []"
                 />
@@ -410,7 +413,7 @@ const ErrorNotebookView = {
                       <ef-rich
                         :content="err.question.options[opt]"
                         :content-format="err.question?.content_format || 'plain'"
-                        :question-id="'err-' + err.id + '-opt-' + opt"
+                        :question-id="'err-' + errKey(err) + '-opt-' + opt"
                         scope="option"
                         :figures="err.question?.figures || []"
                       />
@@ -421,8 +424,12 @@ const ErrorNotebookView = {
 
               <!-- Wrong vs Correct Summary Pills -->
               <div class="d-flex flex-wrap gap-2 small mb-3">
-                <span v-if="err.chosen_option || err.answer_text" class="ef-chip ef-tone-danger ef-mono">
-                  <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text }}
+                <span
+                  v-if="err.chosen_option || err.answer_text"
+                  class="ef-chip ef-mono"
+                  :class="err.is_correct === true ? 'ef-tone-success' : 'ef-tone-danger'"
+                >
+                  <i class="bi me-1" :class="err.is_correct === true ? 'bi-check-circle' : 'bi-x-circle'" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text }}
                 </span>
                 <span class="ef-chip ef-tone-success ef-mono">
                   <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Correct: {{ formatAcceptedErr(err) }}
@@ -435,7 +442,7 @@ const ErrorNotebookView = {
                 <ef-rich
                   :content="err.question.model_answer"
                   content-format="md"
-                  :question-id="'err-' + err.id + '-model'"
+                  :question-id="'err-' + errKey(err) + '-model'"
                   scope="model_answer"
                   :figures="err.question?.figures || []"
                 />
@@ -445,20 +452,20 @@ const ErrorNotebookView = {
                 <ef-rich
                   :content="err.question.explanation"
                   :content-format="err.question?.content_format || 'plain'"
-                  :question-id="'err-' + err.id + '-exp'"
+                  :question-id="'err-' + errKey(err) + '-exp'"
                   scope="explanation"
                   :figures="err.question?.figures || []"
                 />
               </div>
 
-              <div v-if="err.note && !isExpanded(err.id)" class="small ef-text-secondary mt-2">
+              <div v-if="err.note && !isExpanded(errKey(err))" class="small ef-text-secondary mt-2">
                 <strong>Note:</strong> {{ err.note }}
               </div>
 
               <!-- Collapsed Review Tools (Reason tags, Mastery status, Takeaway note, Overrides) -->
-              <div v-if="isExpanded(err.id)" class="mt-3 pt-3 border-top no-print">
+              <div v-if="isExpanded(errKey(err))" class="mt-3 pt-3 border-top no-print">
                 <!-- Override Buttons -->
-                <div class="d-flex flex-wrap gap-2 mb-3" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text)">
+                <div class="d-flex flex-wrap gap-2 mb-3" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text) && err.is_correct !== true">
                   <button
                     type="button"
                     class="btn btn-outline-success btn-sm ef-touch-target"
@@ -503,9 +510,9 @@ const ErrorNotebookView = {
 
                 <!-- 1-Line Expanding Takeaway Note -->
                 <div>
-                  <label :for="'errNote-' + err.id" class="visually-hidden">Write takeaway or mistake note</label>
+                  <label :for="'errNote-' + errKey(err)" class="visually-hidden">Write takeaway or mistake note</label>
                   <textarea
-                    :id="'errNote-' + err.id"
+                    :id="'errNote-' + errKey(err)"
                     rows="1"
                     class="form-control ef-touch-target"
                     style="resize: vertical;"
@@ -607,7 +614,7 @@ const ErrorNotebookView = {
                 <ef-rich
                   :content="errorGroup(activeFlashErr).content || ''"
                   :content-format="errorGroup(activeFlashErr).content_format || 'md'"
-                  :question-id="'flash-grp-' + activeFlashErr.id + '-' + (errorGroup(activeFlashErr).group_id || errorGroup(activeFlashErr).id)"
+                  :question-id="'flash-grp-' + errKey(activeFlashErr) + '-' + (errorGroup(activeFlashErr).group_id || errorGroup(activeFlashErr).id)"
                   scope="group"
                   :figures="errorGroup(activeFlashErr).figures || []"
                 />
@@ -615,7 +622,7 @@ const ErrorNotebookView = {
               <ef-rich
                 :content="activeFlashErr.question?.text || ''"
                 :content-format="activeFlashErr.question?.content_format || 'plain'"
-                :question-id="'flash-' + activeFlashErr.id"
+                :question-id="'flash-' + errKey(activeFlashErr)"
                 scope="stem"
                 :figures="activeFlashErr.question?.figures || []"
               />
@@ -632,7 +639,7 @@ const ErrorNotebookView = {
                 >Reveal Answer &amp; Explanation (Space)</button>
                 <div v-else class="p-3 rounded-3 border bg-body-tertiary">
                   <div class="d-flex flex-wrap gap-2 mb-2 small">
-                    <span v-if="activeFlashErr.chosen_option || activeFlashErr.answer_text" class="ef-chip ef-tone-danger ef-mono">Your answer: {{ activeFlashErr.chosen_option || activeFlashErr.answer_text }}</span>
+                    <span v-if="activeFlashErr.chosen_option || activeFlashErr.answer_text" class="ef-chip ef-mono" :class="activeFlashErr.is_correct === true ? 'ef-tone-success' : 'ef-tone-danger'">Your answer: {{ activeFlashErr.chosen_option || activeFlashErr.answer_text }}</span>
                     <span class="ef-chip ef-tone-success ef-mono">Correct: {{ formatAcceptedErr(activeFlashErr) }}</span>
                   </div>
                   <ef-rich
@@ -771,7 +778,7 @@ const ErrorNotebookView = {
         const ta = Date.parse(a.created_at || "") || 0;
         const tb = Date.parse(b.created_at || "") || 0;
         if (ta !== tb) return (ta - tb) * dir;
-        return ((Number(a.id) || 0) - (Number(b.id) || 0)) * dir;
+        return ((Number(a.id || a.question_id) || 0) - (Number(b.id || b.question_id) || 0)) * dir;
       });
     });
 
@@ -1080,13 +1087,27 @@ const ErrorNotebookView = {
       }
     }
 
+    function errKey(err) {
+      if (!err) return "";
+      return err.id ? String(err.id) : `q-${err.question_id}`;
+    }
+
     async function updateEntry(err) {
       try {
-        await api.patch(`/api/errors/${err.id}`, {
-          reason_tag: err.reason_tag,
-          status: err.status,
-          note: err.note,
-        });
+        if (err.id) {
+          await api.patch(`/api/errors/${err.id}`, {
+            reason_tag: err.reason_tag,
+            status: err.status,
+            note: err.note,
+          });
+        } else if (err.question_id) {
+          const res = await api.patch(`/api/errors/question/${err.question_id}`, {
+            reason_tag: err.reason_tag,
+            status: err.status,
+            note: err.note,
+          });
+          if (res?.error_entry?.id) err.id = res.error_entry.id;
+        }
         store.toast("Mistake note saved.", "success");
       } catch (e) {
         store.toast(e.message, "error");
@@ -1095,10 +1116,12 @@ const ErrorNotebookView = {
 
     async function startRetryQuiz() {
       if (loading.value) return;
-      const ids = scopedErrors.value.filter((e) => e.status !== "Mastered").map((e) => e.id);
-      if (ids.length === 0) return;
+      const active = scopedErrors.value.filter((e) => e.status !== "Mastered");
+      const ids = active.filter((e) => Boolean(e.id)).map((e) => e.id);
+      const qIds = active.filter((e) => (!e.id || e.is_starred) && Boolean(e.question_id)).map((e) => e.question_id);
+      if (ids.length === 0 && qIds.length === 0) return;
       try {
-        const res = await api.post("/api/errors/retry", { error_ids: ids });
+        const res = await api.post("/api/errors/retry", { error_ids: ids, question_ids: qIds });
         router.push(`/exam/${res.attempt_id}`);
       } catch (err) {
         store.toast(err.message, "error");
@@ -1167,8 +1190,8 @@ const ErrorNotebookView = {
       const p = (q?.passage || "").trim();
       if (!p) return null;
       return {
-        id: q.group_id || `p-${err.id}`,
-        group_id: q.group_id || `p-${err.id}`,
+        id: q.group_id || `p-${errKey(err)}`,
+        group_id: q.group_id || `p-${errKey(err)}`,
         title: "",
         content: p,
         content_format: q.content_format || "md",
@@ -1238,6 +1261,7 @@ const ErrorNotebookView = {
       questionOptionKeys,
       errorOptionClass,
       errorGroup,
+      errKey,
       isTypedErr,
       formatAcceptedErr,
       overrideErrorGrade,

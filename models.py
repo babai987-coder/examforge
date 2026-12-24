@@ -751,6 +751,8 @@ class ErrorEntry(db.Model):
             "response_id": resp.id if resp else None,
             "override_correct": resp.override_correct if resp else None,
             "is_correct": resp.is_correct if resp else None,
+            "is_starred": bool(q.starred) if q else False,
+            "is_wrong_attempt": True,
             "time_spent_sec": resp.time_spent_sec if resp else 0,
             "group": group.to_dict() if group else None,
             "question": q.to_dict(include_answer=True) if q else None,

@@ -1,5 +1,8 @@
 # Changelog
 
+## v3.1.10 — Starred Questions Sync to Error Analysis
+- **Starred Questions in Error Analysis (`routes/errors.py`, `services/error_entries.py`, `models.py`, `schemas.py`, `SolutionsView.js`, `ErrorNotebookView.js`)**: Any question starred in **Answers & Solutions** now appears automatically in **Error Analysis** (`GET /api/errors`, `#/errors`, `Starred` badge) with full Review tools persistence (`PATCH /api/errors/question/<id>`) and Retry Mode inclusion (`POST /api/errors/retry` `question_ids`). Unstarring removes non-wrong questions cleanly while keeping actual wrong attempts intact.
+
 ## v3.1.9 — Custom Publish Timer & Date-Wise Solutions Test Cards
 - **Custom Exam Timer While Publishing (`TakeTestView.js`)**: Added a `Timer (min)` input (`#reviewDurationMin`, `1–600 min`) right in the Review & Publish settings row with `clampReviewTiming()` automatically keeping `Submit Unlock (min)` within the chosen exam duration while keeping everything else unchanged.
 - **Date-Wise Exam Cards in Answers & Solutions (`SolutionsView.js`, `routes/attempts.py`, `styles.css`)**: Added `#solutionsTestCardsGrid` (**Submitted Tests (Sorted Date-Wise)**) displaying each submitted test as an interactive `.ef-err-test-card` sorted `Newest first` / `Oldest first` with date pill, duration/type chip, score & Correct/Wrong/Skipped pills, proportional Correct/Wrong bar track, click-to-view solutions CTA, and direct `Delete` test button.

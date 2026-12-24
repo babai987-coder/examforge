@@ -1032,6 +1032,9 @@ const SolutionsView = {
       try {
         await api.patch(`/api/questions/${q.id}`, { starred: !q.starred });
         q.starred = !q.starred;
+        if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
+          localDb.clearSwrCache(store.user.id).catch(() => {});
+        }
       } catch (err) {
         store.toast(err.message, "error");
       }
