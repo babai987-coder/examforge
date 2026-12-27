@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.2.0 — Date-Wise Review, Day Takeaways, Synced Notes & Exam Countdown
+- **Date-Wise Solutions & Error Analysis (`#/solutions`, `#/solutions/<id>`, `#/errors`, `#/errors/<id>`, `#/day/<date>`)**: Chronological monthly timelines with calendar activity dots, clickable exam cards with Delete & key status badges, dedicated attempt review pages keeping unchanged question/error card layouts, interactive `<ef-rich>` takeaways grouped by Subject > Topic (`services/takeaways.py`: user > author > auto priority, >=0.8 Jaccard day dedupe, strict exclusion of skipped questions), synced Day Notes + read-only My Arena journal entries, PyMuPDF-verified PDF export & Send to Notes -> PDF, 2-minute flashcard review, global header search for takeaways/notes, and `G` then `D` Jump to Date.
+- **Exam Countdown & Rule-Based Planner (`exam_targets`, `services/targets.py`, `routes/targets.py`, `DashboardView.js`)**: Owner-only multi-exam countdown targets with pinning, `Asia/Kolkata`/user-timezone day boundaries, milestone banners (30/14/7/3/1 days), sidebar countdown chip, last-5 linear projection, required daily pace vs today's actuals, rule-based weak-topic + mock cadence planner with idempotent **"Add to My Arena"**, and **"Create a goal from this target"** (`avg_score`).
+
 ## v3.1.10 — Starred Questions Sync to Error Analysis
 - **Starred Questions in Error Analysis (`routes/errors.py`, `services/error_entries.py`, `models.py`, `schemas.py`, `SolutionsView.js`, `ErrorNotebookView.js`)**: Any question starred in **Answers & Solutions** now appears automatically in **Error Analysis** (`GET /api/errors`, `#/errors`, `Starred` badge) with full Review tools persistence (`PATCH /api/errors/question/<id>`) and Retry Mode inclusion (`POST /api/errors/retry` `question_ids`). Unstarring removes non-wrong questions cleanly while keeping actual wrong attempts intact.
 

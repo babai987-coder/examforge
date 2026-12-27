@@ -456,6 +456,7 @@ const ArenaManifestTab = {
                     <option value="questions_solved">Questions solved</option>
                     <option value="study_hours">Study hours</option>
                     <option value="accuracy_pct">Accuracy %</option>
+                    <option value="avg_score">Average Test Score %</option>
                   </select>
                 </div>
                 <div class="col-5">
@@ -877,6 +878,7 @@ const ArenaManifestTab = {
         questions_solved: "Auto: Questions",
         study_hours: "Auto: Study hrs",
         accuracy_pct: "Auto: Accuracy %",
+        avg_score: "Auto: Avg Score %",
       };
       return map[mt] || mt;
     }

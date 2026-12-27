@@ -165,6 +165,7 @@ def app_bootstrap():
             "admin_pin": None,
             "counts": None,
             "arena": None,
+            "target_countdown": None,
             "config": config_payload,
         })
 
@@ -234,8 +235,10 @@ def app_bootstrap():
         }
 
     from services.arena import get_arena_bootstrap_summary
+    from services.targets import get_bootstrap_countdown_summary
 
     arena_summary = get_arena_bootstrap_summary(current_user.id, current_user.timezone)
+    target_countdown = get_bootstrap_countdown_summary(current_user.id, current_user.timezone)
 
     return jsonify({
         "authenticated": True,
@@ -251,6 +254,7 @@ def app_bootstrap():
             "unresolved_errors": unresolved_errors_cnt,
         },
         "arena": arena_summary,
+        "target_countdown": target_countdown,
         "config": config_payload,
     })
 

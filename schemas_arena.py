@@ -176,7 +176,7 @@ class ArenaGoalCreateSchema(BaseModel):
     why: str = Field(default="", max_length=400)
     category: str = Field(default="Exam", max_length=40)
     target_date: str | None = Field(default=None, max_length=10)
-    metric_type: Literal["manual", "tests_completed", "questions_solved", "study_hours", "accuracy_pct"] = "manual"
+    metric_type: Literal["manual", "tests_completed", "questions_solved", "study_hours", "accuracy_pct", "avg_score"] = "manual"
     target_value: float = Field(default=100.0, gt=0.0, le=100000.0)
     current_value: float = Field(default=0.0, ge=0.0, le=100000.0)
     milestones: list[str] = Field(default_factory=list, max_length=25)
@@ -192,7 +192,7 @@ class ArenaGoalUpdateSchema(BaseModel):
     why: str | None = Field(default=None, max_length=400)
     category: str | None = Field(default=None, max_length=40)
     target_date: str | None = Field(default=None, max_length=10)
-    metric_type: Literal["manual", "tests_completed", "questions_solved", "study_hours", "accuracy_pct"] | None = None
+    metric_type: Literal["manual", "tests_completed", "questions_solved", "study_hours", "accuracy_pct", "avg_score"] | None = None
     target_value: float | None = Field(default=None, gt=0.0, le=100000.0)
     current_value: float | None = Field(default=None, ge=0.0, le=100000.0)
     status: Literal["active", "achieved", "parked"] | None = None

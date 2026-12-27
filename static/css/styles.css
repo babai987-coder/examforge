@@ -2261,3 +2261,32 @@ code {
 [data-bs-theme="dark"] .breadcrumb-item a {
   color: #93C5FD;
 }
+.ef-sidebar-countdown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--ef-accent-tint);
+  border: 1px solid var(--ef-border);
+  color: var(--ef-accent-ink);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+[data-bs-theme="dark"] .ef-sidebar-countdown {
+  color: var(--ef-text-strong);
+}
+.ef-sidebar-countdown-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.ef-countdown-days {
+  font-family: var(--ef-font-heading, inherit);
+  font-size: 1.85rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--ef-text-strong);
+}

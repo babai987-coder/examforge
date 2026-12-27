@@ -353,11 +353,30 @@ def sync_auto_metrics_and_achievements(user_id: int, user_tz_name: str | None) -
             .one()
         )
         acc_pct = round((int(acc_row[0] or 0) / max(1, int(acc_row[1] or 0))) * 100.0, 1) if acc_row[1] else 0.0
+        sub_atts = (
+            Attempt.query.join(Exam, Attempt.exam_id == Exam.id)
+            .filter(
+                Attempt.user_id == user_id,
+                Attempt.status == "submitted",
+                Attempt.is_retry.is_(False),
+                Exam.deleted_at.is_(None),
+            )
+            .order_by(Attempt.submitted_at.desc(), Attempt.id.desc())
+            .limit(20)
+            .all()
+        )
+        pct_vals = [
+            max(0.0, min(100.0, (float(a.score or 0.0) / float(a.max_score)) * 100.0))
+            for a in sub_atts
+            if (a.max_score or 0) > 0
+        ]
+        avg_score_pct = round(sum(pct_vals) / len(pct_vals), 1) if pct_vals else 0.0
         metric_map = {
             "tests_completed": float(tests_cnt),
             "questions_solved": float(q_solved),
             "study_hours": round(float(total_sec) / 3600.0, 2),
             "accuracy_pct": acc_pct,
+            "avg_score": avg_score_pct,
         }
         changed = False
         for g in goals:

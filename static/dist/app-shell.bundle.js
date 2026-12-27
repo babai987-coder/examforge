@@ -1349,6 +1349,7 @@ const store = Vue.reactive({
   resumeAttempt: null,
   counts: { exams: 0, attempts: 0, unresolved_errors: 0 },
   arenaSummary: { today_done: 0, today_total: 0, streak: 0, active_timer: null },
+  targetCountdown: null,
   appConfig: null,
   _lastUserId: null,
 
@@ -1375,6 +1376,7 @@ const store = Vue.reactive({
         this.resumeAttempt = null;
         this.counts = { exams: 0, attempts: 0, unresolved_errors: 0 };
         this.arenaSummary = { today_done: 0, today_total: 0, streak: 0, active_timer: null };
+        this.targetCountdown = null;
         return res;
       }
       if (res.settings) {
@@ -1390,6 +1392,7 @@ const store = Vue.reactive({
       this.resumeAttempt = res.resume_attempt || null;
       if (res.counts) this.counts = res.counts;
       if (res.arena) this.arenaSummary = res.arena;
+      this.targetCountdown = res.target_countdown || null;
       if (res.user.is_admin) {
         if (res.admin_pin) this.applyAdminUnlockState(res.admin_pin);
         if (res.hosting_reminder) {
@@ -1441,6 +1444,7 @@ const store = Vue.reactive({
     this.resumeAttempt = null;
     this.counts = { exams: 0, attempts: 0, unresolved_errors: 0 };
     this.arenaSummary = { today_done: 0, today_total: 0, streak: 0, active_timer: null };
+    this.targetCountdown = null;
     this.hostingStatus = null;
     this.hostingReminder = null;
     this.hostingToastShown = false;

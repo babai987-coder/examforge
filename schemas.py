@@ -557,6 +557,37 @@ class ImportBackupSchema(BaseModel):
     assets: list[dict[str, Any]] = Field(default_factory=list, max_length=20000)
     takeaways: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
     day_notes: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+    exam_targets: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+
+
+class ExamTargetCreateSchema(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    exam_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    target_metric: Literal["percent", "score"] = "percent"
+    target_value: float = Field(ge=0.0, le=10000.0)
+    daily_questions_goal: int = Field(default=30, ge=0, le=500)
+    daily_hours_goal: float = Field(default=2.0, ge=0.0, le=24.0)
+    pinned: bool = False
+    active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        s = str(v or "").strip()
+        if not s:
+            raise ValueError("Exam name cannot be empty.")
+        return s[:120]
+
+
+class ExamTargetUpdateSchema(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    exam_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    target_metric: Literal["percent", "score"] | None = None
+    target_value: float | None = Field(default=None, ge=0.0, le=10000.0)
+    daily_questions_goal: int | None = Field(default=None, ge=0, le=500)
+    daily_hours_goal: float | None = Field(default=None, ge=0.0, le=24.0)
+    pinned: bool | None = None
+    active: bool | None = None
 
 
 class DayNoteUpdateSchema(BaseModel):

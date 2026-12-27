@@ -18,6 +18,137 @@ const DashboardView = {
         </template>
       </ef-page-header>
 
+      <!-- Quiet Target Milestone Reminder Banner (30, 14, 7, 3, 1 days left) -->
+      <div
+        v-if="targetCountdown && targetCountdown.reminder"
+        id="dashboardTargetReminder"
+        class="ef-card mb-3 py-2 px-3 border-primary-subtle d-flex flex-wrap justify-content-between align-items-center gap-2"
+        role="status"
+      >
+        <div class="small">
+          <i class="bi bi-bell me-2 text-primary" aria-hidden="true"></i>
+          <strong>Milestone reminder:</strong> {{ targetCountdown.reminder.message }}
+        </div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @click="openTargetPlan(targetCountdown.target.id)">
+          View plan
+        </button>
+      </div>
+
+      <!-- Exam Target Countdown Card (Top of Dashboard) -->
+      <section id="dashboardCountdownCard" class="ef-card mb-4 ef-countdown-card" aria-label="Exam countdown and daily pace">
+        <div v-if="!targetCountdown" class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <h2 class="h6 fw-bold mb-1"><i class="bi bi-hourglass-split me-2 text-primary" aria-hidden="true"></i>Exam Countdown &amp; Pace</h2>
+            <p class="small text-muted mb-0">Set your upcoming exam date and score target to track your daily pace, linear projection, and weak-topic study plan.</p>
+          </div>
+          <button type="button" id="addExamTargetBtn" class="btn btn-outline-primary btn-sm ef-touch-target" @click="openTargetEditor(null)">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Set Exam Target
+          </button>
+        </div>
+
+        <div v-else>
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+            <div>
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                <div id="countdownDaysLabel" class="ef-countdown-days ef-tabular">{{ targetCountdown.countdown_label }}</div>
+                <span class="ef-chip" :class="'ef-tone-' + (targetCountdown.status_tone || 'neutral')" data-testid="countdown-status-chip">
+                  <i class="bi me-1" :class="targetCountdown.status_icon || 'bi-info-circle-fill'" aria-hidden="true"></i>{{ targetCountdown.status_label }}
+                </span>
+              </div>
+              <div class="d-flex flex-wrap align-items-center gap-2 small">
+                <strong class="fs-6">{{ targetCountdown.target.name }}</strong>
+                <span class="text-muted ef-tabular">&middot; {{ targetCountdown.target.exam_date }}</span>
+                <span v-if="targetCountdown.target.pinned" class="ef-chip ef-tone-accent"><i class="bi bi-pin-angle-fill me-1" aria-hidden="true"></i>Pinned</span>
+              </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <select
+                v-if="examTargets.length > 1"
+                id="countdownTargetSelect"
+                aria-label="Switch exam target"
+                class="form-select form-select-sm"
+                style="width: auto;"
+                :value="targetCountdown.target.id"
+                @change="selectExamTarget($event.target.value)"
+              >
+                <option v-for="t in examTargets" :key="t.id" :value="t.id">
+                  {{ t.name }}{{ t.pinned ? ' (Pinned)' : '' }}{{ !t.active ? ' [Archived]' : '' }}
+                </option>
+              </select>
+              <button
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                @click="pinExamTarget(targetCountdown.target)"
+                :title="targetCountdown.target.pinned ? 'Pinned target' : 'Pin this target'"
+              >
+                <i class="bi" :class="targetCountdown.target.pinned ? 'bi-pin-fill' : 'bi-pin'" aria-hidden="true"></i>
+                <span class="ms-1 d-none d-sm-inline">{{ targetCountdown.target.pinned ? 'Pinned' : 'Pin' }}</span>
+              </button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" @click="openTargetEditor(targetCountdown.target)">Edit</button>
+              <button type="button" id="addExamTargetBtn" class="btn btn-outline-secondary btn-sm" @click="openTargetEditor(null)">+ Add target</button>
+            </div>
+          </div>
+
+          <div v-if="targetCountdown.archive_prompt" class="alert alert-secondary small py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <span>{{ targetCountdown.countdown_label }}. Would you like to archive this target or add your next exam?</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="archiveExamTarget(targetCountdown.target)">Archive target</button>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-12 col-md-4">
+              <div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                <div class="ef-text-secondary mb-1">Target vs Last 5 Avg</div>
+                <div class="fw-bold fs-5 ef-tabular">
+                  {{ targetCountdown.target.target_value }}{{ targetCountdown.target.target_metric === 'percent' ? '%' : ' pts' }}
+                  <span class="text-muted fw-normal fs-6">target</span>
+                </div>
+                <div class="small mt-1 ef-tabular">
+                  Last 5 avg:
+                  <strong>{{ targetCountdown.current_avg_last_5 !== null ? (targetCountdown.current_avg_last_5 + (targetCountdown.target.target_metric === 'percent' ? '%' : ' pts')) : 'No attempts yet' }}</strong>
+                </div>
+                <div class="small text-muted mt-1 ef-tabular">
+                  <template v-if="targetCountdown.projected_score !== null">
+                    Projected (trend): <strong class="text-body">{{ targetCountdown.projected_score }}{{ targetCountdown.target.target_metric === 'percent' ? '%' : ' pts' }}</strong>
+                  </template>
+                  <template v-else>{{ targetCountdown.projection_message }}</template>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-12 col-md-4">
+              <div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                <div class="ef-text-secondary mb-1">Required Daily Pace</div>
+                <ul class="small mb-0 ps-3">
+                  <li v-for="line in (targetCountdown.pace_lines || [])" :key="line">{{ line }}</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="col-12 col-md-4">
+              <div class="p-3 rounded-3 border bg-body-tertiary h-100">
+                <div class="ef-text-secondary mb-1">Today&apos;s Actual vs Required</div>
+                <div class="small ef-tabular mb-1">
+                  Questions: <strong>{{ targetCountdown.today_actual_questions }}</strong> / {{ targetCountdown.required_questions_day }}
+                </div>
+                <div class="small ef-tabular">
+                  Study time: <strong>{{ targetCountdown.today_actual_hours }}h</strong> / {{ targetCountdown.required_hours_day }}h
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="planMyDaysBtn" class="btn btn-ef-primary btn-sm ef-touch-target" @click="openTargetPlan(targetCountdown.target.id)">
+              <i class="bi bi-calendar2-week me-1" aria-hidden="true"></i>Plan my days
+            </button>
+            <button type="button" id="createTargetGoalBtn" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="createGoalFromCurrentTarget(targetCountdown.target.id)">
+              <i class="bi bi-trophy me-1" aria-hidden="true"></i>Create a goal from this target
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- Admin-Only Hosting & Backups Card (Top of Dashboard) -->
       <section
         v-if="store.user && store.user.is_admin && hosting"
@@ -581,6 +712,82 @@ const DashboardView = {
           </div>
         </form>
       </ef-modal>
+
+      <!-- Target Editor Sheet -->
+      <ef-sheet :open="targetSheetOpen" :title="targetForm.id ? 'Edit Exam Target' : 'Add Exam Target'" @close="targetSheetOpen = false">
+        <form @submit.prevent="saveExamTarget" class="d-flex flex-column gap-3">
+          <div>
+            <label for="targetNameInput" class="form-label small fw-semibold">Exam Name</label>
+            <input id="targetNameInput" type="text" maxlength="120" class="form-control" placeholder="e.g. GATE DA 2027" v-model="targetForm.name" required />
+          </div>
+          <div>
+            <label for="targetDateInput" class="form-label small fw-semibold">Exam Date</label>
+            <input id="targetDateInput" type="date" class="form-control" v-model="targetForm.exam_date" required />
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label for="targetMetricSelect" class="form-label small fw-semibold">Target Metric</label>
+              <select id="targetMetricSelect" class="form-select" v-model="targetForm.target_metric">
+                <option value="percent">Percent (%)</option>
+                <option value="score">Raw Score (pts)</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label for="targetValueInput" class="form-label small fw-semibold">Target Value</label>
+              <input id="targetValueInput" type="number" step="0.5" min="0" class="form-control" v-model.number="targetForm.target_value" required />
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label for="targetDailyQInput" class="form-label small fw-semibold">Daily Questions Goal</label>
+              <input id="targetDailyQInput" type="number" min="0" max="500" class="form-control" v-model.number="targetForm.daily_questions_goal" />
+            </div>
+            <div class="col-6">
+              <label for="targetDailyHoursInput" class="form-label small fw-semibold">Daily Hours Goal</label>
+              <input id="targetDailyHoursInput" type="number" step="0.5" min="0" max="24" class="form-control" v-model.number="targetForm.daily_hours_goal" />
+            </div>
+          </div>
+          <div class="form-check">
+            <input id="targetPinnedCheck" type="checkbox" class="form-check-input" v-model="targetForm.pinned" />
+            <label for="targetPinnedCheck" class="form-check-label small">Pin this target at the top</label>
+          </div>
+          <div class="d-flex justify-content-between gap-2 pt-2">
+            <button v-if="targetForm.id" type="button" class="btn btn-outline-danger btn-sm" @click="deleteExamTarget(targetForm.id)">Delete</button>
+            <div class="d-flex gap-2 ms-auto">
+              <button type="button" class="btn btn-outline-secondary btn-sm" @click="targetSheetOpen = false">Cancel</button>
+              <button type="submit" id="saveExamTargetBtn" class="btn btn-ef-primary btn-sm">Save Target</button>
+            </div>
+          </div>
+        </form>
+      </ef-sheet>
+
+      <!-- Rule-Based Study Plan Sheet -->
+      <ef-sheet :open="planSheetOpen" title="Rule-Based Study Plan" @close="planSheetOpen = false">
+        <div v-if="planLoading" class="py-3">
+          <ef-skeleton :lines="4" height="22px" />
+        </div>
+        <div v-else-if="planPreview">
+          <p class="small text-muted mb-3">
+            Weakest topics first (by test accuracy &amp; My Arena confidence), with a full mock every <strong>{{ planPreview.mock_every_days }}</strong> days leading up to <strong>{{ planPreview.target?.name }}</strong>.
+          </p>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <button type="button" id="addPlanToArenaBtn" class="btn btn-ef-primary btn-sm" :disabled="addingPlanToArena" @click="addPlanToArena(planPreview.target.id)">
+              <i class="bi bi-bullseye me-1" aria-hidden="true"></i>{{ addingPlanToArena ? 'Adding...' : 'Add to My Arena' }}
+            </button>
+            <router-link to="/arena" class="btn btn-outline-secondary btn-sm">Open My Arena</router-link>
+          </div>
+          <div class="d-flex flex-column gap-2" style="max-height: 440px; overflow-y: auto;">
+            <div v-for="item in planPreview.items" :key="item.plan_key" class="p-2 rounded border bg-body-tertiary small">
+              <div class="d-flex justify-content-between align-items-center gap-2">
+                <strong class="ef-tabular">{{ item.date }}</strong>
+                <span class="badge" :class="item.kind === 'mock' ? 'ef-badge-accent' : 'bg-secondary-subtle text-body'">{{ item.kind === 'mock' ? 'Full Mock' : item.subject }}</span>
+              </div>
+              <div class="fw-semibold mt-1">{{ item.title }}</div>
+              <div class="text-muted">{{ item.reason }} &middot; ~{{ item.est_minutes }}m</div>
+            </div>
+          </div>
+        </div>
+      </ef-sheet>
     </div>
   `,
 
@@ -607,6 +814,180 @@ const DashboardView = {
     const expandedTopics = reactive({});
     const recentSearch = ref("");
     const recentSort = ref("newest");
+
+    const examTargets = ref([]);
+    const targetCountdown = ref(null);
+    const selectedTargetId = ref(null);
+    const targetSheetOpen = ref(false);
+    const targetForm = reactive({
+      id: null,
+      name: "",
+      exam_date: "",
+      target_metric: "percent",
+      target_value: 80,
+      daily_questions_goal: 30,
+      daily_hours_goal: 2,
+      pinned: true,
+    });
+    const planSheetOpen = ref(false);
+    const planLoading = ref(false);
+    const planPreview = ref(null);
+    const addingPlanToArena = ref(false);
+
+    async function loadTargets(tid = selectedTargetId.value) {
+      try {
+        const qs = tid ? `?target_id=${encodeURIComponent(tid)}` : "";
+        const res = await api.get(`/api/targets${qs}`);
+        examTargets.value = res.targets || [];
+        targetCountdown.value = res.countdown || null;
+        if (targetCountdown.value?.target?.id) {
+          selectedTargetId.value = targetCountdown.value.target.id;
+        }
+        const pinnedOrFirst = examTargets.value.find((x) => x.active && x.pinned) || examTargets.value.find((x) => x.active) || null;
+        if (pinnedOrFirst && targetCountdown.value?.target?.id === pinnedOrFirst.id) {
+          store.targetCountdown = {
+            id: pinnedOrFirst.id,
+            name: pinnedOrFirst.name,
+            exam_date: pinnedOrFirst.exam_date,
+            pinned: pinnedOrFirst.pinned,
+            days_left: targetCountdown.value.days_left,
+            countdown_label: targetCountdown.value.countdown_label,
+          };
+        } else if (!pinnedOrFirst) {
+          store.targetCountdown = null;
+        }
+      } catch (_) {}
+    }
+
+    function openTargetEditor(existing = null) {
+      if (existing) {
+        targetForm.id = existing.id;
+        targetForm.name = existing.name;
+        targetForm.exam_date = existing.exam_date;
+        targetForm.target_metric = existing.target_metric || "percent";
+        targetForm.target_value = Number(existing.target_value ?? 80);
+        targetForm.daily_questions_goal = Number(existing.daily_questions_goal ?? 30);
+        targetForm.daily_hours_goal = Number(existing.daily_hours_goal ?? 2);
+        targetForm.pinned = Boolean(existing.pinned);
+      } else {
+        targetForm.id = null;
+        targetForm.name = "";
+        targetForm.exam_date = addDaysIso(30);
+        targetForm.target_metric = "percent";
+        targetForm.target_value = 80;
+        targetForm.daily_questions_goal = 30;
+        targetForm.daily_hours_goal = 2;
+        targetForm.pinned = examTargets.value.length === 0;
+      }
+      targetSheetOpen.value = true;
+    }
+
+    async function saveExamTarget() {
+      try {
+        const body = {
+          name: targetForm.name,
+          exam_date: targetForm.exam_date,
+          target_metric: targetForm.target_metric,
+          target_value: Number(targetForm.target_value || 0),
+          daily_questions_goal: Number(targetForm.daily_questions_goal || 0),
+          daily_hours_goal: Number(targetForm.daily_hours_goal || 0),
+          pinned: Boolean(targetForm.pinned),
+        };
+        let res;
+        if (targetForm.id) {
+          res = await api.patch(`/api/targets/${targetForm.id}`, body);
+        } else {
+          res = await api.post("/api/targets", body);
+        }
+        targetSheetOpen.value = false;
+        examTargets.value = res.targets || [];
+        targetCountdown.value = res.countdown || null;
+        if (res.target?.id) selectedTargetId.value = res.target.id;
+        await loadTargets(selectedTargetId.value);
+        store.toast("Exam target saved.", "success");
+      } catch (e) {
+        store.toast(e.message || "Could not save exam target.", "error");
+      }
+    }
+
+    async function selectExamTarget(rawId) {
+      const nid = Number(rawId) || null;
+      selectedTargetId.value = nid;
+      await loadTargets(nid);
+    }
+
+    async function pinExamTarget(t) {
+      if (!t?.id) return;
+      try {
+        await api.patch(`/api/targets/${t.id}`, { pinned: !t.pinned });
+        await loadTargets(t.id);
+        store.toast(t.pinned ? "Target unpinned." : "Target pinned.", "success");
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
+    }
+
+    async function archiveExamTarget(t) {
+      if (!t?.id) return;
+      try {
+        await api.patch(`/api/targets/${t.id}`, { active: false });
+        selectedTargetId.value = null;
+        await loadTargets(null);
+        store.toast(`Archived "${t.name}".`, "info");
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
+    }
+
+    async function deleteExamTarget(id) {
+      if (!id) return;
+      try {
+        await api.del(`/api/targets/${id}`);
+        targetSheetOpen.value = false;
+        selectedTargetId.value = null;
+        await loadTargets(null);
+        store.toast("Exam target deleted.", "info");
+      } catch (e) {
+        store.toast(e.message, "error");
+      }
+    }
+
+    async function openTargetPlan(id) {
+      if (!id) return;
+      planSheetOpen.value = true;
+      planLoading.value = true;
+      try {
+        planPreview.value = await api.get(`/api/targets/${id}/plan`);
+      } catch (e) {
+        store.toast(e.message || "Could not build plan.", "error");
+        planSheetOpen.value = false;
+      } finally {
+        planLoading.value = false;
+      }
+    }
+
+    async function addPlanToArena(id) {
+      if (!id) return;
+      addingPlanToArena.value = true;
+      try {
+        const res = await api.post(`/api/targets/${id}/plan/add-to-arena`, {});
+        store.toast(`Added ${res.created_count || 0} study tasks to My Arena (${res.skipped_existing_count || 0} already scheduled).`, "success");
+      } catch (e) {
+        store.toast(e.message || "Could not add tasks to My Arena.", "error");
+      } finally {
+        addingPlanToArena.value = false;
+      }
+    }
+
+    async function createGoalFromCurrentTarget(id) {
+      if (!id) return;
+      try {
+        const res = await api.post(`/api/targets/${id}/create-goal`, {});
+        store.toast(res.created ? "Goal created in My Arena (auto-tracked avg score)!" : "Linked goal is already active in My Arena.", "success");
+      } catch (e) {
+        store.toast(e.message || "Could not create Arena goal.", "error");
+      }
+    }
 
     function formatRecentDate(isoStr) {
       if (!isoStr) return "";
@@ -997,6 +1378,7 @@ const DashboardView = {
     const onAdminLocked = () => loadHostingCard(true);
     onMounted(() => {
       load();
+      loadTargets();
       loadHostingCard();
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
         window.addEventListener("ef-theme-change", onThemeChange);
@@ -1053,6 +1435,23 @@ const DashboardView = {
       expandedTopics,
       visibleTopicNodes,
       toggleTopicBranch,
+      examTargets,
+      targetCountdown,
+      targetSheetOpen,
+      targetForm,
+      openTargetEditor,
+      saveExamTarget,
+      selectExamTarget,
+      pinExamTarget,
+      archiveExamTarget,
+      deleteExamTarget,
+      planSheetOpen,
+      planLoading,
+      planPreview,
+      addingPlanToArena,
+      openTargetPlan,
+      addPlanToArena,
+      createGoalFromCurrentTarget,
     };
   },
 };

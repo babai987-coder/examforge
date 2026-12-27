@@ -18,6 +18,7 @@ from models import (
     Attempt,
     ErrorEntry,
     Exam,
+    ExamTarget,
     Note,
     Question,
     QuestionGroup,
@@ -44,7 +45,7 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "f2c8d14a9b10"
+BACKUP_SCHEMA_REVISION = "a7c9e24b1d30"
 
 
 def _parse_iso_dt(val: str | None):
@@ -75,6 +76,7 @@ def export_backup():
         .order_by(ArenaDailyNote.local_date.desc(), ArenaDailyNote.is_day_note.desc(), ArenaDailyNote.id.asc())
         .all()
     )
+    exam_targets = ExamTarget.query.filter_by(user_id=current_user.id).order_by(ExamTarget.id.asc()).all()
     assets = Asset.query.filter_by(user_id=current_user.id).all()
     exported_at = utcnow().isoformat()
     app_version = current_app.config.get("APP_VERSION", "2.4.0")
@@ -91,6 +93,7 @@ def export_backup():
             "notes": len(notes),
             "takeaways": len(takeaways),
             "day_notes": len(day_notes),
+            "exam_targets": len(exam_targets),
             "assets": len(assets),
         },
     }
@@ -125,6 +128,7 @@ def export_backup():
         "notes": [{"question_id": n.question_id, "text": n.text} for n in notes],
         "takeaways": [t.to_dict() for t in takeaways],
         "day_notes": [dn.to_dict() for dn in day_notes],
+        "exam_targets": [et.to_dict() for et in exam_targets],
         "assets": [a.to_dict() for a in assets],
     }
 
@@ -459,6 +463,30 @@ def import_backup():
         if isinstance(dnd.get("tags"), list):
             dn_obj.tags = dnd["tags"]
         db.session.add(dn_obj)
+
+    from datetime import date as _date_cls
+    for etd in body.exam_targets:
+        nm = str(etd.get("name") or "").strip()[:120]
+        ed_raw = str(etd.get("exam_date") or "").strip()[:10]
+        if not nm or not ed_raw:
+            continue
+        try:
+            ed_val = _date_cls.fromisoformat(ed_raw)
+        except ValueError:
+            continue
+        if ExamTarget.query.filter_by(user_id=current_user.id, name=nm, exam_date=ed_val).first():
+            continue
+        db.session.add(ExamTarget(
+            user_id=current_user.id,
+            name=nm,
+            exam_date=ed_val,
+            target_metric="score" if etd.get("target_metric") == "score" else "percent",
+            target_value=float(etd.get("target_value") or 80.0),
+            daily_questions_goal=int(etd.get("daily_questions_goal") or 30),
+            daily_hours_goal=float(etd.get("daily_hours_goal") or 2.0),
+            pinned=bool(etd.get("pinned", False)),
+            active=bool(etd.get("active", True)),
+        ))
 
     upload_root = Path(current_app.config["UPLOAD_FOLDER"])
     for ad in body.assets:

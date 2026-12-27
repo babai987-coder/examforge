@@ -344,6 +344,19 @@
       <!-- Desktop Sidebar -->
       <aside class="ef-sidebar d-none d-lg-flex flex-column justify-content-between" :class="{ 'is-collapsed': sidebarCollapsed }" v-if="!isExamFocusMode">
         <nav class="ef-nav-list" aria-label="Main navigation">
+          <router-link
+            v-if="store.user && store.targetCountdown"
+            to="/"
+            id="sidebarCountdownChip"
+            class="ef-sidebar-countdown"
+            :title="store.targetCountdown.name + ' · ' + store.targetCountdown.countdown_label"
+          >
+            <i class="bi bi-calendar-check" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-sidebar-countdown-text">
+              <strong class="text-truncate">{{ store.targetCountdown.name }}</strong>
+              <span class="ef-tabular">{{ store.targetCountdown.countdown_label }}</span>
+            </span>
+          </router-link>
           <div v-if="!sidebarCollapsed" class="ef-nav-group-label">Learn</div>
           <router-link to="/" class="ef-nav-item" exact-active-class="active" :title="sidebarCollapsed ? 'Dashboard' : undefined">
             <i class="bi bi-grid-1x2-fill" aria-hidden="true"></i>

@@ -1431,3 +1431,37 @@ class ArenaAchievement(db.Model):
             "description": self.description or "",
             "earned_at": self.earned_at.isoformat() if self.earned_at else None,
         }
+
+
+class ExamTarget(db.Model):
+    __tablename__ = "exam_targets"
+    __table_args__ = (
+        Index("ix_exam_targets_user_active_pinned", "user_id", "active", "pinned", "exam_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    name = db.Column(db.String(120), nullable=False)
+    exam_date = db.Column(db.Date, nullable=False)
+    target_metric = db.Column(db.String(16), nullable=False, default="percent")
+    target_value = db.Column(db.Float, nullable=False, default=80.0)
+    daily_questions_goal = db.Column(db.Integer, nullable=False, default=30)
+    daily_hours_goal = db.Column(db.Float, nullable=False, default=2.0)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "name": self.name,
+            "exam_date": self.exam_date.isoformat() if self.exam_date else None,
+            "target_metric": self.target_metric or "percent",
+            "target_value": float(self.target_value or 0.0),
+            "daily_questions_goal": int(self.daily_questions_goal or 0),
+            "daily_hours_goal": float(self.daily_hours_goal or 0.0),
+            "pinned": bool(self.pinned),
+            "active": bool(self.active),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
