@@ -10,6 +10,7 @@ from routes.backup import bp as backup_bp
 from routes.errors import bp as errors_bp
 from routes.exams import bp as exams_bp
 from routes.imports import bp as imports_bp
+from routes.review import bp as review_bp
 from routes.settings import bp as settings_bp
 
 ALL_BLUEPRINTS = [
@@ -22,6 +23,7 @@ ALL_BLUEPRINTS = [
     attempts_bp,
     analytics_bp,
     errors_bp,
+    review_bp,
     settings_bp,
     backup_bp,
 ]

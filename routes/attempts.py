@@ -154,15 +154,17 @@ def list_attempts():
     finalize_expired_attempts(current_user.id)
     page = max(1, request.args.get("page", 1, type=int))
     per_page = min(100, max(1, request.args.get("per_page", 50, type=int)))
+    attempt_id_filter = request.args.get("attempt_id", type=int)
     sort_dir = (request.args.get("sort") or "newest").strip().lower()
     order_cols = (Attempt.started_at.asc(), Attempt.id.asc()) if sort_dir == "oldest" else (Attempt.started_at.desc(), Attempt.id.desc())
-    pag = (
+    q_att = (
         Attempt.query.join(Exam, Attempt.exam_id == Exam.id)
         .options(joinedload(Attempt.exam))
         .filter(Attempt.user_id == current_user.id, Exam.deleted_at.is_(None))
-        .order_by(*order_cols)
-        .paginate(page=page, per_page=per_page, error_out=False)
     )
+    if attempt_id_filter:
+        q_att = q_att.filter(Attempt.id == attempt_id_filter)
+    pag = q_att.order_by(*order_cols).paginate(page=page, per_page=per_page, error_out=False)
     att_ids = [a.id for a in pag.items]
     stats: dict[int, tuple[int, int, int, int, int, int, int]] = {}
     if att_ids:

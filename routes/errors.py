@@ -51,8 +51,20 @@ def list_errors():
     source_q = request.args.get("source", "").strip()
     query_text = request.args.get("q", "").strip()
     due_today = request.args.get("due_today") == "1"
+    attempt_id_filter = request.args.get("attempt_id", type=int)
     page = max(1, request.args.get("page", 1, type=int))
     per_page = min(200, max(1, request.args.get("per_page", 100, type=int)))
+
+    att_q_ids: list[int] | None = None
+    att_exam_id: int | None = None
+    if attempt_id_filter:
+        target_att = Attempt.query.filter_by(id=attempt_id_filter, user_id=current_user.id).first()
+        if not target_att:
+            return jsonify({"errors": [], "total": 0, "page": page})
+        att_exam_id = target_att.exam_id
+        att_q_ids = [
+            qid for (qid,) in db.session.query(Response.question_id).filter(Response.attempt_id == target_att.id).all()
+        ]
 
     q = apply_wrong_attempt_error_filter(
         ErrorEntry.query.join(Question, ErrorEntry.question_id == Question.id)
@@ -64,6 +76,13 @@ def list_errors():
         .filter(ErrorEntry.user_id == current_user.id, Question.deleted_at.is_(None), Exam.deleted_at.is_(None))
         .order_by(ErrorEntry.created_at.desc())
     )
+    if attempt_id_filter:
+        q = q.filter(
+            or_(
+                ErrorEntry.attempt_id == attempt_id_filter,
+                ErrorEntry.last_attempt_id == attempt_id_filter,
+            )
+        )
     if exam_type in DURATION_MAP:
         q = q.filter(ErrorEntry.exam_type == exam_type)
     if status:
@@ -120,6 +139,13 @@ def list_errors():
     )
     if seen_qids:
         star_q = star_q.filter(Question.id.notin_(seen_qids))
+    if attempt_id_filter:
+        if att_q_ids:
+            star_q = star_q.filter(Question.id.in_(att_q_ids))
+        elif att_exam_id:
+            star_q = star_q.filter(Question.exam_id == att_exam_id)
+        else:
+            star_q = star_q.filter(Question.id == -1)
     if exam_type in DURATION_MAP:
         star_q = star_q.filter(Exam.type == exam_type)
     if subject:

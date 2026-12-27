@@ -276,6 +276,8 @@ class Question(db.Model):
     low_confidence = db.Column(db.Boolean, nullable=False, default=False)
     parse_warnings_json = db.Column(db.Text, nullable=False, default="[]")
     starred = db.Column(db.Boolean, nullable=False, default=False)
+    starred_at = db.Column(db.DateTime, nullable=True, index=True)
+    takeaway = db.Column(db.Text, nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
 
     note_rel = db.relationship("Note", backref="question", uselist=False, cascade="all, delete-orphan", lazy="selectin")
@@ -462,6 +464,8 @@ class Question(db.Model):
             "low_confidence": bool(self.low_confidence),
             "parse_warnings": self.parse_warnings,
             "starred": bool(self.starred),
+            "starred_at": self.starred_at.isoformat() if self.starred_at else None,
+            "takeaway": self.takeaway,
             "note": note_txt,
         }
         if include_answer:
@@ -498,6 +502,7 @@ class Attempt(db.Model):
             sqlite_where=text("status = 'in_progress' AND is_retry = 0"),
             postgresql_where=text("status = 'in_progress' AND is_retry = false"),
         ),
+        Index("ix_attempts_user_local_date", "user_id", "local_date"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -506,6 +511,7 @@ class Attempt(db.Model):
     started_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     ends_at = db.Column(db.DateTime, nullable=True)
     submitted_at = db.Column(db.DateTime, nullable=True, index=True)
+    local_date = db.Column(db.Date, nullable=True, index=True)
     status = db.Column(db.String(20), nullable=False, default="in_progress", index=True)
     score = db.Column(db.Float, nullable=False, default=0.0)
     max_score = db.Column(db.Float, nullable=False, default=0.0)
@@ -622,6 +628,7 @@ class Attempt(db.Model):
             "unlocks_in_sec": unlocks_in_sec,
             "server_now": now_dt.isoformat(),
             "submitted_at": self.submitted_at.isoformat() if self.submitted_at else None,
+            "local_date": self.local_date.isoformat() if self.local_date else None,
             "status": self.status,
             "score": round(float(self.score or 0.0), 2),
             "max_score": round(float(self.max_score or 0.0), 2),
@@ -756,6 +763,41 @@ class ErrorEntry(db.Model):
             "time_spent_sec": resp.time_spent_sec if resp else 0,
             "group": group.to_dict() if group else None,
             "question": q.to_dict(include_answer=True) if q else None,
+        }
+
+
+class Takeaway(db.Model):
+    __tablename__ = "takeaways"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "question_id", name="uq_takeaway_user_question"),
+        Index("ix_takeaways_user_due", "user_id", "due_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    question_id = db.Column(db.Integer, db.ForeignKey("questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    text = db.Column(db.Text, nullable=False, default="")
+    source = db.Column(db.String(16), nullable=False, default="auto")
+    excluded = db.Column(db.Boolean, nullable=False, default=False)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
+    got_it_count = db.Column(db.Integer, nullable=False, default=0)
+    last_reviewed_at = db.Column(db.DateTime, nullable=True)
+    due_at = db.Column(db.DateTime, nullable=True, index=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "question_id": self.question_id,
+            "text": self.text or "",
+            "source": self.source or "auto",
+            "excluded": bool(self.excluded),
+            "pinned": bool(self.pinned),
+            "got_it_count": int(self.got_it_count or 0),
+            "last_reviewed_at": self.last_reviewed_at.isoformat() if self.last_reviewed_at else None,
+            "due_at": self.due_at.isoformat() if self.due_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -1309,6 +1351,8 @@ class ArenaDailyNote(db.Model):
     tags_json = db.Column(db.Text, nullable=False, default="[]")
     linked_error_ids_json = db.Column(db.Text, nullable=False, default="[]")
     attachments_json = db.Column(db.Text, nullable=False, default="[]")
+    rev = db.Column(db.Integer, nullable=False, default=0)
+    is_day_note = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -1360,6 +1404,8 @@ class ArenaDailyNote(db.Model):
             "tags": self.tags,
             "linked_error_ids": self.linked_error_ids,
             "attachments": self.attachments,
+            "rev": int(self.rev or 0),
+            "is_day_note": bool(self.is_day_note),
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

@@ -32,20 +32,32 @@ def create_safe_snapshot(db_path: str | Path, dest_path: str | Path, strip_arena
     try:
         src_conn.backup(dst_conn)
         if strip_arena:
-            # PRIVACY: never include owner-only My Arena rows or freed-page slack in admin DB snapshots/exports
+            # PRIVACY: never include owner-only My Arena rows, takeaways, day notes, stars, targets, or freed-page slack in admin DB snapshots
             cur = dst_conn.cursor()
             tables = [
                 row[0]
-                for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'arena_%'").fetchall()
+                for row in cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND (name LIKE 'arena_%' OR name IN ('takeaways', 'exam_targets'))"
+                ).fetchall()
             ]
-            if tables:
-                cur.execute("PRAGMA foreign_keys=OFF")
-                for tbl in tables:
-                    cur.execute(f'DELETE FROM "{tbl}"')
-                    cur.execute(f'DROP TABLE IF EXISTS "{tbl}"')
-                dst_conn.commit()
-                cur.execute("VACUUM")
-                dst_conn.commit()
+            cur.execute("PRAGMA foreign_keys=OFF")
+            for tbl in tables:
+                cur.execute(f'DELETE FROM "{tbl}"')
+                cur.execute(f'DROP TABLE IF EXISTS "{tbl}"')
+            q_cols = {row[1] for row in cur.execute("PRAGMA table_info(questions)").fetchall()}
+            scrub_sets = []
+            if "starred" in q_cols:
+                scrub_sets.append("starred = 0")
+            if "starred_at" in q_cols:
+                scrub_sets.append("starred_at = NULL")
+            if "takeaway" in q_cols:
+                scrub_sets.append("takeaway = NULL")
+            if scrub_sets:
+                cur.execute(f"UPDATE questions SET {', '.join(scrub_sets)}")
+            dst_conn.commit()
+            cur.execute("VACUUM")
+            dst_conn.commit()
     finally:
         dst_conn.close()
         src_conn.close()

@@ -37,6 +37,8 @@ from models import (
 )
 from services.analytics import (
     compute_next_review_at,
+    get_zone,
+    to_local_date,
 )
 from services.error_entries import purge_unsolved_error_entries
 from services.backup import ensure_daily_backup, start_backup_scheduler
@@ -186,6 +188,8 @@ def _finalize_attempt_obj(attempt: Attempt, submitted_at: datetime | None = None
     attempt.status = "submitted"
     attempt.submitted_at = submitted_at or utcnow()
     attempt.remaining_sec = 0
+    u_row = db.session.get(User, attempt.user_id) if attempt.user_id else None
+    attempt.local_date = to_local_date(attempt.submitted_at, get_zone(u_row.timezone if u_row else None))
     score_attempt_responses(attempt)
     sync_error_entries_for_attempt(attempt, is_rescore=False)
 

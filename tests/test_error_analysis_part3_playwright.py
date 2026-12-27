@@ -40,10 +40,9 @@ def _register_and_login(page, base_url: str, username: str):
     if page.locator("#authInvite").is_visible():
         page.fill("#authInvite", "TESTINVITE")
     page.get_by_role("button", name="Create Account").click()
-    page.wait_for_selector("header.ef-header, button:has-text('Skip Tour')", timeout=12000)
-    skip_btn = page.get_by_role("button", name="Skip Tour")
-    if skip_btn.is_visible(timeout=2000):
-        skip_btn.click()
+    page.wait_for_selector("button:has-text('Skip Tour')", timeout=12000)
+    page.get_by_role("button", name="Skip Tour").click()
+    page.wait_for_selector(".ef-modal-backdrop", state="detached", timeout=8000)
 
 
 def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):

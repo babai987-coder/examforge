@@ -702,7 +702,15 @@ def update_question(question_id: int):
     scoring_changed = False
 
     if body.starred is not None:
+        was_starred = bool(q.starred)
         q.starred = body.starred
+        if body.starred:
+            if not was_starred or q.starred_at is None:
+                q.starred_at = utcnow()
+        else:
+            q.starred_at = None
+    if body.takeaway is not None:
+        q.takeaway = body.takeaway.strip()[:300] or None
     if body.question_type is not None:
         new_qt = "tita" if body.question_type == "numerical" else body.question_type
         if new_qt != (q.question_type or "single_correct"):

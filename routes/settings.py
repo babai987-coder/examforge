@@ -36,8 +36,16 @@ def update_settings():
     body = SettingsUpdateSchema.model_validate(request.get_json(silent=True) or {})
     updates = body.model_dump(exclude_none=True)
     if "timezone" in updates:
-        current_user.timezone = str(get_zone(updates.pop("timezone")))
-        db.session.commit()
+        new_tz = str(get_zone(updates.pop("timezone")))
+        if new_tz != (current_user.timezone or "UTC"):
+            current_user.timezone = new_tz
+            db.session.commit()
+            from services.review import recompute_user_attempt_local_dates
+
+            recompute_user_attempt_local_dates(current_user.id, new_tz)
+        else:
+            current_user.timezone = new_tz
+            db.session.commit()
     if "default_submit_unlock_minutes" in updates:
         raw_val = updates["default_submit_unlock_minutes"]
         try:

@@ -10,9 +10,9 @@ from functools import wraps
 from flask import Flask, jsonify, request, session
 from flask_login import current_user, login_required
 
-from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, db, utcnow
+from models import Attempt, AuthRateLimit, ErrorEntry, Question, Setting, User, db, utcnow
 from services.admin_pin import ADMIN_UNLOCK_COOKIE, get_stored_pin_hash, get_unlock_state
-from services.analytics import compute_next_review_at
+from services.analytics import compute_next_review_at, get_zone, to_local_date
 from services.error_entries import response_has_attempt
 from services.grading import (
     OPEN_QUESTION_TYPES,
@@ -236,6 +236,9 @@ def _finalize_attempt_obj(attempt: Attempt, submitted_at: datetime | None = None
     attempt.status = "submitted"
     attempt.submitted_at = submitted_at or utcnow()
     attempt.remaining_sec = 0
+    u_row = db.session.get(User, attempt.user_id) if attempt.user_id else None
+    u_tz = u_row.timezone if u_row else None
+    attempt.local_date = to_local_date(attempt.submitted_at, get_zone(u_tz))
     score_attempt_responses(attempt)
     sync_error_entries_for_attempt(attempt, is_rescore=False)
 

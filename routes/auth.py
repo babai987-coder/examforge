@@ -92,8 +92,16 @@ def login():
 
     _db_rate_limit_reset(bucket)
     if body.timezone:
-        user.timezone = str(get_zone(body.timezone))
-        db.session.commit()
+        new_tz = str(get_zone(body.timezone))
+        if new_tz != (user.timezone or "UTC"):
+            user.timezone = new_tz
+            db.session.commit()
+            from services.review import recompute_user_attempt_local_dates
+
+            recompute_user_attempt_local_dates(user.id, new_tz)
+        else:
+            user.timezone = new_tz
+            db.session.commit()
     revoke_unlock(user_id=user.id)
     login_user(user, remember=True)
     create_user_session(user, update_login_ts=True)

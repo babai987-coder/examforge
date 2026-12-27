@@ -448,6 +448,7 @@ class UpdateQuestionSchema(BaseModel):
     figures: list[FigureItemSchema] | None = Field(default=None, max_length=30)
     group_id: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=10000)
+    takeaway: str | None = Field(default=None, max_length=300)
     low_confidence: bool | None = None
     parse_warnings: list[str] | None = Field(default=None, max_length=30)
     source_number: int | None = Field(default=None, ge=1, le=999)
@@ -553,6 +554,26 @@ class ImportBackupSchema(BaseModel):
     errors: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
     notes: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
     assets: list[dict[str, Any]] = Field(default_factory=list, max_length=20000)
+    takeaways: list[dict[str, Any]] = Field(default_factory=list, max_length=10000)
+    day_notes: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+
+
+class DayNoteUpdateSchema(BaseModel):
+    body_md: str = Field(default="", max_length=20000)
+    rev: int | None = Field(default=None, ge=0)
+    title: str | None = Field(default=None, max_length=160)
+    mood: int | None = Field(default=None, ge=1, le=5)
+    energy: int | None = Field(default=None, ge=1, le=5)
+
+
+class TakeawayUpdateSchema(BaseModel):
+    text: str | None = Field(default=None, max_length=300)
+    excluded: bool | None = None
+    pinned: bool | None = None
+
+
+class TakeawayReviewedSchema(BaseModel):
+    rating: Literal["got_it", "hard", "again"] = "got_it"
 
 
 class RetryErrorsSchema(BaseModel):

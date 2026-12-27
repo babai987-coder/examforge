@@ -13,6 +13,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_login import current_user, login_required
 
 from models import (
+    ArenaDailyNote,
     Asset,
     Attempt,
     ErrorEntry,
@@ -22,6 +23,7 @@ from models import (
     QuestionGroup,
     Response,
     Setting,
+    Takeaway,
     compute_asset_key,
     db,
     utcnow,
@@ -30,6 +32,7 @@ from schemas import (
     ImportBackupSchema,
     SettingsUpdateSchema,
 )
+from services.analytics import get_zone, to_local_date
 from services.hosting import compute_total_upload_bytes
 from services.job_manager import (
     recompute_user_storage,
@@ -41,17 +44,37 @@ from routes.helpers import (
 bp = Blueprint('backup', __name__)
 
 BACKUP_MANIFEST_VERSION = 2
-BACKUP_SCHEMA_REVISION = "d7e1a92c4f01"
+BACKUP_SCHEMA_REVISION = "f2c8d14a9b10"
+
+
+def _parse_iso_dt(val: str | None):
+    if not val:
+        return None
+    try:
+        from datetime import datetime, timezone
+
+        dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    except ValueError:
+        return None
 
 
 @bp.get("/api/backup/export")
 @login_required
 def export_backup():
-    """Export full user data (exams, questions, attempts, responses, errors, notes, stars, settings) + images as ZIP."""
+    """Export full user data (exams, questions, attempts, responses, errors, notes, takeaways, day_notes, stars, settings) + images as ZIP."""
     exams = Exam.query.filter_by(user_id=current_user.id).filter(Exam.deleted_at.is_(None)).all()
     attempts = Attempt.query.filter_by(user_id=current_user.id).all()
     errors = ErrorEntry.query.filter_by(user_id=current_user.id).all()
     notes = Note.query.filter_by(user_id=current_user.id).filter(Note.deleted_at.is_(None)).all()
+    takeaways = Takeaway.query.filter_by(user_id=current_user.id).all()
+    day_notes = (
+        ArenaDailyNote.query.filter_by(user_id=current_user.id)
+        .order_by(ArenaDailyNote.local_date.desc(), ArenaDailyNote.is_day_note.desc(), ArenaDailyNote.id.asc())
+        .all()
+    )
     assets = Asset.query.filter_by(user_id=current_user.id).all()
     exported_at = utcnow().isoformat()
     app_version = current_app.config.get("APP_VERSION", "2.4.0")
@@ -66,6 +89,8 @@ def export_backup():
             "attempts": len(attempts),
             "errors": len(errors),
             "notes": len(notes),
+            "takeaways": len(takeaways),
+            "day_notes": len(day_notes),
             "assets": len(assets),
         },
     }
@@ -98,6 +123,8 @@ def export_backup():
             for e in errors
         ],
         "notes": [{"question_id": n.question_id, "text": n.text} for n in notes],
+        "takeaways": [t.to_dict() for t in takeaways],
+        "day_notes": [dn.to_dict() for dn in day_notes],
         "assets": [a.to_dict() for a in assets],
     }
 
@@ -276,6 +303,8 @@ def import_backup():
                     else float(qd.get("confidence", 1.0)) < 0.7
                 ),
                 starred=bool(qd.get("starred", False)),
+                starred_at=_parse_iso_dt(qd.get("starred_at")) if qd.get("starred") else None,
+                takeaway=(str(qd.get("takeaway") or "").strip()[:300] or None),
             )
             q.options = qd.get("options") or {}
             q.tags = qd.get("tags") if isinstance(qd.get("tags"), list) else []
@@ -307,6 +336,18 @@ def import_backup():
         new_eid = exam_id_map.get(int(ad["exam_id"])) if ad.get("exam_id") else None
         if not new_eid:
             continue
+        sub_dt = _parse_iso_dt(ad.get("submitted_at")) or utcnow()
+        start_dt = _parse_iso_dt(ad.get("started_at")) or sub_dt
+        ld_val = None
+        if ad.get("local_date"):
+            try:
+                from datetime import date as _date_cls
+
+                ld_val = _date_cls.fromisoformat(str(ad["local_date"])[:10])
+            except ValueError:
+                ld_val = None
+        if ld_val is None and ad.get("status", "submitted") == "submitted":
+            ld_val = to_local_date(sub_dt, get_zone(current_user.timezone))
         att = Attempt(
             user_id=current_user.id,
             exam_id=new_eid,
@@ -317,7 +358,9 @@ def import_backup():
             remaining_sec=int(ad.get("remaining_sec", 0)),
             tab_switches=int(ad.get("tab_switches", 0)),
             is_retry=bool(ad.get("is_retry", False)),
-            submitted_at=utcnow(),
+            started_at=start_dt,
+            submitted_at=sub_dt if ad.get("status", "submitted") == "submitted" else None,
+            local_date=ld_val,
         )
         db.session.add(att)
         db.session.flush()
@@ -373,6 +416,49 @@ def import_backup():
             continue
         if not Note.query.filter_by(user_id=current_user.id, question_id=new_qid, deleted_at=None).first():
             db.session.add(Note(user_id=current_user.id, question_id=new_qid, text=str(nd["text"])))
+
+    for td in body.takeaways:
+        new_qid = q_id_map.get(int(td["question_id"])) if td.get("question_id") else None
+        if not new_qid:
+            continue
+        if not Takeaway.query.filter_by(user_id=current_user.id, question_id=new_qid).first():
+            tk_obj = Takeaway(
+                user_id=current_user.id,
+                question_id=new_qid,
+                text=str(td.get("text") or "")[:300],
+                source=str(td.get("source") or "auto")[:16] if td.get("source") in {"author", "auto", "user"} else "auto",
+                excluded=bool(td.get("excluded", False)),
+                pinned=bool(td.get("pinned", False)),
+                got_it_count=int(td.get("got_it_count") or 0),
+                last_reviewed_at=_parse_iso_dt(td.get("last_reviewed_at")),
+                due_at=_parse_iso_dt(td.get("due_at")),
+            )
+            db.session.add(tk_obj)
+
+    for dnd in body.day_notes:
+        d_str = str(dnd.get("local_date") or "").strip()[:10]
+        if not d_str:
+            continue
+        is_dn = bool(dnd.get("is_day_note", True))
+        existing_dn = ArenaDailyNote.query.filter_by(
+            user_id=current_user.id, local_date=d_str, is_day_note=True
+        ).first()
+        if existing_dn and is_dn:
+            continue
+        body_val = str(dnd.get("content_md") if dnd.get("content_md") is not None else dnd.get("body_md") or "")[:20000]
+        dn_obj = ArenaDailyNote(
+            user_id=current_user.id,
+            local_date=d_str,
+            title=str(dnd.get("title") or "")[:160],
+            content_md=body_val,
+            mood=int(dnd["mood"]) if dnd.get("mood") is not None else None,
+            energy=int(dnd["energy"]) if dnd.get("energy") is not None else None,
+            rev=int(dnd.get("rev") or 0),
+            is_day_note=is_dn,
+        )
+        if isinstance(dnd.get("tags"), list):
+            dn_obj.tags = dnd["tags"]
+        db.session.add(dn_obj)
 
     upload_root = Path(current_app.config["UPLOAD_FOLDER"])
     for ad in body.assets:

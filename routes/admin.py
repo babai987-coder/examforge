@@ -36,6 +36,7 @@ from models import (
     Question,
     Response as ExamResponse,
     Setting,
+    Takeaway,
     User,
     UserSession,
     db,
@@ -241,6 +242,7 @@ def admin_delete_user(uid: int):
     # FK-safe deletion order
     exam_ids_subq = db.session.query(Exam.id).filter_by(user_id=u.id)
     Asset.query.filter_by(user_id=u.id).delete(synchronize_session=False)
+    Takeaway.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ErrorEntry.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     ExamResponse.query.filter_by(user_id=u.id).delete(synchronize_session=False)
     Attempt.query.filter_by(user_id=u.id).delete(synchronize_session=False)
