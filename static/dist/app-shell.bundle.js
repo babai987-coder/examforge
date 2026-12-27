@@ -3123,7 +3123,7 @@ router.onError(() => {
 
 const app = Vue.createApp({
   setup() {
-    const { ref, reactive, computed, watch, onMounted } = Vue;
+    const { ref, reactive, computed, watch, onMounted, nextTick } = Vue;
     const route = VueRouter.useRoute();
     const routerInst = VueRouter.useRouter();
 
@@ -3132,6 +3132,9 @@ const app = Vue.createApp({
     const searchOpen = ref(false);
     const searchLoading = ref(false);
     const searchInputRef = ref(null);
+    const jumpDateOpen = ref(false);
+    const jumpDateValue = ref(new Date().toISOString().slice(0, 10));
+    const jumpDateInputRef = ref(null);
     const shortcutsModalOpen = ref(false);
     const mobileMoreOpen = ref(false);
     const pomodoroOpen = ref(false);
@@ -3262,10 +3265,52 @@ const app = Vue.createApp({
       }, 220);
     }
 
-    function openSearchResult(_item) {
+    function openSearchResult(item) {
       searchOpen.value = false;
+      if (!item) return;
+      if (item.url && String(item.url).startsWith("/")) {
+        routerInst.push(item.url);
+        return;
+      }
+      if ((item.result_type === "takeaway" || item.result_type === "day_note") && item.date) {
+        routerInst.push(`/day/${item.date}`);
+        return;
+      }
+      if (item.attempt_id) {
+        routerInst.push(`/solutions/${item.attempt_id}${item.question_id ? "?q=" + item.question_id : ""}`);
+        return;
+      }
       routerInst.push("/solutions");
     }
+
+    function toggleJumpDatePopover() {
+      jumpDateOpen.value = !jumpDateOpen.value;
+      if (jumpDateOpen.value) {
+        pomodoroOpen.value = false;
+        accountMenuOpen.value = false;
+        nextTick(() => jumpDateInputRef.value?.focus());
+      }
+    }
+
+    function pickQuickJumpDate(offsetDays) {
+      const d = new Date();
+      d.setDate(d.getDate() + Number(offsetDays || 0));
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      jumpDateValue.value = `${y}-${m}-${day}`;
+      submitJumpDate();
+    }
+
+    function submitJumpDate() {
+      const val = String(jumpDateValue.value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+      jumpDateOpen.value = false;
+      routerInst.push(`/day/${val}`);
+    }
+
+    let lastPrefixKey = "";
+    let lastPrefixAt = 0;
 
     onMounted(async () => {
       await store.bootstrapApp(true);
@@ -3291,10 +3336,29 @@ const app = Vue.createApp({
         if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
           if (e.key === "Escape") {
             searchOpen.value = false;
+            jumpDateOpen.value = false;
             document.activeElement.blur();
           }
           return;
         }
+        const keyLow = String(e.key || "").toLowerCase();
+        const nowTs = Date.now();
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && lastPrefixKey === "g" && nowTs - lastPrefixAt < 1500 && keyLow === "d") {
+          e.preventDefault();
+          lastPrefixKey = "";
+          lastPrefixAt = 0;
+          jumpDateOpen.value = true;
+          pomodoroOpen.value = false;
+          accountMenuOpen.value = false;
+          nextTick(() => jumpDateInputRef.value?.focus());
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && keyLow === "g") {
+          lastPrefixKey = "g";
+          lastPrefixAt = nowTs;
+          return;
+        }
+        lastPrefixKey = "";
         if (e.key === "?") {
           e.preventDefault();
           shortcutsModalOpen.value = !shortcutsModalOpen.value;
@@ -3304,6 +3368,7 @@ const app = Vue.createApp({
         } else if (e.key === "Escape") {
           shortcutsModalOpen.value = false;
           searchOpen.value = false;
+          jumpDateOpen.value = false;
           mobileMoreOpen.value = false;
           pomodoroOpen.value = false;
           accountMenuOpen.value = false;
@@ -3332,6 +3397,12 @@ const app = Vue.createApp({
       searchOpen,
       searchLoading,
       searchInputRef,
+      jumpDateOpen,
+      jumpDateValue,
+      jumpDateInputRef,
+      toggleJumpDatePopover,
+      pickQuickJumpDate,
+      submitJumpDate,
       shortcutsModalOpen,
       mobileMoreOpen,
       pomodoroOpen,

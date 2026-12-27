@@ -26,10 +26,10 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - The **Submit** button unlocks automatically near the end of your test (usually the last 10 minutes) so you can't end an exam by mistake early.
 - Keep going until the timer finishes! When time ends, your test moves automatically to **Answers & Solutions**.
 
-## 5. Check Solutions & Use Error Analysis
-- Open **Answers & Solutions** to upload the Answer Key PDF (or tap the **Manual Key Grid**) and Solutions PDF, or accept an alternative answer on typed questions.
-- Every question you got wrong or skipped is saved automatically in **Error Analysis**.
-- Tag why you missed a question (*Silly mistake*, *Concept gap*, etc.) and tap **Retry Mode** to practice only your mistakes!
+## 5. Check Solutions, Error Analysis & Day Summaries
+- Open **Answers & Solutions** to browse your tests by date (with calendar dots) and click any exam card to check Wrong, Starred, or Skipped questions, align an Answer Key, and star key problems.
+- Open **Error Analysis** to see your mistake days chronologically, open a **Day Summary** for auto-extracted key rules/takeaways and your daily Markdown note, run a **2-Minute Review**, export takeaways to PDF, or launch **Retry Mode** to re-practice mistakes! (Skipped questions never clutter your takeaway rules.)
+- **Search & Jump to Date**: Press `/` to search across questions, takeaways, and day notes—clicking a takeaway or note opens that day's summary directly. Press `G` then `D` (or click the top-bar calendar icon) to jump straight to any date.
 
 ## 6. Notes -> PDF Studio & Device Storage Backups
 - Open **Notes -> PDF** from the sidebar (or **More -> Notes -> PDF** on phone) to turn Markdown notes into clean printable A4/Letter PDFs with formulas, tables, callout cards, and diagrams.
@@ -46,7 +46,7 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - **Complete Privacy**: Everything inside **My Arena** is 100% private to your account — admins cannot view or export your Arena tasks, notes, goals, or study logs.
 
 ## 8. Privacy
-- The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords and your private **My Arena** workspace are never visible to anyone else.
+- The administrator can see your username, when you last used the app, and the names and scores of your tests. Passwords, **takeaways, day notes, starred questions**, and your private **My Arena** workspace are strictly owner-only and never visible in the admin panel or admin exports.
 
 ## 9. Server Admin PIN (Site Owner Only)
 - If you host your own ExamForge instance as Admin, protect the **Admin** console by running `cd ~/examforge && source .venv/bin/activate && FLASK_APP=wsgi:app flask set-admin-pin` on the server (or clearing a forgotten PIN via `flask clear-admin-pin`). Never share your Admin PIN or save it in `.env` or the repository.

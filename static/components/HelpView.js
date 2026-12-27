@@ -52,20 +52,33 @@ const HelpView = {
               <h2 class="h5 mb-0">Check Answers &amp; Solutions</h2>
             </div>
             <p class="small text-muted mb-0">
-              Open <strong>Answers &amp; Solutions</strong> after your test finishes. Upload the Answer Key PDF (or tap the Manual Key Grid) and Solutions PDF to see your score, explanations, and add personal notes.
+              Browse tests chronologically in <strong>Answers &amp; Solutions</strong>, click any exam card to review Wrong/Skipped/Starred tabs, or open <strong>Day summary</strong> to revisit rules, takeaways, and day notes.
             </p>
           </div>
         </div>
 
-        <div class="col-md-6" v-if="matchesHelp('master mistakes error analysis retry mode spaced repetition')">
+        <div class="col-md-6" v-if="matchesHelp('master mistakes error analysis retry mode spaced repetition calendar timeline day summary takeaways')">
           <div class="ef-card h-100">
             <div class="d-flex align-items-center gap-2 mb-2">
               <span class="badge ef-badge-accent fs-6">4</span>
               <h2 class="h5 mb-0">Master Your Mistakes</h2>
             </div>
             <p class="small text-muted mb-0">
-              Every wrong or skipped question goes automatically into <strong>Error Analysis</strong>. Tag why you missed it, use <strong>Practice mistakes (Retry Mode)</strong>, or export a clean printable PDF.
+              Wrong and starred questions appear by day in <strong>Error Analysis</strong> (skipped questions stay excluded from takeaways). Open any day&apos;s summary (or press <kbd>G</kbd> then <kbd>D</kbd> to jump to a date), edit or pin takeaways, run 2-minute flashcard reviews, and export clean PDFs.
             </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="ef-card mt-4" id="dayReviewHelpCard" v-if="matchesHelp('day summary takeaways notes jump date search privacy admin stars')">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+          <div>
+            <h2 class="h5 mb-1"><i class="bi bi-calendar2-check me-2 text-primary" aria-hidden="true"></i>Date-Wise Review, Takeaways &amp; Privacy</h2>
+            <ul class="small text-muted mb-0 ps-3">
+              <li><strong>Jump to date:</strong> Click the calendar button in the top bar or press <kbd>G</kbd> then <kbd>D</kbd> to open any date&apos;s Day Summary, Exams, and synced Day Notes.</li>
+              <li><strong>Global Search (<kbd>/</kbd>):</strong> Finds questions, personal notes, rule takeaways, and day notes — click a takeaway or day note result to jump straight to that day.</li>
+              <li><strong>Owner-Only Privacy:</strong> Your takeaways, day notes, starred questions, and My Arena entries belong strictly to your account and never appear in any admin view or admin export.</li>
+            </ul>
           </div>
         </div>
       </div>

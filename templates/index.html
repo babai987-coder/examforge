@@ -142,7 +142,7 @@
           <input
             type="search"
             class="form-control form-control-sm ef-search-input"
-            placeholder="Search questions, topics, or notes... ( / )"
+            placeholder="Search questions, takeaways, or notes... ( / )"
             v-model="searchQuery"
             @input="onSearchInput"
             @focus="searchOpen = true"
@@ -155,27 +155,80 @@
               <button class="btn btn-sm btn-link p-0 text-decoration-none" @click="searchOpen = false">Close</button>
             </div>
             <div v-if="searchLoading" class="p-3 text-center text-muted small">Searching...</div>
-            <div v-else-if="searchResults.length === 0" class="p-3 text-center text-muted small">No matching questions or notes found.</div>
+            <div v-else-if="searchResults.length === 0" class="p-3 text-center text-muted small">No matching questions, takeaways, or notes found.</div>
             <div v-else class="ef-search-list">
               <button
                 v-for="item in searchResults"
-                :key="item.question_id"
+                :key="(item.result_type || 'q') + '-' + (item.takeaway_id || item.note_id || item.question_id)"
                 class="ef-search-item text-start w-100"
                 @click="openSearchResult(item)"
               >
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                  <span class="badge ef-badge-accent">Q{{ item.number }} · {{ item.subject }}</span>
-                  <small class="text-muted">{{ item.exam_title }}</small>
-                </div>
-                <div class="small text-truncate">{{ item.text }}</div>
-                <div v-if="item.note" class="small text-muted fst-italic text-truncate">Note: {{ item.note }}</div>
+                <template v-if="item.result_type === 'takeaway'">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="badge ef-badge-accent">Takeaway · {{ item.title }}</span>
+                    <small class="text-muted">{{ item.date }}</small>
+                  </div>
+                  <div class="small text-truncate">{{ item.text }}</div>
+                </template>
+                <template v-else-if="item.result_type === 'day_note'">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="badge ef-badge-accent">Day note · {{ item.date }}</span>
+                    <small class="text-muted">{{ item.title }}</small>
+                  </div>
+                  <div class="small text-truncate">{{ item.text }}</div>
+                </template>
+                <template v-else>
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="badge ef-badge-accent">Q{{ item.number }} · {{ item.subject }}</span>
+                    <small class="text-muted">{{ item.exam_title }}</small>
+                  </div>
+                  <div class="small text-truncate">{{ item.text }}</div>
+                  <div v-if="item.note" class="small text-muted fst-italic text-truncate">Note: {{ item.note }}</div>
+                </template>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- Clean Header Right: Pomodoro Popover + Account Menu (Initials Avatar) -->
+        <!-- Clean Header Right: Jump to Date + Pomodoro Popover + Account Menu (Initials Avatar) -->
         <div class="d-flex align-items-center gap-2">
+          <!-- Jump to Date Popover Trigger (shortcut: G then D) -->
+          <div class="position-relative">
+            <button
+              id="jumpDateBtn"
+              type="button"
+              class="btn btn-sm ef-icon-btn"
+              @click="toggleJumpDatePopover"
+              :aria-expanded="jumpDateOpen ? 'true' : 'false'"
+              aria-label="Jump to date"
+              title="Jump to date (G then D)"
+            >
+              <i class="bi bi-calendar-event" aria-hidden="true"></i>
+            </button>
+            <div v-if="jumpDateOpen" id="jumpDatePopover" class="ef-popover-card" role="dialog" aria-label="Jump to date">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="fw-semibold small">Jump to date <kbd class="ms-1">G</kbd> <kbd>D</kbd></span>
+                <button type="button" class="btn-close" aria-label="Close jump to date" @click="jumpDateOpen = false"></button>
+              </div>
+              <div class="d-flex gap-1 mb-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm flex-grow-1" @click="pickQuickJumpDate(0)">Today</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm flex-grow-1" @click="pickQuickJumpDate(-1)">Yesterday</button>
+              </div>
+              <label for="jumpDateInput" class="visually-hidden">Select date</label>
+              <input
+                ref="jumpDateInputRef"
+                id="jumpDateInput"
+                type="date"
+                class="form-control form-control-sm mb-2"
+                v-model="jumpDateValue"
+                @keydown.enter.prevent="submitJumpDate"
+              />
+              <button type="button" id="jumpDateGoBtn" class="btn btn-ef-primary btn-sm w-100" @click="submitJumpDate">
+                Open Day
+              </button>
+            </div>
+          </div>
+
           <!-- Pomodoro Popover Trigger -->
           <div class="position-relative">
             <button
@@ -494,6 +547,7 @@
           <div class="col-6">
             <div class="fw-semibold mb-2 text-muted">Global</div>
             <div class="d-flex justify-content-between py-1 border-bottom"><span>Focus Search</span><kbd>/</kbd></div>
+            <div class="d-flex justify-content-between py-1 border-bottom"><span>Jump to Date</span><span><kbd>G</kbd> then <kbd>D</kbd></span></div>
             <div class="d-flex justify-content-between py-1 border-bottom"><span>Show Shortcuts</span><kbd>?</kbd></div>
             <div class="d-flex justify-content-between py-1"><span>Close Modal</span><kbd>Esc</kbd></div>
           </div>
