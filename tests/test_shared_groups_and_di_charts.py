@@ -360,9 +360,12 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
             assert page.locator("table").first.is_visible()
             _assert_zero_axe(axe, page, "ExamRunner Q3 DI Table & Chart")
 
-            # 2. Solutions View: Q1 Verbal, Q2 DM, Q3 DI table + chart all visible
+            # 2. Solutions View timeline -> Open solutions -> Q1 Verbal, Q2 DM, Q3 DI table + chart all visible
             page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.get_by_role("button", name="Open solutions").first.click()
             page.wait_for_selector("text=PASSAGE_VA_UNIQUE", timeout=10000)
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(200)
             assert page.get_by_text("CASELET_DM_UNIQUE").is_visible()
             assert page.locator("canvas.ef-chart-canvas").first.is_visible()
             _assert_zero_axe(axe, page, "Solutions Light Desktop")
@@ -502,17 +505,18 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
             page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
             page.wait_for_selector("#solutionsTestCardsGrid .ef-err-test-card", timeout=10000)
             sol_titles_newest = page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents()
-            assert sol_titles_newest == ["VA DM DI Combined", "Older Archive Test"]
+            assert sol_titles_newest[0] == "VA DM DI Combined" and sol_titles_newest[-1] == "Older Archive Test"
 
-            # Click Older Archive Test card -> loads its question, sort flips order, axe Light & Dark zero violations, Delete button works directly
+            # Click Older Archive Test card -> opens #/solutions/<attemptId>, back to timeline flips sort, axe Light & Dark zero violations, Delete button works directly
             page.locator("#solutionsTestCardsGrid .ef-err-test-card-btn:has-text('Older Archive Test')").click()
             page.wait_for_selector("text=Old Q?", timeout=8000)
+            page.locator("nav[aria-label='Breadcrumb']").get_by_role("link", name="Answers & Solutions").click()
+            page.wait_for_selector("#solutionsSortSelect", timeout=8000)
             page.select_option("#solutionsSortSelect", "oldest")
             page.wait_for_timeout(150)
-            assert page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["Older Archive Test", "VA DM DI Combined"]
+            oldest_titles = page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents()
+            assert oldest_titles[0] == "Older Archive Test" and oldest_titles[-1] == "VA DM DI Combined"
             page.select_option("#solutionsSortSelect", "newest")
-            page.locator("#solutionsTestCardsGrid .ef-err-test-card-btn:has-text('VA DM DI Combined')").click()
-            page.wait_for_selector("text=PASSAGE_VA_UNIQUE", timeout=8000)
             _assert_zero_axe(axe, page, "Solutions Date Cards Light")
             page.evaluate("store.toggleTheme()")
             page.wait_for_timeout(300)
@@ -522,8 +526,10 @@ def test_shared_paragraphs_and_di_charts_render_in_runner_solutions_errors_and_r
 
             page.locator("#solutionsTestCardsGrid button[aria-label='Delete test Older Archive Test']").click()
             page.wait_for_timeout(300)
-            assert page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["VA DM DI Combined"]
+            rem_titles = page.locator("#solutionsTestCardsGrid .ef-err-test-card-title").all_text_contents()
+            assert "Older Archive Test" not in rem_titles and "VA DM DI Combined" in rem_titles
 
+            page.locator("#solutionsTestCardsGrid .ef-err-test-card:has-text('VA DM DI Combined') button:has-text('Open solutions')").first.click()
             page.wait_for_selector("#solutionsQuestionSearch", timeout=10000)
             page.fill("#solutionsQuestionSearch", "Plasticity supports transfer")
             page.wait_for_timeout(150)

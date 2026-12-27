@@ -149,7 +149,7 @@ def test_e2e_full_journey_and_isolation(tmp_path, monkeypatch):
                 }})()"""
             )
             assert sub_ok is True
-            page.evaluate("window.location.hash = '#/solutions'")
+            page.evaluate(f"window.location.hash = '#/solutions/{att_id}'")
             page.wait_for_selector("text=Answers & Solutions", timeout=10000)
             page.wait_for_selector("text=Score:", timeout=10000)
 

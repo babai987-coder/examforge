@@ -264,8 +264,9 @@ def test_starred_questions_from_solutions_appear_in_error_analysis_and_retry(app
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
             page.wait_for_selector("text=No mistakes found", timeout=10000)
 
-            # Star Q1 inside Answers & Solutions
+            # Star Q1 inside Answers & Solutions exam page
             page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.get_by_role("button", name="Open solutions").first.click()
             page.wait_for_selector("text=STARRED_CORRECT_Q", timeout=10000)
             page.locator("button[title='Star question']").first.click()
             page.wait_for_selector("button[title='Star question'] i.bi-star-fill", timeout=5000)
@@ -296,6 +297,7 @@ def test_starred_questions_from_solutions_appear_in_error_analysis_and_retry(app
 
             # Unstar Q1 in Answers & Solutions -> Error Analysis removes non-wrong question
             page.goto(f"{base_url}/#/solutions", wait_until="networkidle")
+            page.get_by_role("button", name="Open solutions").first.click()
             page.wait_for_selector("button[title='Star question'] i.bi-star-fill", timeout=10000)
             page.locator("button[title='Star question']").first.click()
             page.wait_for_selector("button[title='Star question'] i.bi-star:not(.bi-star-fill)", timeout=5000)

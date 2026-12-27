@@ -873,7 +873,7 @@ const ExamRunnerView = {
           clearInterval(tickTimer);
           clearInterval(autosaveTimer);
           store.toast("Time's up! Your test was finalized automatically.", "info");
-          router.replace(`/solutions?attempt=${attempt.value.id}`);
+          router.replace(`/solutions/${attempt.value.id}`);
           return;
         }
         if (typeof localDb !== "undefined" && localDb.isAvailable() && store.user?.id) {
@@ -939,7 +939,7 @@ const ExamRunnerView = {
         } else {
           store.toast("Test submitted! View your solutions and error analysis.", "success");
         }
-        router.push(`/solutions?attempt=${attempt.value.id}`);
+        router.push(`/solutions/${attempt.value.id}`);
       } catch (err) {
         submitting.value = false;
         if (err && err.status === 403 && err.code === "submit_locked") {
@@ -1030,7 +1030,7 @@ const ExamRunnerView = {
         exam.value = res.exam;
         if (attempt.value.status === "submitted") {
           store.toast("Test time ended — moved to Completed Tests.", "info");
-          router.replace(`/solutions?attempt=${attempt.value.id}`);
+          router.replace(`/solutions/${attempt.value.id}`);
           return;
         }
         questions.value = res.questions || [];

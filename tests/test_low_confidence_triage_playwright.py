@@ -192,7 +192,7 @@ def test_low_confidence_triage_and_in_test_badge_e2e_and_axe(tmp_path, monkeypat
             page.get_by_role("button", name="Submit Test").click()
             page.wait_for_selector("#confirmSubmitBtn", timeout=5000)
             page.locator("#confirmSubmitBtn").click()
-            page.wait_for_url("**/solutions*", timeout=12000)
+            page.wait_for_url("**/solutions/**", timeout=12000)
             page.wait_for_selector(".ef-card .badge:has-text('Low Confidence')", timeout=10000)
 
             # 3) Verify SolutionsView shows Low Confidence badge on Q2 & Q3

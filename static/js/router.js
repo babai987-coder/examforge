@@ -144,6 +144,11 @@ const TakeTestLazyView = lazyView(() =>
 );
 const ExamRunnerLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ExamRunnerView.js", "ExamRunnerView"));
 const SolutionsLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/SolutionsView.js", "SolutionsView"));
+const SolutionAttemptLazyView = lazyView(() =>
+  EfVendor.ensureComponent("/static/components/EfSolutionQuestionCard.js", "EfSolutionQuestionCard").then(() =>
+    EfVendor.ensureComponent("/static/components/SolutionAttemptView.js", "SolutionAttemptView")
+  )
+);
 const ErrorNotebookLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ErrorNotebookView.js", "ErrorNotebookView"));
 const ArenaLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ArenaView.js", "ArenaView"));
 const NotesPdfLazyView = lazyView(() =>
@@ -162,6 +167,7 @@ const routes = [
   { path: "/take-test", name: "take-test", component: TakeTestLazyView },
   { path: "/exam/:attemptId", name: "exam-runner", component: ExamRunnerLazyView, meta: { focusMode: true } },
   { path: "/solutions", name: "solutions", component: SolutionsLazyView },
+  { path: "/solutions/:attemptId", name: "solution-attempt", component: SolutionAttemptLazyView },
   { path: "/errors", name: "errors", component: ErrorNotebookLazyView },
   { path: "/arena", name: "arena", component: ArenaLazyView },
   { path: "/notes-pdf", name: "notes-pdf", component: NotesPdfLazyView },
@@ -182,6 +188,12 @@ router.beforeEach(async (to, from) => {
   }
   if (typeof store !== "undefined" && store.authChecked && !store.user && to.path === "/") {
     return true;
+  }
+  if (to.path === "/solutions" && to.query && to.query.attempt) {
+    const q = { ...to.query };
+    const aid = encodeURIComponent(String(q.attempt));
+    delete q.attempt;
+    return { path: `/solutions/${aid}`, query: q, replace: true };
   }
   if (to.path === "/admin" && typeof store !== "undefined" && store.user && store.user.is_admin) {
     await store.refreshAdminPinStatus();
