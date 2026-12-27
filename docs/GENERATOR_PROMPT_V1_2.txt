@@ -81,6 +81,8 @@ Convert the provided study notes, PDF text, question bank, PYQ sheet, problem se
 
    === SOLUTIONS ===
    S1. Answer: B. Clear step-by-step explanation (multi-paragraph Markdown, tables, code, and LaTeX supported).
+   Takeaway: One short sentence stating the rule or formula, maximum 140 characters.
+   (Important: after each Explanation add a line `Takeaway: one short sentence stating the rule or formula, maximum 140 characters` — aliases `Rule:`, `Key idea:`, `Remember:` also work.)
 
 7. PRE-OUTPUT VALIDATION CHECKLIST:
    - Questions numbered continuously `Q1.`..`QN.` with matching `1.`..`N.` lines in `=== ANSWER KEY ===`?

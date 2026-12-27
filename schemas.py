@@ -215,6 +215,7 @@ class QuestionInput(BaseModel):
     marks_correct: float | None = Field(default=None, ge=0.0, le=100.0)
     marks_negative: float | None = Field(default=None, ge=0.0, le=100.0)
     explanation: str | None = Field(default="", max_length=20000)
+    takeaway: str | None = Field(default=None, max_length=300)
     subject: str = Field(default="General", max_length=100)
     topic: str = Field(default="General", max_length=100)
     topic_path: str | None = Field(default=None, max_length=300)

@@ -16,6 +16,7 @@ from services.importers.core import (
     build_validation_report,
     parse_v1_structured_lines,
 )
+from services.takeaways import extract_author_takeaway
 from services.job_manager import compute_sha256
 from services.key_alignment import build_alignment_preview
 
@@ -288,6 +289,7 @@ def parse_json_exam(raw_text: str, *, filename: str = "exam.json") -> dict[str, 
                 "marks_correct": qd.get("marks_correct"),
                 "marks_negative": qd.get("marks_negative"),
                 "explanation": str(qd.get("explanation") or ""),
+                "takeaway": (str(qd.get("takeaway") or "").strip()[:300] or extract_author_takeaway(str(qd.get("explanation") or "")) or None),
                 "subject": str(qd.get("subject") or "General")[:100],
                 "topic": str(qd.get("topic") or "General")[:100],
                 "topic_path": qd.get("topic_path"),
@@ -495,9 +497,12 @@ def export_exam_as_markdown(exam: Any) -> str:
 
         if q.correct_option:
             ans_lines.append(f"{q.number}. {q.correct_option}")
-        if q.explanation:
+        if q.explanation or getattr(q, "takeaway", None):
             ans_tok = q.correct_option or "-"
-            sol_lines.append(f"S{q.number}. Answer: {ans_tok}. {q.explanation}")
+            exp_body = q.explanation or ""
+            sol_lines.append(f"S{q.number}. Answer: {ans_tok}. {exp_body}".rstrip())
+            if getattr(q, "takeaway", None) and (q.takeaway not in exp_body):
+                sol_lines.append(f"Takeaway: {q.takeaway}")
 
     if ans_lines:
         lines.append("=== ANSWER KEY ===")

@@ -93,5 +93,8 @@ Rubric:
 
 === SOLUTIONS ===
 S1. Answer: B. Multi-paragraph explanations are preserved across blank lines.
+Takeaway: One short sentence stating the rule or formula, maximum 140 characters.
 ```
+
+You can also use `Rule:`, `Key idea:`, or `Remember:` lines inside an `S<n>.` block (or inline under `Explanation:`); ExamForge parses them directly into `questions.takeaway`.
 

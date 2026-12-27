@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 from models import compute_asset_key
 from services.importers.base import BaseImporter, QuestionDict
+from services.takeaways import extract_author_takeaway
 from services.importers.core import (
     BRACE_ATTR_BLOCK_RE,
     CHOICE_QTYPES,
@@ -1622,6 +1623,7 @@ class PdfImporter(BaseImporter):
                     "marks_correct": q.get("marks_correct"),
                     "marks_negative": q.get("marks_negative"),
                     "explanation": explanation,
+                    "takeaway": extract_author_takeaway(explanation),
                     "subject": q.get("subject", "General"),
                     "topic": q.get("topic", "General"),
                     "topic_path": q.get("topic_path"),
@@ -1729,6 +1731,7 @@ class PdfImporter(BaseImporter):
                 oq["answer_source"] = "pdf_unverified" if oq["correct_option"] else "manual"
                 if eff_strat == "POSITIONAL" and row.get("lookup_key_num") in embedded_sols:
                     oq["explanation"] = embedded_sols[row["lookup_key_num"]][1]
+                    oq["takeaway"] = extract_author_takeaway(oq["explanation"])
             else:
                 oq["correct_option"] = None
                 oq["answer_source"] = "manual"

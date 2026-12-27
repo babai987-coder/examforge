@@ -12,6 +12,7 @@ from typing import Any
 from services.grading import OPEN_QUESTION_TYPES, parse_answer_key_expression
 from services.importers.base import QuestionDict
 from services.key_alignment import parse_key_entries
+from services.takeaways import AUTHOR_TAKEAWAY_RE, extract_author_takeaway
 
 OPTION_LETTERS = tuple("ABCDEFGHIJ")
 CHOICE_QTYPES = frozenset(
@@ -729,6 +730,7 @@ def parse_v1_structured_lines(
     current_sol_lines: list[str] = []
     current_sol_model: list[str] = []
     current_sol_rubric: list[str] = []
+    current_sol_takeaway: str | None = None
     sol_submode: str = "exp"
     key_entries: list[dict[str, Any]] = []
 
@@ -748,19 +750,21 @@ def parse_v1_structured_lines(
         return clean[-1] if len(clean) >= 2 else default_val
 
     def _flush_sol() -> None:
-        nonlocal current_sol_num, current_sol_ans, current_sol_lines, current_sol_model, current_sol_rubric, sol_submode
+        nonlocal current_sol_num, current_sol_ans, current_sol_lines, current_sol_model, current_sol_rubric, current_sol_takeaway, sol_submode
         if current_sol_num is not None:
             sol_map[current_sol_num] = {
                 "answer": current_sol_ans,
                 "explanation": "\n".join(current_sol_lines).strip(),
                 "model_answer": "\n".join(current_sol_model).strip() or None,
                 "rubric": parse_rubric_lines(current_sol_rubric),
+                "takeaway": current_sol_takeaway,
             }
         current_sol_num = None
         current_sol_ans = ""
         current_sol_lines = []
         current_sol_model = []
         current_sol_rubric = []
+        current_sol_takeaway = None
         sol_submode = "exp"
 
     def _flush_group(title_override: str = "", explicit_range: tuple[int, int] | None = None) -> None:
@@ -1096,6 +1100,7 @@ def parse_v1_structured_lines(
                     "model_answer_lines": [],
                     "rubric_lines": [],
                     "inline_explanation_lines": [],
+                    "takeaway": None,
                     "inline_answer": None,
                     "format_issues": fmt_issues,
                     "page_number": rec.get("page", 1),
@@ -1148,7 +1153,10 @@ def parse_v1_structured_lines(
                     current_q["rubric_lines"].append(clean_line)
                     continue
                 if q_submode == "explanation":
-                    current_q["inline_explanation_lines"].append(line if source != "pdf" else clean_line)
+                    exp_line = line if source != "pdf" else clean_line
+                    current_q["inline_explanation_lines"].append(exp_line)
+                    if not current_q.get("takeaway") and (tkm := AUTHOR_TAKEAWAY_RE.match(clean_line)):
+                        current_q["takeaway"] = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
                     continue
 
                 if current_opt is None and (BRACE_ATTR_BLOCK_RE.search(clean_line) or V1_TAG_RE.search(clean_line)):
@@ -1283,6 +1291,8 @@ def parse_v1_structured_lines(
                 elif sol_submode == "rubric":
                     current_sol_rubric.append(stripped)
                 else:
+                    if not current_sol_takeaway and (tkm := AUTHOR_TAKEAWAY_RE.match(stripped)):
+                        current_sol_takeaway = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
                     current_sol_lines.append(line if source != "pdf" else stripped)
 
     _flush_group()
@@ -1441,6 +1451,12 @@ def parse_v1_structured_lines(
 
         explanation = "\n".join(q.get("inline_explanation_lines") or []).strip() or (sol_entry.get("explanation") or "")
         model_answer = "\n".join(q.get("model_answer_lines") or []).strip() or sol_entry.get("model_answer") or None
+        takeaway = (
+            (q.get("takeaway") or "").strip()
+            or (sol_entry.get("takeaway") or "").strip()
+            or extract_author_takeaway(explanation)
+            or ""
+        )[:300] or None
         rubric = parse_rubric_lines(q.get("rubric_lines") or []) or (sol_entry.get("rubric") or [])
 
         marks_c = q.get("marks_correct")
@@ -1501,6 +1517,7 @@ def parse_v1_structured_lines(
                 "marks_correct": marks_c,
                 "marks_negative": q.get("marks_negative"),
                 "explanation": explanation,
+                "takeaway": takeaway,
                 "subject": q["subject"],
                 "topic": q["topic"],
                 "topic_path": q.get("topic_path"),

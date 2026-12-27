@@ -170,6 +170,7 @@ def publish_exam():
             marks_correct=qd.marks_correct,
             marks_negative=qd.marks_negative,
             explanation=(qd.explanation or "").strip(),
+            takeaway=(qd.takeaway or "").strip()[:300] or None,
             subject=qd.subject.strip() or "General",
             topic=qd.topic.strip() or "General",
             topic_path=(qd.topic_path or "").strip()[:300] or None,

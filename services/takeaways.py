@@ -23,15 +23,16 @@ GIVEN_START_RE = re.compile(
     re.IGNORECASE,
 )
 RULE_CUE_RE = re.compile(
-    r"\b(?:rule|law|formula|theorem|principle|always|never|must|whenever|only\s+if|"
-    r"defined\s+as|is\s+called|means|remember|note\s+that|therefore|hence)\b",
+    r"(?:\b(?:rule|law|formula|theorem|principle|always|never|must|whenever|only\s+if|"
+    r"defined\s+as|is\s+called|means|remember|note\s+that|therefore|hence)\b|"
+    r"(?:नियम|सूत्र|हमेशा|याद\s+रखें))",
     re.IGNORECASE,
 )
 MATH_OR_EQ_RE = re.compile(r"=|\$[^$]+\$|\\\(.+?\\\)")
 
 # Abbreviations whose trailing period must not trigger a sentence split
 ABBREV_RE = re.compile(
-    r"\b(?:e\.g|i\.e|Fig|Eq|vs|approx|Dr|Mr|Mrs|Ms|Prof|Sec|Ch|No|et\s+al|resp|St|Inc|Ltd)\.$",
+    r"(?:\b(?:e\.g|i\.e|Fig|Eq|vs|approx|cf|etc|ref|Thm|Lem|Dr|Mr|Mrs|Ms|Prof|Sec|Ch|No|et\s+al|resp|St|Inc|Ltd)\.|(?:[A-Za-z]\.){2,})$",
     re.IGNORECASE,
 )
 
@@ -116,12 +117,17 @@ def split_sentences(text: str) -> list[str]:
         ch = masked[i]
         cur.append(ch)
         is_break = False
-        if ch in ("!", "?", "।"):
+        if ch == "।":
+            is_break = True
+        elif ch in ("!", "?"):
             if i + 1 == n or masked[i + 1].isspace():
                 is_break = True
         elif ch == ".":
             next_ch = masked[i + 1] if i + 1 < n else ""
-            if i + 1 == n or next_ch.isspace():
+            prev_ch = masked[i - 1] if i > 0 else ""
+            if prev_ch == "." or next_ch == ".":
+                pass
+            elif i + 1 == n or next_ch.isspace():
                 seg = "".join(cur).strip()
                 # Protect e.g., i.e., Fig., Eq., single-letter initials, or "1."
                 if not ABBREV_RE.search(seg) and not re.search(r"\b[A-Za-z]\.$", seg) and not re.search(r"^\d+\.$", seg):
@@ -175,18 +181,21 @@ def strip_author_takeaway_lines(explanation: str | None) -> str:
     return "\n".join(lines).strip()
 
 
-def score_sentence(sentence: str, is_first: bool = False, prefer_formula: bool = False) -> int:
+def score_sentence(sentence: str, is_first: bool = False, prefer_formula: bool = False, is_last: bool = False) -> int:
     """Score a candidate sentence for rule/formula takeaway value."""
     s = (sentence or "").strip()
     if not s:
         return -99
     score = 0
-    if RULE_CUE_RE.search(s):
+    has_rule = bool(RULE_CUE_RE.search(s))
+    if has_rule:
         score += 3
     if MATH_OR_EQ_RE.search(s):
         score += 2
         if prefer_formula:
             score += 2
+    if prefer_formula and is_last and has_rule:
+        score += 1
     if 40 <= len(s) <= 140:
         score += 1
     if is_first:
@@ -220,8 +229,9 @@ def pick_automatic_takeaway(
     prefer_formula = qtype in ("tita", "numerical", "fill_blank")
     best_idx = 0
     best_score = -10_000
+    last_idx = len(sents) - 1
     for idx, sent in enumerate(sents):
-        sc = score_sentence(sent, is_first=(idx == 0), prefer_formula=prefer_formula)
+        sc = score_sentence(sent, is_first=(idx == 0), prefer_formula=prefer_formula, is_last=(idx == last_idx))
         if sc > best_score:
             best_score = sc
             best_idx = idx

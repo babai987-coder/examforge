@@ -76,7 +76,10 @@ Number questions 1 to N continuously with no duplicates, and make the answer key
 8. SOLUTIONS SECTION (after Answer Key — one S<n>. block per question):
    === SOLUTIONS ===
    S1. Answer: B. <Clear step-by-step explanation.>
+   Takeaway: <One short sentence stating the rule or formula, maximum 140 characters.>
    S2. Answer: A, B, D. <Explanation.>
+   Takeaway: <One short sentence stating the rule or formula, maximum 140 characters.>
    S3. Answer: 42. <Explanation.>
+   (Important: after each Explanation add a line Takeaway: one short sentence stating the rule or formula, maximum 140 characters.)
 
 Do not merge two questions onto one line, skip or duplicate question numbers, put trailing `---` after options, leave inline `(SNAP 2019)` noise inside stems, or break option letters out of order (A..J).
