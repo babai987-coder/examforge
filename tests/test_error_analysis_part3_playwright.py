@@ -121,32 +121,31 @@ def test_error_analysis_part3_groups_filters_flash_review_and_axe(app):
                 db.session.commit()
 
             page.goto(f"{base_url}/#/errors", wait_until="networkidle")
-            page.wait_for_selector("#errExamSelect", timeout=10000)
+            page.wait_for_selector("#errDaysTimeline", timeout=10000)
             page.wait_for_selector(".ef-accordion-btn", timeout=10000)
 
             # Assert "Unresolved" never appears visibly in Error Analysis ("To practice" shown instead)
             assert page.locator("#errorsRoot:has-text('Unresolved')").count() == 0
             assert page.locator("text=To practice").count() >= 1
 
-            # Default selects Mock Paper Alpha -> Maths question from Beta is hidden until Beta is chosen
-            assert page.locator("text=Subtract 2 to get").count() == 0
-            # Verify date-wise test cards grid + click card switches mistakes + sort flips order
+            # Verify date-wise test cards grid + sort flips order + clicking card opens #/errors/:attemptId
             page.wait_for_selector("#errTestCardsGrid .ef-err-test-card", timeout=5000)
             card_titles_newest = page.locator("#errTestCardsGrid .ef-err-test-card-title").all_text_contents()
             assert card_titles_newest == ["Mock Paper Alpha", "Mock Paper Beta"]
-            page.locator(".ef-err-test-card-btn:has-text('Mock Paper Beta')").click()
-            page.wait_for_selector("text=Subtract 2 to get", timeout=5000)
-            assert page.locator("text=Force unit is").count() == 0
             page.select_option("#errExamSortSelect", "oldest")
             page.wait_for_timeout(150)
             assert page.locator("#errTestCardsGrid .ef-err-test-card-title").all_text_contents() == ["Mock Paper Beta", "Mock Paper Alpha"]
             page.select_option("#errExamSortSelect", "newest")
-            page.locator(".ef-err-test-card-btn:has-text('Mock Paper Alpha')").click()
+            page.locator(".ef-err-test-card-btn:has-text('Mock Paper Beta')").click()
+            page.wait_for_selector("text=Subtract 2 to get", timeout=5000)
+            assert page.locator("text=Force unit is").count() == 0
+            page.locator("nav[aria-label='Breadcrumb']").get_by_role("link", name="Error Analysis").click()
+            page.wait_for_selector("#errDaysTimeline", timeout=10000)
             page.wait_for_selector("text=Force unit is", timeout=5000)
 
-            # 1) Unsolved Q3 excluded -> only 2 accordions; only first Subject group accordion is expanded by default
+            # 1) Unsolved Q3 excluded -> 3 inline accordions (Alpha Physics, Alpha Chemistry, Beta Maths); only first is expanded by default
             accordions = page.locator(".ef-accordion-btn")
-            assert accordions.count() == 2
+            assert accordions.count() == 3
             assert accordions.nth(0).get_attribute("aria-expanded") == "true"
             assert accordions.nth(1).get_attribute("aria-expanded") == "false"
             assert page.locator("text=UNSOLVED_SKIPPED_MUST_BE_HIDDEN_STEM").count() == 0

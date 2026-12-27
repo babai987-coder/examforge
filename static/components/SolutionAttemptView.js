@@ -484,7 +484,6 @@ const SolutionAttemptView = {
           if (hit) filter.value = hit.id;
         }
         await nextTick();
-        renderMathIn(listRef.value);
         if (route.query.q) {
           const target = document.getElementById(`sol-q-${route.query.q}`);
           if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });

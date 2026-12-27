@@ -1,30 +1,22 @@
-/* Error Analysis — Calm Grouped Mistake Review & Quick Review Mode (Prompt 21 Part 3) */
+/* Error Analysis — Date Timeline of Mistake Days + Filters Sheet + Inline Accordion & Quick Review */
 
 const ErrorNotebookView = {
+  components: typeof window !== "undefined" && window.EfErrorQuestionCard
+    ? { "ef-error-question-card": window.EfErrorQuestionCard }
+    : {},
   template: `
     <div id="errorsRoot" class="pb-5">
       <ef-page-header
         title="Error Analysis"
         :description="headerSubtitle"
-        help-tip="Wrongly answered questions land here automatically (skipped questions are excluded). Review each question and explanation directly, or open Review tools to tag reasons and practice in Retry Mode."
+        help-tip="Browse mistake days chronologically, jump to Day summary rules/takeaways, or open any exam card to review mistakes, starred items, and skipped questions."
         :overflow-items="overflowMenuItems"
         class="no-print"
       >
         <template #actions>
           <div class="d-flex flex-wrap align-items-center gap-2">
-            <label for="errTestSearchInput" class="visually-hidden">Search tests</label>
-            <input
-              v-if="availableExams.length > 0"
-              id="errTestSearchInput"
-              type="search"
-              aria-label="Search tests"
-              class="form-control ef-touch-target"
-              style="width: 170px;"
-              placeholder="Filter tests..."
-              v-model="testSearchText"
-            />
             <select
-              v-if="availableExams.length > 0"
+              v-if="timelineDays.length > 0"
               id="errExamSortSelect"
               aria-label="Sort tests by date"
               class="form-select ef-touch-target"
@@ -34,41 +26,25 @@ const ErrorNotebookView = {
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
             </select>
-            <select
-              v-if="availableExams.length > 0"
-              id="errExamSelect"
-              aria-label="Select test"
-              class="form-select ef-touch-target"
-              style="max-width: 340px;"
-              v-model="selectedExamKey"
-              @change="visibleCount = 25"
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm ef-touch-target"
+              :disabled="!loading && scopedErrors.length === 0"
+              @click="startFlashReview"
             >
-              <option v-for="ex in filteredAvailableExams" :key="ex.key" :value="ex.key">
-                {{ ex.title }} · {{ ex.count }} wrong ({{ ex.examType }}){{ ex.latestDate ? ' · ' + formatErrDate(ex.latestDate) : '' }}
-              </option>
-              <option v-if="filteredAvailableExams.length > 1" value="__all__">
-                All Tests ({{ errors.length }} wrong)
-              </option>
-            </select>
+              <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>Review one by one
+            </button>
+            <button
+              type="button"
+              data-testid="retry-mode-btn"
+              class="btn btn-ef-primary ef-touch-target"
+              :disabled="!loading && unresolvedCount === 0"
+              title="Practice mistakes (Retry Mode)"
+              @click="startRetryQuiz"
+            >
+              <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Practice these mistakes ({{ unresolvedCount }})
+            </button>
           </div>
-          <button
-            type="button"
-            class="btn btn-outline-secondary btn-sm ef-touch-target"
-            :disabled="!loading && scopedErrors.length === 0"
-            @click="startFlashReview"
-          >
-            <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>Review one by one
-          </button>
-          <button
-            type="button"
-            data-testid="retry-mode-btn"
-            class="btn btn-ef-primary ef-touch-target"
-            :disabled="!loading && unresolvedCount === 0"
-            title="Practice mistakes (Retry Mode)"
-            @click="startRetryQuiz"
-          >
-            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Practice these mistakes ({{ unresolvedCount }})
-          </button>
         </template>
       </ef-page-header>
 
@@ -81,8 +57,8 @@ const ErrorNotebookView = {
       >
         <div class="small">
           <span class="badge ef-badge-accent me-2">Tip {{ coachStep }} of 3</span>
-          <span v-if="coachStep === 1">Click any status chip above or open <strong>Filters</strong> to focus on weak subjects.</span>
-          <span v-else-if="coachStep === 2">Each mistake shows the full question and explanation directly; tap <strong>Review tools</strong> to tag reasons, update status, or add a note.</span>
+          <span v-if="coachStep === 1">Click any status chip or open <strong>Filters</strong> to focus on weak subjects.</span>
+          <span v-else-if="coachStep === 2">Click any exam card to inspect its Mistakes, Starred, and Skipped tabs, or open <strong>Day summary</strong> for rules &amp; notes.</span>
           <span v-else>Use <strong>Review one by one</strong> or <strong>Practice these mistakes</strong> to clear your queue.</span>
         </div>
         <div class="d-flex gap-2">
@@ -139,100 +115,38 @@ const ErrorNotebookView = {
         </div>
       </div>
 
-      <!-- Date-Wise Test Cards Grid (click any test card to view its mistakes, or delete directly) -->
-      <section v-if="!loading && availableExams.length > 0" class="ef-err-tests-section mb-3 no-print" aria-label="Tests sorted by date">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <div>
-            <h2 class="h6 mb-0">Tests with Mistakes (Sorted Date-Wise)</h2>
-            <small class="ef-text-secondary">Click any test card to inspect its wrong questions and explanations, or delete a test directly.</small>
-          </div>
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <span class="ef-chip ef-tabular">{{ filteredAvailableExams.length }} test{{ filteredAvailableExams.length === 1 ? '' : 's' }}</span>
-            <button
-              v-if="filteredAvailableExams.length > 1"
-              type="button"
-              id="errShowAllTestsBtn"
-              class="btn btn-sm ef-touch-target"
-              :class="selectedExamKey === '__all__' ? 'btn-ef-primary' : 'btn-outline-secondary'"
-              @click="selectExamCard('__all__')"
-            >
-              All Tests ({{ errors.length }})
-            </button>
-          </div>
-        </div>
-
-        <div v-if="filteredAvailableExams.length === 0" class="small ef-text-secondary py-2">
-          No tests match "{{ testSearchText }}".
-        </div>
-
-        <div v-else id="errTestCardsGrid" class="ef-err-test-grid">
-          <article
-            v-for="ex in filteredAvailableExams"
-            :key="ex.key"
-            class="ef-err-test-card"
-            :class="{ 'is-active': selectedExamKey === ex.key }"
-            :data-testid="'err-test-card-' + ex.key"
-          >
-            <div class="ef-err-test-card-head">
-              <div class="d-flex flex-wrap align-items-center gap-1">
-                <span class="ef-err-date-pill">
-                  <i class="bi bi-calendar3" aria-hidden="true"></i>
-                  {{ formatErrDate(ex.latestDate) || 'Recent' }}
-                </span>
-                <span class="ef-chip ef-tone-accent">{{ ex.examType }}</span>
-              </div>
-              <button
-                v-if="ex.examId"
-                type="button"
-                class="ef-err-card-del-btn"
-                :aria-label="'Delete test ' + ex.title"
-                title="Delete this test everywhere"
-                @click="removeSelectedExam(ex.examId, ex.title)"
-              >
-                <i class="bi bi-trash3" aria-hidden="true"></i>
-                <span class="d-none d-sm-inline">Delete</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              class="ef-err-test-card-btn"
-              :aria-pressed="selectedExamKey === ex.key ? 'true' : 'false'"
-              @click="selectExamCard(ex.key)"
-            >
-              <div class="ef-err-test-card-title ef-line-clamp-2">{{ ex.title }}</div>
-              <div class="d-flex flex-wrap gap-2 small mb-1">
-                <span class="ef-chip ef-tone-danger ef-tabular">{{ ex.unresolvedCount }} To practice</span>
-                <span v-if="ex.revisedCount > 0" class="ef-chip ef-tone-warning ef-tabular">{{ ex.revisedCount }} Revising</span>
-                <span v-if="ex.masteredCount > 0" class="ef-chip ef-tone-success ef-tabular">{{ ex.masteredCount }} Mastered</span>
-              </div>
-              <div class="ef-err-progress-track" aria-hidden="true">
-                <div class="ef-err-progress-mastered" :style="{ width: (ex.count ? Math.round((ex.masteredCount / ex.count) * 100) : 0) + '%' }"></div>
-                <div class="ef-err-progress-revised" :style="{ width: (ex.count ? Math.round((ex.revisedCount / ex.count) * 100) : 0) + '%' }"></div>
-              </div>
-              <div class="ef-err-card-cta">
-                <span>{{ ex.count }} wrong {{ ex.count === 1 ? 'question' : 'questions' }}</span>
-                <span>{{ selectedExamKey === ex.key ? 'Viewing mistakes ✓' : 'View mistakes →' }}</span>
-              </div>
-            </button>
-          </article>
-        </div>
-      </section>
-
-      <!-- Calm Top Filter Row (Exam length + Revise Today + Search + Filters Sheet) -->
+      <!-- Calm Controls Row + Mini Calendar -->
       <div class="ef-err-toolbar-card mb-3 p-3 no-print">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-          <ef-segmented
-            :options="typeOptions"
-            :model-value="activeType"
-            aria-label="Filter by exam length"
-            @update:modelValue="(v) => { activeType = v; loadErrors(); }"
-          />
-          <ef-filter-chip
-            label="Revise today"
-            :active="dueTodayOnly"
-            @click="dueTodayOnly = !dueTodayOnly; loadErrors()"
-          />
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <ef-segmented
+              :options="typeOptions"
+              :model-value="activeType"
+              aria-label="Filter by exam length"
+              @update:modelValue="(v) => { activeType = v; loadAll(); }"
+            />
+            <ef-filter-chip
+              label="Revise today"
+              :active="dueTodayOnly"
+              @click="dueTodayOnly = !dueTodayOnly; loadErrors()"
+            />
+            <button
+              v-if="selectedCalDay"
+              type="button"
+              class="ef-chip ef-tone-accent border-0"
+              @click="selectedCalDay = ''; fromDate = ''; toDate = ''; loadDays(true)"
+            >
+              Day: {{ selectedCalDay }} <i class="bi bi-x-lg ms-1" aria-hidden="true"></i>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm"
+            :aria-expanded="calExpanded ? 'true' : 'false'"
+            @click="calExpanded = !calExpanded"
+          >
+            <i class="bi bi-calendar3 me-1" aria-hidden="true"></i>{{ calExpanded ? 'Hide calendar' : monthLabel }}
+          </button>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -243,9 +157,9 @@ const ErrorNotebookView = {
               type="search"
               aria-label="Search question or note"
               class="form-control ef-touch-target"
-              placeholder="Search mistakes, keys, explanations, or notes..."
+              placeholder="Search tests, mistakes, keys, explanations, or notes..."
               v-model="searchText"
-              @input="loadErrors"
+              @input="onSearchInput"
             />
           </div>
           <button
@@ -256,6 +170,46 @@ const ErrorNotebookView = {
           >
             <i class="bi bi-funnel me-1" aria-hidden="true"></i>Filters<span v-if="activeSheetFilterCount"> ({{ activeSheetFilterCount }})</span>
           </button>
+        </div>
+
+        <!-- Mini Calendar -->
+        <div v-if="calExpanded" data-testid="errors-mini-calendar" class="ef-cal-mini mt-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <div class="d-flex align-items-center gap-2">
+              <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous month" @click="shiftMonth(-1)">
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>
+              </button>
+              <strong class="small">{{ monthLabel }}</strong>
+              <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next month" @click="shiftMonth(1)">
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="d-flex flex-wrap gap-2 small text-muted">
+              <span class="d-inline-flex align-items-center gap-1"><span class="ef-cal-dot ef-cal-dot--err"></span>Mistakes</span>
+              <span class="d-inline-flex align-items-center gap-1"><span class="ef-cal-dot ef-cal-dot--star"></span>Star</span>
+              <span class="d-inline-flex align-items-center gap-1"><span class="ef-cal-dot ef-cal-dot--note"></span>Note</span>
+            </div>
+          </div>
+          <div class="ef-cal-grid" role="region" :aria-label="'Mistakes calendar for ' + monthLabel">
+            <div class="ef-cal-dow" v-for="dow in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']" :key="dow">{{ dow }}</div>
+            <div v-for="blank in calendarLeadingBlanks" :key="'b-' + blank" class="ef-cal-empty" aria-hidden="true"></div>
+            <button
+              v-for="cell in calendarCells"
+              :key="cell.date"
+              type="button"
+              class="ef-cal-day"
+              :class="{ 'is-selected': selectedCalDay === cell.date, 'has-activity': cell.hasActivity }"
+              :aria-label="cell.ariaLabel"
+              @click="pickCalendarDay(cell.date)"
+            >
+              <span class="ef-cal-num">{{ cell.day }}</span>
+              <span class="ef-cal-dots" aria-hidden="true">
+                <span v-if="cell.has_errors" class="ef-cal-dot ef-cal-dot--err"></span>
+                <span v-if="cell.has_stars" class="ef-cal-dot ef-cal-dot--star"></span>
+                <span v-if="cell.has_note" class="ef-cal-dot ef-cal-dot--note"></span>
+              </span>
+            </button>
+          </div>
         </div>
 
         <!-- Active Removable Filter Chips -->
@@ -277,265 +231,155 @@ const ErrorNotebookView = {
 
       <!-- Calm Empty State -->
       <ef-empty-state
-        v-else-if="scopedErrors.length === 0"
+        v-else-if="errors.length === 0 && displayDays.length === 0"
         kind="errors"
         title="No mistakes found"
         description="Nice work — either this filter is clear or you have already mastered these questions."
-        :primary-label="activeSheetFilterCount || filterStatus || searchText || dueTodayOnly ? 'Clear all filters' : ''"
+        :primary-label="activeSheetFilterCount || filterStatus || searchText || dueTodayOnly || selectedCalDay ? 'Clear all filters' : ''"
         @primary="clearAllFilters"
       />
 
-      <!-- Selected Test Summary Header + Wrong Questions & Explanations -->
-      <div v-else id="errMistakesPanel" ref="errListRef" class="d-flex flex-column gap-3">
-        <div v-if="activeExamMeta" class="ef-err-selected-banner">
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <div>
-              <h2 class="h5 mb-1">{{ activeExamMeta.title }}</h2>
-              <div class="small ef-text-secondary d-flex flex-wrap align-items-center gap-2">
-                <span class="ef-chip ef-tone-accent">{{ activeExamMeta.examType }}</span>
-                <span v-if="activeExamMeta.latestDate" class="ef-err-date-pill">
-                  <i class="bi bi-calendar3" aria-hidden="true"></i>{{ formatErrDate(activeExamMeta.latestDate) }}
-                </span>
-                <span>{{ activeExamMeta.count }} wrong {{ activeExamMeta.count === 1 ? 'attempt' : 'attempts' }}</span>
+      <template v-else>
+        <!-- TIMELINE OF MISTAKE DAYS -->
+        <section v-if="displayDays.length > 0 && !isMistakeFilterActive" id="errDaysTimeline" class="mb-4 no-print" aria-label="Mistake days timeline">
+          <div v-for="day in displayDays" :key="day.date" :data-date="day.date" class="ef-day-group mb-4">
+            <div class="ef-day-group-hdr">
+              <div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <h2 class="h5 mb-0">{{ day.heading }}</h2>
+                  <span class="ef-chip ef-tone-accent ef-tabular">{{ day.takeaway_count || 0 }} takeaways</span>
+                </div>
+                <div class="d-flex flex-wrap gap-1 mt-2">
+                  <span class="ef-chip ef-tone-danger ef-tabular">{{ day.counts?.wrong || 0 }} Mistakes</span>
+                  <span v-if="(day.counts?.starred || 0) > 0" class="ef-chip ef-tone-warning ef-tabular">{{ day.counts.starred }} Starred</span>
+                  <span class="ef-chip ef-tone-neutral ef-tabular">Skipped: {{ day.counts?.skipped || 0 }}</span>
+                </div>
+                <div v-if="day.note_preview" class="small text-muted mt-1">
+                  <i class="bi bi-journal-text me-1" aria-hidden="true"></i>{{ day.note_preview }}
+                </div>
+              </div>
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <button
+                  type="button"
+                  class="btn btn-outline-primary btn-sm ef-touch-target"
+                  @click="practiceDay(day.date)"
+                >
+                  <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Practice day
+                </button>
+                <router-link :to="'/day/' + day.date" class="btn btn-outline-secondary btn-sm ef-touch-target d-inline-flex align-items-center">
+                  Day summary
+                </router-link>
               </div>
             </div>
+
+            <div v-if="(day.exam_cards || []).length === 0" class="border rounded p-3 small text-muted bg-body-tertiary">
+              Starred items from earlier tests are collected in
+              <router-link :to="'/day/' + day.date" class="fw-semibold text-decoration-none">Day summary</router-link>.
+            </div>
+
+            <div v-else id="errTestCardsGrid" class="ef-err-test-grid">
+              <article
+                v-for="card in day.exam_cards"
+                :key="'err-card-' + card.attempt_id"
+                class="ef-err-test-card"
+              >
+                <div class="ef-err-test-card-head">
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <span v-if="card.time" class="ef-err-date-pill"><i class="bi bi-clock" aria-hidden="true"></i> {{ card.time }}</span>
+                    <span class="ef-chip ef-tone-accent">{{ card.type }}</span>
+                    <span v-if="card.is_retry" class="ef-chip ef-tone-info">Retry</span>
+                  </div>
+                  <button
+                    v-if="card.exam_id"
+                    type="button"
+                    class="ef-err-card-del-btn"
+                    :aria-label="'Delete test ' + card.title"
+                    title="Delete this test everywhere"
+                    @click.stop="removeSelectedExam(card.exam_id, card.title)"
+                  >
+                    <i class="bi bi-trash3" aria-hidden="true"></i>
+                    <span class="d-none d-sm-inline">Delete</span>
+                  </button>
+                </div>
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="ef-err-test-card-btn"
+                  @click="openAttemptMistakes(card)"
+                  @keydown.enter.prevent="openAttemptMistakes(card)"
+                  @keydown.space.prevent="openAttemptMistakes(card)"
+                >
+                  <div class="ef-err-test-card-title ef-line-clamp-2">{{ card.title }}</div>
+                  <div class="d-flex flex-wrap gap-1 mb-2">
+                    <span class="ef-chip ef-tone-danger ef-tabular">{{ card.wrong || 0 }} Mistakes</span>
+                    <span v-if="(card.starred || 0) > 0" class="ef-chip ef-tone-warning ef-tabular">{{ card.starred }} Starred</span>
+                  </div>
+                  <div class="ef-err-card-cta">
+                    <span>Open mistakes &rarr;</span>
+                  </div>
+                </div>
+                <div class="ef-sol-card-actions">
+                  <button type="button" class="btn btn-ef-primary btn-sm flex-grow-1" @click.stop="openAttemptMistakes(card)">Open mistakes</button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm flex-grow-1" @click.stop="$router.push('/solutions/' + card.attempt_id)">Open solutions</button>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div v-if="hasMoreDays" class="text-center mt-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="loadingMoreDays" @click="loadMoreDays">
+              {{ loadingMoreDays ? 'Loading...' : 'Load earlier month' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- Filtered / Inline Mistake Accordion List (keeps inline filters + reachability working smoothly) -->
+        <div v-if="groupedVisibleErrors.length > 0" id="errMistakesPanel" ref="errListRef" class="d-flex flex-column gap-3">
+          <div v-for="group in groupedVisibleErrors" :key="group.key" class="ef-section-card">
             <button
-              v-if="activeExamMeta.examId"
-              id="errDeleteExamBtn"
               type="button"
-              class="btn btn-outline-danger btn-sm ef-touch-target"
-              title="Remove this test from your library, solutions & errors"
-              @click="removeSelectedExam(activeExamMeta.examId, activeExamMeta.title)"
+              class="ef-accordion-btn px-3 py-2 d-flex justify-content-between align-items-center gap-2 ef-touch-target"
+              :aria-expanded="isGroupOpen(group.key) ? 'true' : 'false'"
+              @click="toggleGroup(group.key)"
             >
-              <i class="bi bi-trash3 me-1" aria-hidden="true"></i>Remove Test
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="ef-chip ef-tone-accent">{{ group.examType }}</span>
+                <span class="fw-semibold">{{ group.examTitle }}</span>
+                <span class="ef-chip" :style="subjectDotStyle(group.subject)">
+                  <span class="ef-chip-dot" :style="{ backgroundColor: subjectColor(group.subject) }" aria-hidden="true"></span>
+                  {{ group.subject || 'General' }}
+                </span>
+              </div>
+              <div class="d-flex align-items-center gap-2 ef-text-secondary ef-tabular">
+                <span>{{ group.items.length }} {{ group.items.length === 1 ? 'item' : 'items' }}</span>
+                <i class="bi" :class="isGroupOpen(group.key) ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+              </div>
+            </button>
+
+            <div v-if="isGroupOpen(group.key)" class="d-flex flex-column gap-2 mt-2">
+              <ef-error-question-card
+                v-for="err in group.items"
+                :key="errKey(err)"
+                :err="err"
+                :err-key-str="errKey(err)"
+                :group="errorGroup(err)"
+                :expanded="isExpanded(errKey(err))"
+                :show-review-tools="true"
+                @toggle-expand="toggleExpand"
+                @update-entry="updateEntry"
+                @override-grade="overrideErrorGrade"
+                @accept-alternative="acceptErrorAlternative"
+              />
+            </div>
+          </div>
+
+          <div v-if="visibleCount < scopedErrors.length" class="text-center py-2 no-print">
+            <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="visibleCount += 25">
+              Show More ({{ scopedErrors.length - visibleCount }} remaining)
             </button>
           </div>
         </div>
-        <div v-for="group in groupedVisibleErrors" :key="group.key" class="ef-section-card">
-          <button
-            type="button"
-            class="ef-accordion-btn px-3 py-2 d-flex justify-content-between align-items-center gap-2 ef-touch-target"
-            :aria-expanded="isGroupOpen(group.key) ? 'true' : 'false'"
-            @click="toggleGroup(group.key)"
-          >
-            <div class="d-flex flex-wrap align-items-center gap-2">
-              <span class="ef-chip ef-tone-accent">{{ group.examType }}</span>
-              <span class="fw-semibold">{{ group.examTitle }}</span>
-              <span class="ef-chip" :style="subjectDotStyle(group.subject)">
-                <span class="ef-chip-dot" :style="{ backgroundColor: subjectColor(group.subject) }" aria-hidden="true"></span>
-                {{ group.subject || 'General' }}
-              </span>
-            </div>
-            <div class="d-flex align-items-center gap-2 ef-text-secondary ef-tabular">
-              <span>{{ group.items.length }} {{ group.items.length === 1 ? 'item' : 'items' }}</span>
-              <i class="bi" :class="isGroupOpen(group.key) ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
-            </div>
-          </button>
-
-          <div v-if="isGroupOpen(group.key)" class="d-flex flex-column gap-2 mt-2">
-            <div
-              v-for="err in group.items"
-              :key="errKey(err)"
-              class="ef-mistake-row p-3"
-              :class="{ 'is-mastered': err.status === 'Mastered', 'is-revising': err.status === 'Revised' }"
-            >
-              <!-- Card Header Strip + Review Tools Toggle -->
-              <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                  <strong>Q{{ err.question?.number }}.</strong>
-                  <span
-                    v-if="err.question?.source_number && err.question.source_number !== err.question.number"
-                    class="badge bg-body-secondary text-body border"
-                  >printed as Q{{ err.question.source_number }}</span>
-                  <span
-                    v-if="err.question?.source || err.question?.year"
-                    class="badge bg-body-secondary text-body border"
-                  >{{ err.question.source || err.question.year }}</span>
-                  <span v-if="err.is_starred || err.question?.starred" class="ef-chip ef-tone-warning">
-                    <i class="bi bi-star-fill me-1" aria-hidden="true"></i>Starred
-                  </span>
-                  <span v-if="err.question?.topic_path || err.question?.topic" class="ef-filter-chip">
-                    {{ err.question?.topic_path || err.question?.topic }}
-                  </span>
-                  <span v-if="err.reason_tag" class="ef-chip ef-tone-warning">{{ err.reason_tag }}</span>
-                  <span class="ef-chip" :class="statusToneClass(err.status)">{{ statusDisplay(err.status) }}</span>
-                  <span
-                    v-if="err.question?.low_confidence"
-                    class="badge ef-badge-warn"
-                    :title="(err.question?.parse_warnings && err.question.parse_warnings.length) ? err.question.parse_warnings.join('; ') : 'Parsed with low confidence during import'"
-                  ><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Low Confidence</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-outline-secondary btn-sm ef-touch-target ef-err-expand-btn no-print"
-                  :aria-expanded="isExpanded(errKey(err)) ? 'true' : 'false'"
-                  @click="toggleExpand(errKey(err))"
-                >
-                  <i class="bi me-1" :class="isExpanded(errKey(err)) ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true"></i>
-                  <span>{{ isExpanded(errKey(err)) ? 'Hide tools' : 'Review tools' }}</span>
-                </button>
-              </div>
-
-              <!-- Shared Context / Paragraph / DI Dataset / Graph -->
-              <div v-if="errorGroup(err)" class="mb-3 ef-err-context-box" data-testid="error-shared-context">
-                <div class="fw-semibold small text-uppercase text-muted mb-1">
-                  {{ errorGroup(err).title || 'Shared Context / Paragraph / Dataset' }}
-                </div>
-                <ef-rich
-                  :content="errorGroup(err).content || ''"
-                  :content-format="errorGroup(err).content_format || 'md'"
-                  :question-id="'err-grp-' + errKey(err) + '-' + (errorGroup(err).group_id || errorGroup(err).id)"
-                  scope="group"
-                  :figures="errorGroup(err).figures || []"
-                />
-              </div>
-
-              <!-- Question Stem (always visible directly) -->
-              <div class="mb-3">
-                <ef-rich
-                  :content="err.question?.text || ''"
-                  :content-format="err.question?.content_format || 'plain'"
-                  :question-id="'err-' + errKey(err)"
-                  scope="stem"
-                  :figures="err.question?.figures || []"
-                />
-                <div v-if="err.question?.image_path && !(err.question?.text || '').includes('fig:')" class="mt-2 text-center">
-                  <img :src="'/uploads/' + err.question.image_path" class="img-fluid rounded border" style="max-height: 360px;" alt="Question diagram" />
-                </div>
-              </div>
-
-              <!-- Options (always visible directly) -->
-              <div class="row g-2 mb-3" v-if="questionOptionKeys(err.question).length > 0">
-                <div class="col-md-6" v-for="opt in questionOptionKeys(err.question)" :key="opt">
-                  <div class="p-2 rounded border small d-flex align-items-start gap-2" :class="errorOptionClass(err, opt)">
-                    <strong>{{ opt }})</strong>
-                    <div class="flex-grow-1">
-                      <ef-rich
-                        :content="err.question.options[opt]"
-                        :content-format="err.question?.content_format || 'plain'"
-                        :question-id="'err-' + errKey(err) + '-opt-' + opt"
-                        scope="option"
-                        :figures="err.question?.figures || []"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Wrong vs Correct Summary Pills -->
-              <div class="d-flex flex-wrap gap-2 small mb-3">
-                <span
-                  v-if="err.chosen_option || err.answer_text"
-                  class="ef-chip ef-mono"
-                  :class="err.is_correct === true ? 'ef-tone-success' : 'ef-tone-danger'"
-                >
-                  <i class="bi me-1" :class="err.is_correct === true ? 'bi-check-circle' : 'bi-x-circle'" aria-hidden="true"></i>Your answer: {{ err.chosen_option || err.answer_text }}
-                </span>
-                <span class="ef-chip ef-tone-success ef-mono">
-                  <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Correct: {{ formatAcceptedErr(err) }}
-                </span>
-              </div>
-
-              <!-- Model Answer & Explanation (always visible directly) -->
-              <div v-if="err.question?.model_answer" class="p-3 rounded bg-body-tertiary border small mb-2">
-                <div class="fw-semibold mb-1">Model Answer</div>
-                <ef-rich
-                  :content="err.question.model_answer"
-                  content-format="md"
-                  :question-id="'err-' + errKey(err) + '-model'"
-                  scope="model_answer"
-                  :figures="err.question?.figures || []"
-                />
-              </div>
-              <div v-if="err.question?.explanation" class="p-3 rounded bg-body-tertiary border small mb-2">
-                <div class="fw-semibold mb-1">Explanation</div>
-                <ef-rich
-                  :content="err.question.explanation"
-                  :content-format="err.question?.content_format || 'plain'"
-                  :question-id="'err-' + errKey(err) + '-exp'"
-                  scope="explanation"
-                  :figures="err.question?.figures || []"
-                />
-              </div>
-
-              <div v-if="err.note && !isExpanded(errKey(err))" class="small ef-text-secondary mt-2">
-                <strong>Note:</strong> {{ err.note }}
-              </div>
-
-              <!-- Collapsed Review Tools (Reason tags, Mastery status, Takeaway note, Overrides) -->
-              <div v-if="isExpanded(errKey(err))" class="mt-3 pt-3 border-top no-print">
-                <!-- Override Buttons -->
-                <div class="d-flex flex-wrap gap-2 mb-3" v-if="err.response_id && err.attempt_id && (err.chosen_option || err.answer_text) && err.is_correct !== true">
-                  <button
-                    type="button"
-                    class="btn btn-outline-success btn-sm ef-touch-target"
-                    @click="overrideErrorGrade(err, true)"
-                  >Mark my answer correct</button>
-                  <button
-                    v-if="isTypedErr(err) && (err.chosen_option || err.answer_text)"
-                    type="button"
-                    class="btn btn-outline-primary btn-sm ef-touch-target"
-                    @click="acceptErrorAlternative(err)"
-                  >Add my answer as an accepted alternative</button>
-                </div>
-
-                <!-- Reason Icon Chips + 3-Step Status Segmented Control -->
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-                  <div>
-                    <div class="ef-text-secondary fw-semibold mb-1">Why did this happen?</div>
-                    <div class="d-flex flex-wrap gap-1" role="group" :aria-label="'Reason tag for Q' + (err.question?.number || '')">
-                      <button
-                        v-for="rt in reasonMeta"
-                        :key="rt.label"
-                        type="button"
-                        class="btn btn-sm ef-touch-target"
-                        :class="err.reason_tag === rt.label ? 'btn-ef-primary' : 'btn-outline-secondary'"
-                        :aria-pressed="err.reason_tag === rt.label ? 'true' : 'false'"
-                        @click="err.reason_tag = (err.reason_tag === rt.label ? '' : rt.label); updateEntry(err)"
-                      >
-                        <i class="bi me-1" :class="rt.icon" aria-hidden="true"></i>{{ rt.label }}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <div class="ef-text-secondary fw-semibold mb-1">Mastery status</div>
-                    <ef-segmented
-                      :options="statusSteps"
-                      :model-value="err.status"
-                      :aria-label="'Mastery status for Q' + (err.question?.number || '')"
-                      @update:modelValue="(st) => { err.status = st; updateEntry(err); }"
-                    />
-                  </div>
-                </div>
-
-                <!-- 1-Line Expanding Takeaway Note -->
-                <div>
-                  <label :for="'errNote-' + errKey(err)" class="visually-hidden">Write takeaway or mistake note</label>
-                  <textarea
-                    :id="'errNote-' + errKey(err)"
-                    rows="1"
-                    class="form-control ef-touch-target"
-                    style="resize: vertical;"
-                    placeholder="Add a takeaway (what to remember next time)..."
-                    v-model="err.note"
-                    @focus="$event.target.rows = 3"
-                    @change="updateEntry(err)"
-                  ></textarea>
-                </div>
-              </div>
-              <div v-if="err.note" class="d-none d-print-block small mt-1">
-                <strong>Note:</strong> {{ err.note }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="visibleCount < scopedErrors.length" class="text-center py-2 no-print">
-          <button type="button" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="visibleCount += 25">
-            Show More ({{ scopedErrors.length - visibleCount }} remaining)
-          </button>
-        </div>
-      </div>
+      </template>
 
       <!-- FILTERS SLIDE-OVER SHEET -->
       <ef-sheet :open="filterSheetOpen" title="Filter Mistakes" subtitle="Narrow down by subject, reason, topic path, tag, year, or source." @close="filterSheetOpen = false">
@@ -687,102 +531,30 @@ const ErrorNotebookView = {
     const coachStep = ref(0);
     const loading = ref(true);
     const errors = ref([]);
-    const selectedExamKey = ref("");
-    const testSearchText = ref("");
     const errSortOrder = ref("newest");
     const visibleCount = ref(25);
     const errListRef = ref(null);
     const expandedIds = reactive({});
     const openGroups = reactive({});
 
+    // Timeline & mini calendar state
+    const timelineDays = ref([]);
+    const hasMoreDays = ref(false);
+    const nextCursor = ref(null);
+    const loadingMoreDays = ref(false);
+    const selectedCalDay = ref("");
+    const fromDate = ref("");
+    const toDate = ref("");
+    const calExpanded = ref(false);
+    const activeMonth = ref(new Date().toISOString().slice(0, 7));
+    const calDaysMap = ref({});
+    let _calAutoInit = false;
+    let _searchDebounce = null;
+
     // Quick Review flashcard state
     const flashOpen = ref(false);
     const flashIdx = ref(0);
     const flashRevealed = ref(false);
-
-    function formatErrDate(isoStr) {
-      if (!isoStr) return "";
-      const dt = new Date(isoStr);
-      if (Number.isNaN(dt.getTime())) return "";
-      try {
-        return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(dt);
-      } catch (_) {
-        return isoStr.slice(0, 10);
-      }
-    }
-
-    const availableExams = computed(() => {
-      const map = new Map();
-      for (const e of errors.value) {
-        const key = String(e.exam_id || e.exam_title || "exam");
-        const ts = Date.parse(e.created_at || "") || 0;
-        if (!map.has(key)) {
-          map.set(key, {
-            key,
-            examId: e.exam_id || null,
-            title: e.exam_title || "Test",
-            examType: e.exam_type || "Mock",
-            count: 0,
-            unresolvedCount: 0,
-            revisedCount: 0,
-            masteredCount: 0,
-            latestMs: ts,
-            latestDate: e.created_at || null,
-          });
-        }
-        const entry = map.get(key);
-        entry.count += 1;
-        if (e.status === "Mastered") entry.masteredCount += 1;
-        else if (e.status === "Revised") entry.revisedCount += 1;
-        else entry.unresolvedCount += 1;
-        if (ts > entry.latestMs) {
-          entry.latestMs = ts;
-          entry.latestDate = e.created_at || entry.latestDate;
-        }
-      }
-      const dir = errSortOrder.value === "oldest" ? 1 : -1;
-      return Array.from(map.values()).sort((a, b) => {
-        if (b.latestMs !== a.latestMs) return (a.latestMs - b.latestMs) * dir;
-        return ((Number(a.examId) || 0) - (Number(b.examId) || 0)) * dir;
-      });
-    });
-
-    function selectExamCard(key) {
-      selectedExamKey.value = key;
-      visibleCount.value = 25;
-      Vue.nextTick(() => {
-        const el = errListRef.value;
-        if (el && typeof el.scrollIntoView === "function") {
-          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-      });
-    }
-
-    const filteredAvailableExams = computed(() => {
-      const q = testSearchText.value.trim().toLowerCase();
-      if (!q) return availableExams.value;
-      return availableExams.value.filter((ex) => `${ex.title || ""} ${ex.examType || ""} ${formatErrDate(ex.latestDate)}`.toLowerCase().includes(q));
-    });
-
-    const activeExamMeta = computed(() => {
-      if (!selectedExamKey.value || selectedExamKey.value === "__all__") return null;
-      return availableExams.value.find((ex) => ex.key === selectedExamKey.value) || null;
-    });
-
-    const scopedErrors = computed(() => {
-      const base = (!selectedExamKey.value || selectedExamKey.value === "__all__")
-        ? [...errors.value]
-        : errors.value.filter((e) => String(e.exam_id || e.exam_title || "exam") === selectedExamKey.value);
-      const dir = errSortOrder.value === "oldest" ? 1 : -1;
-      return base.sort((a, b) => {
-        const ta = Date.parse(a.created_at || "") || 0;
-        const tb = Date.parse(b.created_at || "") || 0;
-        if (ta !== tb) return (ta - tb) * dir;
-        return ((Number(a.id || a.question_id) || 0) - (Number(b.id || b.question_id) || 0)) * dir;
-      });
-    });
-
-    const visibleErrors = computed(() => scopedErrors.value.slice(0, visibleCount.value));
 
     const typeOptions = [
       { id: "all", label: "All" },
@@ -790,21 +562,7 @@ const ErrorNotebookView = {
       { id: "2h", label: "2h" },
       { id: "3h", label: "3h" },
     ];
-
-    const reasonMeta = [
-      { label: "Concept gap", icon: "bi-book" },
-      { label: "Silly mistake", icon: "bi-lightning" },
-      { label: "Calculation error", icon: "bi-calculator" },
-      { label: "Time pressure", icon: "bi-stopwatch" },
-      { label: "Guess", icon: "bi-dice-3" },
-    ];
-    const reasonTags = reasonMeta.map((r) => r.label);
-
-    const statusSteps = [
-      { id: "Unresolved", label: "To practice" },
-      { id: "Revised", label: "Revising" },
-      { id: "Mastered", label: "Mastered" },
-    ];
+    const reasonTags = ["Concept gap", "Silly mistake", "Calculation error", "Time pressure", "Guess"];
 
     const SUBJECT_PALETTE = [
       "var(--ef-subj-1)", "var(--ef-subj-2)", "var(--ef-subj-3)", "var(--ef-subj-4)",
@@ -820,26 +578,88 @@ const ErrorNotebookView = {
       return { borderColor: subjectColor(subj) };
     }
 
-    const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
-    const TYPED_QTYPES = new Set(["numerical", "tita", "fill_blank"]);
+    const isMistakeFilterActive = computed(() => Boolean(
+      filterStatus.value || filterSubject.value || filterTag.value || filterTopicPath.value.trim()
+      || filterQTag.value.trim() || String(filterYear.value || "").trim() || filterSource.value.trim()
+      || searchText.value.trim() || dueTodayOnly.value
+    ));
+
+    const displayDays = computed(() => {
+      const list = [...timelineDays.value];
+      if (errSortOrder.value === "oldest") {
+        return list.reverse().map((d) => ({ ...d, exam_cards: [...(d.exam_cards || [])].reverse() }));
+      }
+      return list;
+    });
+
+    const monthLabel = computed(() => {
+      const [y, m] = String(activeMonth.value || "2026-01").split("-").map(Number);
+      try {
+        return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(new Date(Date.UTC(y, (m || 1) - 1, 1)));
+      } catch (_) {
+        return activeMonth.value;
+      }
+    });
+
+    const calendarLeadingBlanks = computed(() => {
+      const [y, m] = String(activeMonth.value || "2026-01").split("-").map(Number);
+      return (new Date(Date.UTC(y, (m || 1) - 1, 1)).getUTCDay() + 6) % 7;
+    });
+
+    const calendarCells = computed(() => {
+      const [y, m] = String(activeMonth.value || "2026-01").split("-").map(Number);
+      const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const cells = [];
+      for (let d = 1; d <= total; d++) {
+        const ymd = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const info = calDaysMap.value[ymd] || {};
+        const parts = [];
+        if (info.has_errors) parts.push("mistakes");
+        if (info.has_stars) parts.push("stars");
+        if (info.has_note) parts.push("note");
+        cells.push({
+          day: d,
+          date: ymd,
+          has_errors: Boolean(info.has_errors),
+          has_stars: Boolean(info.has_stars),
+          has_note: Boolean(info.has_note),
+          hasActivity: parts.length > 0,
+          ariaLabel: parts.length ? `${d} ${monthLabel.value} (${ymd}): ${parts.join(", ")}` : `${d} ${monthLabel.value} (${ymd}): no mistakes`,
+        });
+      }
+      return cells;
+    });
+
+    const scopedErrors = computed(() => {
+      const dir = errSortOrder.value === "oldest" ? 1 : -1;
+      return [...errors.value].sort((a, b) => {
+        const ta = Date.parse(a.created_at || "") || 0;
+        const tb = Date.parse(b.created_at || "") || 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return ((Number(a.id || a.question_id) || 0) - (Number(b.id || b.question_id) || 0)) * dir;
+      });
+    });
+
+    const visibleErrors = computed(() => scopedErrors.value.slice(0, visibleCount.value));
 
     const statusCounts = computed(() => {
       let unresolved = 0;
       let revised = 0;
       let mastered = 0;
-      for (const e of scopedErrors.value) {
+      for (const e of errors.value) {
         if (e.status === "Mastered") mastered += 1;
         else if (e.status === "Revised") revised += 1;
         else unresolved += 1;
       }
-      return { all: scopedErrors.value.length, unresolved, revised, mastered };
+      return { all: errors.value.length, unresolved, revised, mastered };
     });
+
+    const unresolvedCount = computed(() => errors.value.filter((e) => e.status !== "Mastered").length);
 
     const headerSubtitle = computed(() => {
       const n = unresolvedCount.value;
       if (n === 0) return "Every wrong question in this view is mastered.";
-      if (activeExamMeta.value) return `${n} wrong attempt${n === 1 ? "" : "s"} in this test`;
-      return `You have ${n} wrong attempt${n === 1 ? "" : "s"} across your tests`;
+      return `You have ${n} wrong attempt${n === 1 ? "" : "s"} ready across ${timelineDays.value.length || 1} day(s)`;
     });
 
     const activeSheetFilterCount = computed(() => {
@@ -872,25 +692,15 @@ const ErrorNotebookView = {
       return Array.from(map.values());
     });
 
+    const availableSubjects = computed(() => {
+      const set = new Set(errors.value.map((e) => e.question?.subject).filter(Boolean));
+      return Array.from(set).sort();
+    });
+
     const activeFlashErr = computed(() => {
       if (!scopedErrors.value.length) return null;
       return scopedErrors.value[flashIdx.value % scopedErrors.value.length];
     });
-
-    function syncSelectedExam() {
-      const exams = availableExams.value;
-      if (!exams.length) {
-        selectedExamKey.value = "";
-        return;
-      }
-      if (selectedExamKey.value === "__all__") {
-        if (exams.length === 1) selectedExamKey.value = exams[0].key;
-        return;
-      }
-      if (!selectedExamKey.value || !exams.some((ex) => ex.key === selectedExamKey.value)) {
-        selectedExamKey.value = exams[0].key;
-      }
-    }
 
     function isGroupOpen(key) {
       const explicit = openGroups[key];
@@ -911,20 +721,10 @@ const ErrorNotebookView = {
       expandedIds[id] = !expandedIds[id];
     }
 
-    function plainPreview(txt) {
-      return String(txt || "").replace(/[#*`>$\\]/g, " ").replace(/\s+/g, " ").trim() || "Untitled question";
-    }
-
     function statusDisplay(st) {
       if (st === "Revised") return "Revising";
       if (!st || st === "Unresolved") return "To practice";
       return st;
-    }
-
-    function statusToneClass(st) {
-      if (st === "Mastered") return "ef-tone-success";
-      if (st === "Revised") return "ef-tone-warning";
-      return "ef-tone-danger";
     }
 
     function setStatusChip(st) {
@@ -941,9 +741,157 @@ const ErrorNotebookView = {
       filterYear.value = "";
       filterSource.value = "";
       searchText.value = "";
-      testSearchText.value = "";
+      selectedCalDay.value = "";
+      fromDate.value = "";
+      toDate.value = "";
       dueTodayOnly.value = false;
-      loadErrors();
+      loadAll();
+    }
+
+    async function loadCalendar() {
+      try {
+        const res = await api.get(`/api/review/calendar?month=${encodeURIComponent(activeMonth.value)}`);
+        calDaysMap.value = res.days || {};
+      } catch (_) {
+        calDaysMap.value = {};
+      }
+    }
+
+    function shiftMonth(delta) {
+      const [y, m] = String(activeMonth.value || "2026-01").split("-").map(Number);
+      const d = new Date(Date.UTC(y, (m || 1) - 1 + delta, 1));
+      activeMonth.value = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      loadCalendar();
+    }
+
+    function pickCalendarDay(ymd) {
+      if (selectedCalDay.value === ymd) {
+        selectedCalDay.value = "";
+        fromDate.value = "";
+        toDate.value = "";
+      } else {
+        selectedCalDay.value = ymd;
+        fromDate.value = ymd;
+        toDate.value = ymd;
+      }
+      loadDays(true);
+    }
+
+    async function loadDays(reset = true) {
+      if (!reset) loadingMoreDays.value = true;
+      try {
+        const params = new URLSearchParams({ section: "errors" });
+        if (activeType.value && activeType.value !== "all") params.set("type", activeType.value);
+        if (searchText.value.trim()) params.set("q", searchText.value.trim());
+        if (fromDate.value) params.set("from", fromDate.value);
+        if (toDate.value) params.set("to", toDate.value);
+        if (!reset && nextCursor.value) params.set("cursor", nextCursor.value);
+        const res = await api.get(`/api/review/days?${params.toString()}`);
+        if (reset) {
+          timelineDays.value = res.days || [];
+          if (!_calAutoInit && timelineDays.value.length > 0) {
+            _calAutoInit = true;
+            const fm = String(timelineDays.value[0].date || "").slice(0, 7);
+            if (fm && fm !== activeMonth.value) {
+              activeMonth.value = fm;
+              loadCalendar();
+            }
+          }
+        } else {
+          timelineDays.value = [...timelineDays.value, ...(res.days || [])];
+        }
+        hasMoreDays.value = Boolean(res.has_more);
+        nextCursor.value = res.next_cursor || null;
+      } catch (_) {
+        if (reset) timelineDays.value = [];
+      } finally {
+        loadingMoreDays.value = false;
+      }
+    }
+
+    function loadMoreDays() {
+      if (!hasMoreDays.value || !nextCursor.value || loadingMoreDays.value) return;
+      loadDays(false);
+    }
+
+    async function loadErrors() {
+      const uid = store.user?.id;
+      const isDefaultFilter = !filterSubject.value && !filterTag.value && !filterStatus.value &&
+        !filterTopicPath.value.trim() && !filterQTag.value.trim() && !String(filterYear.value || "").trim() &&
+        !filterSource.value.trim() && !searchText.value.trim() && !dueTodayOnly.value;
+      const cacheKey = `errors:default:${activeType.value}`;
+      let usedSwr = false;
+      if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
+        const cached = await localDb.getSwrCache(uid, cacheKey);
+        if (cached && Array.isArray(cached.errors)) {
+          errors.value = cached.errors;
+          loading.value = false;
+          usedSwr = true;
+        }
+      }
+      if (!usedSwr) loading.value = true;
+      try {
+        const params = new URLSearchParams({ type: activeType.value });
+        if (filterSubject.value) params.set("subject", filterSubject.value);
+        if (filterTag.value) params.set("tag", filterTag.value);
+        if (filterStatus.value) params.set("status", filterStatus.value);
+        if (filterTopicPath.value.trim()) params.set("topic_path", filterTopicPath.value.trim());
+        if (filterQTag.value.trim()) params.set("qtag", filterQTag.value.trim());
+        if (String(filterYear.value || "").trim()) params.set("year", String(filterYear.value).trim());
+        if (filterSource.value.trim()) params.set("source", filterSource.value.trim());
+        if (searchText.value.trim()) params.set("q", searchText.value.trim());
+        if (dueTodayOnly.value) params.set("due_today", "1");
+
+        const res = await api.get(`/api/errors?${params.toString()}`);
+        errors.value = res.errors || [];
+        loading.value = false;
+        if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
+          localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
+        }
+        await nextTick();
+      } catch (err) {
+        if (!usedSwr) store.toast(err.message, "error");
+        loading.value = false;
+      }
+    }
+
+    async function loadAll() {
+      loadCalendar();
+      await Promise.all([loadDays(true), loadErrors()]);
+    }
+
+    function onSearchInput() {
+      clearTimeout(_searchDebounce);
+      _searchDebounce = setTimeout(() => {
+        loadDays(true);
+        loadErrors();
+      }, 220);
+    }
+
+    function openAttemptMistakes(card) {
+      if (!card || !card.attempt_id) return;
+      router.push(`/errors/${card.attempt_id}`);
+    }
+
+    async function practiceDay(ymd) {
+      try {
+        const dayDetail = await api.get(`/api/review/day/${encodeURIComponent(ymd)}`);
+        const seen = new Set();
+        for (const t of dayDetail.takeaways || []) {
+          for (const s of t.sources || [{ question_id: t.question_id }]) {
+            if (s.question_id) seen.add(s.question_id);
+          }
+        }
+        const qIds = Array.from(seen);
+        if (!qIds.length) {
+          store.toast("No mistakes or starred questions on this day.", "info");
+          return;
+        }
+        const res = await api.post("/api/errors/retry", { question_ids: qIds });
+        router.push(`/exam/${res.attempt_id}`);
+      } catch (err) {
+        store.toast(err.message || "Could not start day practice.", "error");
+      }
     }
 
     async function removeSelectedExam(examId, examTitle) {
@@ -953,22 +901,22 @@ const ErrorNotebookView = {
         if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
           await localDb.clearSwrCache(store.user.id);
         }
-        selectedExamKey.value = "";
         store.toast(`Removed "${examTitle || "test"}" everywhere.`, "info", async () => {
           await api.post(`/api/exams/${examId}/restore`, {});
           if (store.user?.id && typeof localDb !== "undefined" && localDb.clearSwrCache) {
             await localDb.clearSwrCache(store.user.id);
           }
-          await loadErrors();
+          await loadAll();
         });
-        await loadErrors();
+        await loadAll();
       } catch (e) {
         store.toast(e.message, "error");
       }
     }
 
-    function isTypedErr(err) {
-      return Boolean(err?.question && TYPED_QTYPES.has(err.question.question_type));
+    function errKey(err) {
+      if (!err) return "";
+      return err.id ? String(err.id) : `q-${err.question_id}`;
     }
 
     function formatAcceptedErr(err) {
@@ -989,7 +937,7 @@ const ErrorNotebookView = {
           override_correct: nextVal,
         });
         store.toast("Marked correct & updated score!", "success");
-        await loadErrors();
+        await loadAll();
       } catch (e) {
         store.toast(e.message, "error");
       }
@@ -1005,101 +953,20 @@ const ErrorNotebookView = {
         for (let idx = 0; idx < totalBlanks; idx++) {
           const val = (parts[idx] || "").trim();
           if (val) {
-            await api.post(`/api/questions/${q.id}/accept-alternative`, {
-              blank_index: idx,
-              answer: val,
-            });
+            await api.post(`/api/questions/${q.id}/accept-alternative`, { blank_index: idx, answer: val });
           }
         }
         store.toast("Added to accepted alternatives & re-scored!", "success");
-        await loadErrors();
+        await loadAll();
       } catch (e) {
         store.toast(e.message, "error");
       }
     }
 
-    function questionOptionKeys(q) {
-      const opts = q?.options || {};
-      return Object.keys(opts)
-        .filter((k) => OPTION_LETTERS.includes(k))
-        .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b));
-    }
-
-    function errorOptionClass(err, opt) {
-      const correct = String(err.question?.correct_option || "");
-      const chosen = String(err.chosen_option || "");
-      const qtype = err.question?.question_type || "single_correct";
-      const cSet = qtype === "multiple_correct" ? correct.split(",").map((s) => s.trim()) : [correct];
-      const uSet = qtype === "multiple_correct" ? chosen.split(",").map((s) => s.trim()) : [chosen];
-      if (correct && cSet.includes(opt)) return "border-success bg-success-subtle";
-      if (chosen && uSet.includes(opt) && correct && !cSet.includes(opt)) return "border-danger bg-danger-subtle";
-      return "";
-    }
-
-    const availableSubjects = computed(() => {
-      const set = new Set(errors.value.map((e) => e.question?.subject).filter(Boolean));
-      return Array.from(set).sort();
-    });
-
-    const unresolvedCount = computed(() => scopedErrors.value.filter((e) => e.status !== "Mastered").length);
-
-    async function loadErrors() {
-      const uid = store.user?.id;
-      const isDefaultFilter = !filterSubject.value && !filterTag.value && !filterStatus.value &&
-        !filterTopicPath.value.trim() && !filterQTag.value.trim() && !String(filterYear.value || "").trim() &&
-        !filterSource.value.trim() && !searchText.value.trim() && !dueTodayOnly.value;
-      const cacheKey = `errors:default:${activeType.value}`;
-      let usedSwr = false;
-      if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.getSwrCache) {
-        const cached = await localDb.getSwrCache(uid, cacheKey);
-        if (cached && Array.isArray(cached.errors)) {
-          errors.value = cached.errors;
-          syncSelectedExam();
-          loading.value = false;
-          usedSwr = true;
-        }
-      }
-      if (!usedSwr) loading.value = true;
-      try {
-        const params = new URLSearchParams({ type: activeType.value });
-        if (filterSubject.value) params.set("subject", filterSubject.value);
-        if (filterTag.value) params.set("tag", filterTag.value);
-        if (filterStatus.value) params.set("status", filterStatus.value);
-        if (filterTopicPath.value.trim()) params.set("topic_path", filterTopicPath.value.trim());
-        if (filterQTag.value.trim()) params.set("qtag", filterQTag.value.trim());
-        if (String(filterYear.value || "").trim()) params.set("year", String(filterYear.value).trim());
-        if (filterSource.value.trim()) params.set("source", filterSource.value.trim());
-        if (searchText.value.trim()) params.set("q", searchText.value.trim());
-        if (dueTodayOnly.value) params.set("due_today", "1");
-
-        const res = await api.get(`/api/errors?${params.toString()}`);
-        errors.value = res.errors || [];
-        syncSelectedExam();
-        loading.value = false;
-        if (isDefaultFilter && uid && typeof localDb !== "undefined" && localDb.setSwrCache) {
-          localDb.setSwrCache(uid, cacheKey, res).catch(() => {});
-        }
-        await nextTick();
-        renderMathIn(errListRef.value);
-      } catch (err) {
-        if (!usedSwr) store.toast(err.message, "error");
-        loading.value = false;
-      }
-    }
-
-    function errKey(err) {
-      if (!err) return "";
-      return err.id ? String(err.id) : `q-${err.question_id}`;
-    }
-
     async function updateEntry(err) {
       try {
         if (err.id) {
-          await api.patch(`/api/errors/${err.id}`, {
-            reason_tag: err.reason_tag,
-            status: err.status,
-            note: err.note,
-          });
+          await api.patch(`/api/errors/${err.id}`, { reason_tag: err.reason_tag, status: err.status, note: err.note });
         } else if (err.question_id) {
           const res = await api.patch(`/api/errors/question/${err.question_id}`, {
             reason_tag: err.reason_tag,
@@ -1175,14 +1042,6 @@ const ErrorNotebookView = {
       try { localStorage.setItem("ef_coach_errors_v1", "1"); } catch (_) {}
     }
 
-    onMounted(() => {
-      try {
-        if (!localStorage.getItem("ef_coach_errors_v1")) coachStep.value = 1;
-      } catch (_) {}
-      window.addEventListener("keydown", onFlashKey);
-      loadErrors();
-    });
-
     function errorGroup(err) {
       if (!err) return null;
       if (err.group && (err.group.content || "").trim()) return err.group;
@@ -1199,8 +1058,17 @@ const ErrorNotebookView = {
       };
     }
 
+    onMounted(() => {
+      try {
+        if (!localStorage.getItem("ef_coach_errors_v1")) coachStep.value = 1;
+      } catch (_) {}
+      window.addEventListener("keydown", onFlashKey);
+      loadAll();
+    });
+
     onUnmounted(() => {
       window.removeEventListener("keydown", onFlashKey);
+      clearTimeout(_searchDebounce);
     });
 
     return {
@@ -1220,15 +1088,18 @@ const ErrorNotebookView = {
       dismissCoach,
       loading,
       errors,
-      selectedExamKey,
-      testSearchText,
       errSortOrder,
-      formatErrDate,
-      availableExams,
-      filteredAvailableExams,
-      activeExamMeta,
-      selectExamCard,
-      removeSelectedExam,
+      timelineDays,
+      displayDays,
+      hasMoreDays,
+      loadingMoreDays,
+      selectedCalDay,
+      calExpanded,
+      activeMonth,
+      monthLabel,
+      calendarLeadingBlanks,
+      calendarCells,
+      isMistakeFilterActive,
       scopedErrors,
       visibleCount,
       visibleErrors,
@@ -1238,9 +1109,7 @@ const ErrorNotebookView = {
       activeSheetFilterCount,
       overflowMenuItems,
       errListRef,
-      reasonMeta,
       reasonTags,
-      statusSteps,
       availableSubjects,
       unresolvedCount,
       subjectColor,
@@ -1249,23 +1118,25 @@ const ErrorNotebookView = {
       toggleGroup,
       isExpanded,
       toggleExpand,
-      plainPreview,
       statusDisplay,
-      statusToneClass,
       setStatusChip,
       clearAllFilters,
+      shiftMonth,
+      pickCalendarDay,
+      loadMoreDays,
       loadErrors,
+      onSearchInput,
+      openAttemptMistakes,
+      practiceDay,
+      removeSelectedExam,
       updateEntry,
       startRetryQuiz,
       exportPrintPdf,
-      questionOptionKeys,
-      errorOptionClass,
-      errorGroup,
-      errKey,
-      isTypedErr,
       formatAcceptedErr,
       overrideErrorGrade,
       acceptErrorAlternative,
+      errorGroup,
+      errKey,
       flashOpen,
       flashIdx,
       flashRevealed,

@@ -3033,7 +3033,17 @@ const SolutionAttemptLazyView = lazyView(() =>
     EfVendor.ensureComponent("/static/components/SolutionAttemptView.js", "SolutionAttemptView")
   )
 );
-const ErrorNotebookLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ErrorNotebookView.js", "ErrorNotebookView"));
+const ErrorNotebookLazyView = lazyView(() =>
+  EfVendor.ensureComponent("/static/components/EfErrorQuestionCard.js", "EfErrorQuestionCard").then(() =>
+    EfVendor.ensureComponent("/static/components/ErrorNotebookView.js", "ErrorNotebookView")
+  )
+);
+const ErrorAttemptLazyView = lazyView(() =>
+  EfVendor.ensureComponent("/static/components/EfErrorQuestionCard.js", "EfErrorQuestionCard").then(() =>
+    EfVendor.ensureComponent("/static/components/ErrorAttemptView.js", "ErrorAttemptView")
+  )
+);
+const DayReviewLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/DayReviewView.js", "DayReviewView"));
 const ArenaLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/ArenaView.js", "ArenaView"));
 const NotesPdfLazyView = lazyView(() =>
   Promise.all([
@@ -3053,6 +3063,8 @@ const routes = [
   { path: "/solutions", name: "solutions", component: SolutionsLazyView },
   { path: "/solutions/:attemptId", name: "solution-attempt", component: SolutionAttemptLazyView },
   { path: "/errors", name: "errors", component: ErrorNotebookLazyView },
+  { path: "/errors/:attemptId", name: "error-attempt", component: ErrorAttemptLazyView },
+  { path: "/day/:date", name: "day-review", component: DayReviewLazyView },
   { path: "/arena", name: "arena", component: ArenaLazyView },
   { path: "/notes-pdf", name: "notes-pdf", component: NotesPdfLazyView },
   { path: "/help", name: "help", component: HelpLazyView },
