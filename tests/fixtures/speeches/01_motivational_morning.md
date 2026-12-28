@@ -1,0 +1,1 @@
+Rise early and begin with one clear goal. Every small effort compounds over weeks of steady study. Focus on understanding concepts deeply rather than rushing through pages.

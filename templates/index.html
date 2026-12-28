@@ -384,6 +384,10 @@
             <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
             <span v-if="!sidebarCollapsed" class="ef-nav-label">Notes -&gt; PDF</span>
           </router-link>
+          <router-link to="/listen" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'Listen' : undefined">
+            <i class="bi bi-headphones" aria-hidden="true"></i>
+            <span v-if="!sidebarCollapsed" class="ef-nav-label">Listen</span>
+          </router-link>
 
           <div v-if="!sidebarCollapsed" class="ef-nav-group-label mt-2">More</div>
           <router-link to="/help" class="ef-nav-item" active-class="active" :title="sidebarCollapsed ? 'How to Use' : undefined">
@@ -502,6 +506,10 @@
           <router-link to="/notes-pdf" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
             <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
             <span>Notes -&gt; PDF</span>
+          </router-link>
+          <router-link to="/listen" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
+            <i class="bi bi-headphones" aria-hidden="true"></i>
+            <span>Listen</span>
           </router-link>
           <router-link to="/help" class="ef-more-sheet-item" active-class="active" @click="mobileMoreOpen = false">
             <i class="bi bi-question-circle" aria-hidden="true"></i>

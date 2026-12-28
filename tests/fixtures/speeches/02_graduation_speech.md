@@ -1,0 +1,1 @@
+Why do we remember hard problems long after easy ones fade? Because struggle builds clarity — and clarity brings confidence. "Keep learning every single day," our mentor always reminded us.

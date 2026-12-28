@@ -1,0 +1,336 @@
+[
+  {
+    "file": "01_motivational_morning.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "one clear goal",
+      "steady study"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "02_graduation_speech.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "clarity",
+      "Keep learning every single day"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "03_debate_statistics.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "1 lakh",
+      "72.5 percent",
+      "18.4 percent",
+      "3 to 6 months"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 2
+  },
+  {
+    "file": "04_news_bulletin.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "3 April 2026",
+      "10 30 P M",
+      "Doctor",
+      "2 lakh 50 thousand rupees",
+      "for example",
+      "Figure 2",
+      "50 dollars",
+      "20 euros"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  },
+  {
+    "file": "05_story_dialogue.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Wait for me",
+      "Ananya",
+      "Question 4"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 2
+  },
+  {
+    "file": "06_poem_breaks.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Quiet lamps",
+      "Equations wait",
+      "Dawn arrives"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 4
+  },
+  {
+    "file": "07_lecture_nested_lists.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Optimization Basics",
+      "Gradient Descent",
+      "Batch mode",
+      "Momentum"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 4
+  },
+  {
+    "file": "08_maths_latex.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Key Formulas",
+      "plus or minus",
+      "square root",
+      "r squared",
+      "r cubed",
+      "sum from i equals 1 to n",
+      "limit as x approaches 0"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "09_ml_code_tables.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Confusion Matrix",
+      "Code block in python",
+      "Metric is Precision",
+      "Value is 0.90",
+      "Recall",
+      "log"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 4
+  },
+  {
+    "file": "10_exam_question_explanation.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "x cubed",
+      "derivative of y with respect to x",
+      "3 x squared"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "11_hindi_devanagari.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "नमस्ते विद्यार्थियों",
+      "गणित",
+      "सफलता"
+    ],
+    "expected_langs": [
+      "hi-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "12_hinglish_mixed.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "आज हम",
+      "Backpropagation",
+      "समझेंगे"
+    ],
+    "expected_langs": [
+      "hi-IN",
+      "en-IN"
+    ],
+    "min_segments": 2
+  },
+  {
+    "file": "13_telugu_paragraph.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "శుభోదయం",
+      "సూత్రాలను"
+    ],
+    "expected_langs": [
+      "te-IN"
+    ],
+    "min_segments": 3
+  },
+  {
+    "file": "14_gettysburg_public_domain.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Four score and seven years ago",
+      "proposition",
+      "created equal"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 2
+  },
+  {
+    "file": "15_only_emojis.md",
+    "max_chunk_len": 180,
+    "must_contain": [],
+    "expected_langs": [],
+    "min_segments": 0,
+    "exact_segments": 0
+  },
+  {
+    "file": "16_only_code.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Code block in python"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  },
+  {
+    "file": "17_wall_50k_chars.txt",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "concept"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 200
+  },
+  {
+    "file": "18_huge_table.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Table columns",
+      "Row 25",
+      "item25"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 26
+  },
+  {
+    "file": "19_five_level_lists.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "Level 1",
+      "Level 2",
+      "Level 3",
+      "Level 4",
+      "Level 5 deep item"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 5
+  },
+  {
+    "file": "20_urls_emails.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "link to docs.examforge.example",
+      "mentor at examforge.example"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  },
+  {
+    "file": "21_long_words_and_shouting.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "critical",
+      "attention",
+      "pseudopseudohypoparathyroidism"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 2
+  },
+  {
+    "file": "22_indian_grouping_decimals_fractions.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "12 lakh 34 thousand 567",
+      "3.14159",
+      "one half",
+      "three quarters",
+      "3 April 2026"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  },
+  {
+    "file": "23_units_chemistry_math_text.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "10 30 P M",
+      "5 kilometers per hour",
+      "25 degrees Celsius",
+      "H 2 O",
+      "x squared"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  },
+  {
+    "file": "24_empty_and_whitespace.md",
+    "max_chunk_len": 180,
+    "must_contain": [],
+    "expected_langs": [],
+    "min_segments": 0,
+    "exact_segments": 0
+  },
+  {
+    "file": "25_acronyms_pronunciation.md",
+    "max_chunk_len": 180,
+    "must_contain": [
+      "neet",
+      "J E E",
+      "gate",
+      "cat",
+      "snap",
+      "pie torch",
+      "rel you",
+      "C P U",
+      "G P U"
+    ],
+    "expected_langs": [
+      "en-IN"
+    ],
+    "min_segments": 1
+  }
+]

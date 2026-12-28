@@ -112,6 +112,9 @@ const DayReviewView = {
                 <button type="button" class="btn btn-outline-primary btn-sm" :disabled="!visibleTakeaways.length" @click="sendToNotesPdf">
                   <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Send to Notes -&gt; PDF
                 </button>
+                <button type="button" id="dayListenBtn" class="btn btn-outline-secondary btn-sm" :disabled="!visibleTakeaways.length" @click="openInListen">
+                  <i class="bi bi-headphones me-1" aria-hidden="true"></i>Listen
+                </button>
                 <button type="button" class="btn btn-ef-primary btn-sm" :disabled="!reviewableTakeaways.length" @click="startTwoMinReview">
                   <i class="bi bi-stopwatch me-1" aria-hidden="true"></i>Start 2-minute review
                 </button>
@@ -767,6 +770,18 @@ const DayReviewView = {
       }
     }
 
+    async function openInListen() {
+      const uid = store.user?.id;
+      const content = composeTakeawaysMarkdown(false);
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem("ef_listen_handoff", content);
+      }
+      if (uid && typeof localDb !== "undefined" && localDb.setPref) {
+        await localDb.setPref(uid, "listen_handoff", { content, at: Date.now() }).catch(() => {});
+      }
+      router.push({ path: "/listen", query: { from: "day", date: dateStr.value } });
+    }
+
     function startTwoMinReview() {
       if (!reviewableTakeaways.value.length) return;
       reviewIdx.value = 0;
@@ -920,6 +935,7 @@ const DayReviewView = {
       copyTakeawaysMarkdown,
       downloadDayPdf,
       sendToNotesPdf,
+      openInListen,
       startTwoMinReview,
       closeTwoMinReview,
       gotItAndNext,

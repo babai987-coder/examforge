@@ -1,0 +1,1 @@
+Our survey of 1,00,000 learners showed 72.5% preferred active recall. In contrast, only 18.4% stuck to passive rereading over 3-6 months.

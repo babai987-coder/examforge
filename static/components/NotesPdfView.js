@@ -240,6 +240,9 @@ const NotesPdfView = (function () {
           <button type="button" class="btn btn-ef-primary btn-sm fw-semibold" @click="exportPdf" id="notesExportPdfBtn">
             <i class="bi bi-printer me-1" aria-hidden="true"></i>Export PDF
           </button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" @click="openInListen" id="notesListenBtn">
+            <i class="bi bi-headphones me-1" aria-hidden="true"></i>Listen
+          </button>
           <button
             type="button"
             class="btn btn-outline-success btn-sm"
@@ -1518,6 +1521,19 @@ const NotesPdfView = (function () {
         }
       }
 
+      async function openInListen() {
+        await saveCurrentDraftNow();
+        const content = rawMarkdown.value || "";
+        const uid = userId.value;
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.setItem("ef_listen_handoff", content);
+        }
+        if (uid && typeof localDb !== "undefined" && localDb.setPref) {
+          await localDb.setPref(uid, "listen_handoff", { content, at: Date.now() }).catch(() => {});
+        }
+        window.location.hash = "#/listen?from=notes";
+      }
+
       watch(userId, async (val) => {
         if (val) {
           await loadUserSettings();
@@ -1611,6 +1627,7 @@ const NotesPdfView = (function () {
         onPreviewScroll,
         exportPdf,
         openPrintInNewTab,
+        openInListen,
       };
     },
   };

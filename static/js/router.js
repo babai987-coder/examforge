@@ -168,6 +168,15 @@ const NotesPdfLazyView = lazyView(() =>
     EfVendor.ensureComponent("/static/components/NotesPdfView.js", "NotesPdfView"),
   ]).then((res) => res[2])
 );
+const ListenLazyView = lazyView(() =>
+  Promise.all([
+    EfVendor.ensureMarkdown(),
+    EfVendor.ensureScript("/static/js/speech_pipeline.js"),
+    EfVendor.ensureScript("/static/js/voice_catalog.js"),
+    EfVendor.ensureScript("/static/js/tts_engine.js"),
+    EfVendor.ensureComponent("/static/components/ListenView.js", "ListenView"),
+  ]).then((res) => res[4])
+);
 const HelpLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/HelpView.js", "HelpView"));
 const SettingsLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/SettingsView.js", "SettingsView"));
 const AdminLazyView = lazyView(() => EfVendor.ensureComponent("/static/components/AdminView.js", "AdminView"));
@@ -183,6 +192,7 @@ const routes = [
   { path: "/day/:date", name: "day-review", component: DayReviewLazyView },
   { path: "/arena", name: "arena", component: ArenaLazyView },
   { path: "/notes-pdf", name: "notes-pdf", component: NotesPdfLazyView },
+  { path: "/listen", name: "listen", component: ListenLazyView },
   { path: "/help", name: "help", component: HelpLazyView },
   { path: "/settings", name: "settings", component: SettingsLazyView },
   { path: "/admin", name: "admin", component: AdminLazyView },

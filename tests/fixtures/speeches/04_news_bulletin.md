@@ -1,0 +1,1 @@
+ExamForge Bulletin for 03/04/2026 at 10:30 pm: Dr. Rao confirmed ₹2,50,000 in student scholarships, e.g. merit grants, Fig. 2 shows $50 and €20 fee waivers.

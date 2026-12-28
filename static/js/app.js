@@ -53,7 +53,7 @@ const app = Vue.createApp({
     let searchTimer = null;
     const isExamFocusMode = computed(() => Boolean(route.meta && route.meta.focusMode));
     const isMoreRouteActive = computed(() =>
-      ["/arena", "/notes-pdf", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
+      ["/arena", "/notes-pdf", "/listen", "/help", "/settings", "/admin"].some((prefix) => String(route.path || "").startsWith(prefix))
     );
     watch(
       () => route.fullPath,

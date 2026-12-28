@@ -1,0 +1,1 @@
+Students prepare for NEET, JEE, GATE, CAT, and SNAP using PyTorch and ReLU on CPU or GPU.

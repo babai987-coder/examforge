@@ -159,6 +159,26 @@ const HelpView = {
           </router-link>
         </div>
       </div>
+
+      <div class="ef-card mt-4" id="listenHelpCard" v-if="matchesHelp('listen tts voice speech female male hindi pronunciation offline browser')">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+          <div>
+            <h2 class="h5 mb-1"><i class="bi bi-headphones me-2 text-primary" aria-hidden="true"></i>Listen (Text-to-Speech Study Audio)</h2>
+            <p class="small text-muted mb-2">
+              Listen to Markdown notes, speeches, Hinglish/Hindi/Telugu passages, LaTeX formulas, or daily takeaways directly in your browser using your device&apos;s Web Speech voices.
+            </p>
+            <ul class="small text-muted mb-0 ps-3">
+              <li><strong>Offline voices only (ON by default)</strong> keeps spoken text completely on your device. Turn it off if you want cloud/Natural browser voices (text is then processed by your browser&apos;s speech provider).</li>
+              <li>Use <strong>Study Voice - Female</strong> and <strong>Study Voice - Male</strong> with custom pitch, speed, pause length, sleep timer, and your editable <strong>Pronunciation dictionary</strong>.</li>
+              <li>Why voices differ across devices: browsers only expose voices installed on your OS (phones may also pause speech when the screen locks, and browser Web Speech voices cannot be exported as WAV files).</li>
+              <li>Troubleshooting voices? Open <strong>Listen -&gt; Advanced: all device voices -&gt; Copy device voice report</strong> and check the <a href="/static/vendor/" class="d-none">_</a><code>docs/TTS_DEVICE_MATRIX.md</code> test matrix.</li>
+            </ul>
+          </div>
+          <router-link to="/listen" class="btn btn-outline-primary btn-sm" id="helpOpenListenBtn">
+            <i class="bi bi-headphones me-1" aria-hidden="true"></i>Open Listen
+          </router-link>
+        </div>
+      </div>
     </div>
   `,
   setup() {

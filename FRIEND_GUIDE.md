@@ -37,7 +37,15 @@ ExamForge turns any PDF of practice questions into a timed mock test with automa
 - ExamForge keeps your exam images and Notes -> PDF drafts (up to 50 drafts per user) on your device in IndexedDB so the site stays fast and light.
 - Export a backup ZIP from **Settings** and back up notes via **Drafts JSON -> Export all drafts** regularly—especially on iPhone Safari, where clearing browser site data or long inactivity can clear local browser storage.
 
-## 7. My Arena (Private Daily Workspace)
+## 7. Listen (Turn Notes Into Spoken Study Audio)
+- Open **Listen** (`#/listen`) from **Grow -> Listen** (or **More -> Listen** on phone), or click the **Listen** button inside **Notes -> PDF** or **Day Summary**.
+- **Study Voices & Sliders**: Switch between **Study Voice - Female** and **Study Voice - Male**, adjust pitch/speed/volume/pause length, use presets (`Calm study`, `Focus`, `Energetic`, `Fast revision`), or open **Pronunciation** to customize how acronyms/terms sound.
+- **Why Voices Differ Across Phones & Computers**: Listen uses the text-to-speech voices already built into your browser and device OS. Android, iPhone, Windows, and Mac each ship different voice packs (and some browsers don't offer both a male and female voice locally, so ExamForge adjusts pitch gently and shows steps to install extra system voices).
+- **Phone Screen Lock & Online-Voice Privacy**:
+  - Keep **Offline voices only** toggled **ON** (default) so no note text leaves your device. Turning it **OFF** allows cloud/Online browser voices, which send spoken chunks to your browser's speech provider.
+  - Because Listen runs on built-in browser voices with zero server storage, audio cannot be saved as a `.wav` file, and many mobile browsers pause speech if your phone screen locks.
+
+## 8. My Arena (Private Daily Workspace)
 - Open **My Arena** from the sidebar (or **More -> My Arena** on phone) to organize your study day, track subjects/topics, and stay consistent:
   - **Today**: Type tasks like `Revise Backprop #DeepLearning 45m !high`, start live focus timers, carry over unfinished tasks from yesterday, or work offline (syncs automatically when reconnected).
   - **Subjects & Week**: Import subjects straight from your tests, update topic mastery status, review your 7-day plan, and click any square in your 90-day focus heatmap.

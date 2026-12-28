@@ -2290,3 +2290,76 @@ code {
   line-height: 1.15;
   color: var(--ef-text-strong);
 }
+
+/* Listen TTS Studio (#/listen) */
+.ef-listen-reader {
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.ef-listen-seg {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  line-height: 1.55;
+  color: var(--ef-text);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.ef-listen-seg:hover {
+  background: var(--ef-bg-raised);
+  border-color: var(--ef-border);
+}
+.ef-listen-seg:focus-visible {
+  outline: 2px solid var(--ef-accent);
+  outline-offset: 1px;
+}
+.ef-listen-seg.is-heading {
+  font-family: var(--ef-font-heading, inherit);
+  font-weight: 600;
+  color: var(--ef-text-strong);
+  margin-top: 6px;
+}
+.ef-listen-seg.is-active {
+  background: var(--ef-accent-tint);
+  border-color: var(--ef-accent);
+  color: var(--ef-text-strong);
+}
+.ef-listen-word-active {
+  background: var(--ef-accent);
+  color: #FFFFFF;
+  padding: 1px 3px;
+  border-radius: 4px;
+}
+[data-bs-theme="dark"] .ef-listen-word-active {
+  background: #FBBF24;
+  color: #111827;
+}
+.ef-voice-card {
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ef-voice-card.is-selected,
+.ef-voice-card--active {
+  border-color: var(--ef-accent) !important;
+  box-shadow: 0 0 0 1px var(--ef-accent);
+}
+@media (max-width: 991.98px) {
+  #listenRoot {
+    padding-bottom: 195px !important;
+  }
+  .ef-listen-player-bar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: 68px;
+    z-index: 900;
+    padding: 10px 14px;
+    box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.22);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ef-listen-seg,
+  .ef-voice-card {
+    transition: none;
+  }
+}

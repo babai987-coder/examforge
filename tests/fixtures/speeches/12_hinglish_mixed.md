@@ -1,0 +1,1 @@
+आज हम Backpropagation और Chain Rule समझेंगे। Step by step अभ्यास बहुत जरूरी है।

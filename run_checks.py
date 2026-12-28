@@ -23,6 +23,7 @@ def main() -> int:
                     '"static/components/EfErrorQuestionCard.js","static/components/ErrorAttemptView.js","static/components/ErrorNotebookView.js","static/components/DayReviewView.js","static/components/ArenaView.js","static/components/ArenaManifestTab.js","static/components/ArenaAnalysisTab.js","static/components/HelpView.js","static/components/SettingsView.js",'
                     '"static/components/NotFoundView.js","static/components/AdminView.js",'
                     '"static/js/notes_pipeline.js","static/components/NotesPdfView.js",'
+                    '"static/js/speech_pipeline.js","static/js/voice_catalog.js","static/js/tts_engine.js","static/components/ListenView.js",'
                     '"static/js/router.js","static/js/app.js"];'
                     'const ctx=vm.createContext({window:{matchMedia:()=>({matches:false,addEventListener:()=>{}}),addEventListener:()=>{},dispatchEvent:()=>{}},'
                     'document:{documentElement:{setAttribute:()=>{},classList:{add:()=>{},remove:()=>{}}}},localStorage:{getItem:()=>null,setItem:()=>{}},'
@@ -35,6 +36,7 @@ def main() -> int:
             ],
         ),
         ("NotesPipeline Node Unit Tests", ["node", "--test", "tests/notes_pipeline.test.mjs"]),
+        ("Listen SpeechPipeline & TtsEngine Node Tests", ["node", "--test", "tests/speech_pipeline.test.mjs", "tests/tts_engine.test.mjs"]),
     ]
 
     all_ok = True
