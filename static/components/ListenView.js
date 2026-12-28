@@ -10,6 +10,9 @@ const ListenView = {
       >
         <template #actions>
           <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="listenFormatterBtn" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="formatterSheetOpen = true">
+              <i class="bi bi-magic me-1" aria-hidden="true"></i>AI Formatter
+            </button>
             <button type="button" id="listenVoiceLabBtn" class="btn btn-outline-secondary btn-sm ef-touch-target" @click="voiceLabOpen = true">
               <i class="bi bi-sliders2 me-1" aria-hidden="true"></i>Advanced: all device voices
             </button>
@@ -511,6 +514,20 @@ const ListenView = {
           </div>
         </div>
       </ef-sheet>
+
+      <!-- AI FORMATTER PROMPT SHEET -->
+      <ef-sheet :open="formatterSheetOpen" title="AI Listen Formatter Prompt" @close="formatterSheetOpen = false">
+        <p class="small text-muted mb-2">
+          Copy this prompt into ChatGPT, Claude, or Gemini to turn messy notes, PDFs, or chapters into clean, natural-sounding Markdown for Listen.
+        </p>
+        <div class="d-flex gap-2 mb-2">
+          <button type="button" id="copyListenFormatterBtn" class="btn btn-ef-primary btn-sm" @click="copyListenFormatterPrompt">
+            <i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copy prompt
+          </button>
+        </div>
+        <label for="listenFormatterPromptBox" class="visually-hidden">AI Listen Formatter Prompt</label>
+        <textarea id="listenFormatterPromptBox" class="form-control form-control-sm font-monospace" rows="13" readonly :value="listenFormatterPrompt"></textarea>
+      </ef-sheet>
     </div>
   `,
 
@@ -544,7 +561,24 @@ const ListenView = {
     const showReadingOptions = ref(false);
     const voiceLabOpen = ref(false);
     const dictSheetOpen = ref(false);
+    const formatterSheetOpen = ref(false);
     const voiceHelpOpen = ref(false);
+
+    const listenFormatterPrompt = [
+      "Format my study material into clean Markdown optimized for ExamForge Listen (text-to-speech).",
+      "",
+      "Rules (follow strictly):",
+      "1. Output ONLY the formatted Markdown ready to paste — no intro, explanation, or outer code fence.",
+      "2. Use clear # / ## headings and concise, natural sentences (keep long sentences broken cleanly so clauses stay under ~180 characters).",
+      "3. Convert formulas cleanly into LaTeX ($...$ inline, $$...$$ display) and spell out or clarify unclear symbols; never use broken Unicode fractions (use \\frac{a}{b}).",
+      "4. Keep currency symbols (₹50, ₹1,00,000, $10), units (km/h, kg, m/s^2), dates, and chemical formulas (H2O, CO2) in standard plain text outside $...$.",
+      "5. Highlight key takeaways using clean callout cards so Listen announces their labels:",
+      "   > [!NOTE] / > [!TIP] / > [!WARNING] / > [FORMULA]",
+      "6. Insert [pause 1.5s] or [pause 2s] (0.2s-10s) on a line or between sections where a reflection pause helps.",
+      "7. Put code inside labeled fences (python, sql, js) and tabular data in compact pipe tables, or summarize verbose boilerplate before code/tables.",
+      "8. For bilingual / Hinglish notes, write Hindi cleanly in Devanagari ending with । and Telugu in Telugu script so language voices switch accurately.",
+      "9. Strip noisy PDF artifacts (page numbers, headers/footers, decorative symbols, raw HTML).",
+    ].join("\n");
 
     const offlineOnly = ref(true);
     const activeGender = ref("female");
@@ -948,6 +982,20 @@ const ListenView = {
       }
     }
 
+    async function copyListenFormatterPrompt() {
+      try {
+        await navigator.clipboard.writeText(listenFormatterPrompt);
+        store.toast("Listen AI Formatter prompt copied!", "success");
+      } catch (_) {
+        const box = document.getElementById("listenFormatterPromptBox");
+        if (box) {
+          box.focus();
+          box.select();
+        }
+        store.toast("Selected prompt — press Ctrl/Cmd+C to copy.", "info");
+      }
+    }
+
     function addDictEntry() {
       const t = dictTerm.value.trim();
       const sp = dictSpoken.value.trim();
@@ -1157,6 +1205,9 @@ const ListenView = {
       showReadingOptions,
       voiceLabOpen,
       dictSheetOpen,
+      formatterSheetOpen,
+      listenFormatterPrompt,
+      copyListenFormatterPrompt,
       voiceHelpOpen,
       offlineOnly,
       activeGender,
