@@ -237,3 +237,45 @@ def test_importers_parse_takeaway_rule_key_idea_into_questions_takeaway(tmp_path
     assert pqs[1]["takeaway"] == "d/dx sin(x) = cos(x) and d/dx cos(x) = -sin(x)."
     assert extract_author_takeaway("Explanation here\nRemember: Check units.") == "Check units."
 
+
+def test_take_away_spacing_bold_multiline_inline_and_non_false_positive():
+    """Find spaced 'take away', bolded colons, dash/multiline/inline forms without matching arithmetic 'take away 5'."""
+    assert extract_author_takeaway("Solution step.\nTake away: Always check domain.") == "Always check domain."
+    assert extract_author_takeaway("**Take away:** Normalize probabilities first.") == "Normalize probabilities first."
+    assert extract_author_takeaway("**Takeaway:** Check boundary conditions.") == "Check boundary conditions."
+    assert extract_author_takeaway("**Take away**: Keep denominators nonzero.") == "Keep denominators nonzero."
+    assert extract_author_takeaway("- **Take away:** Compare magnitudes before signs.") == "Compare magnitudes before signs."
+    assert extract_author_takeaway("> Key take away — Scale dot products by 1/sqrt(d_k).") == "Scale dot products by 1/sqrt(d_k)."
+    assert extract_author_takeaway("Take away - Check units first.") == "Check units first."
+    assert extract_author_takeaway("### Take away:\nAlways test x = 0.") == "Always test x = 0."
+    assert extract_author_takeaway("**Take away**\n- Avoid dividing by zero.") == "Avoid dividing by zero."
+    assert extract_author_takeaway("Step 1 gives x=2. Take away: Reject extraneous roots.") == "Reject extraneous roots."
+    assert extract_author_takeaway("Explanation note. (Take away: Use chain rule here.)") == "Use chain rule here."
+    # Arithmetic subtraction prose must NOT match
+    assert extract_author_takeaway("If you take away 5 apples from 12, 7 remain.") is None
+
+
+def test_markdown_importer_inline_take_away_without_explanation_header_and_day_review_resolution():
+    md = """# Title: Quick Test
+Q1. Derivative of sin x?
+A) cos x
+B) -cos x
+C) sin x
+D) tan x
+Take away: Derivative of sin x is always cos x.
+
+=== ANSWER KEY ===
+1. A
+"""
+    qs = parse_markdown(md)["questions"]
+    assert len(qs) == 1
+    assert qs[0]["options"]["D"] == "tan x"
+    assert qs[0]["takeaway"] == "Derivative of sin x is always cos x."
+    txt, src = resolve_question_takeaway(
+        explanation="",
+        question_text="Q1. Note.\nTake away: Remember edge cases.",
+    )
+    assert src == "author"
+    assert txt == "Remember edge cases."
+
+

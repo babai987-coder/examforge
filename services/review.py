@@ -398,9 +398,9 @@ def get_review_days(
 class _QuickQuestion:
     """Lightweight projection of Question fields needed by takeaway resolution."""
 
-    __slots__ = ("id", "number", "subject", "topic", "topic_path", "takeaway", "explanation", "question_type", "model_answer", "starred")
+    __slots__ = ("id", "number", "subject", "topic", "topic_path", "takeaway", "explanation", "question_type", "model_answer", "text", "starred")
 
-    def __init__(self, id, number, subject, topic, topic_path, takeaway, explanation, question_type, model_answer, starred):
+    def __init__(self, id, number, subject, topic, topic_path, takeaway, explanation, question_type, model_answer, starred, text=None):
         self.id = id
         self.number = number
         self.subject = subject
@@ -411,6 +411,7 @@ class _QuickQuestion:
         self.question_type = question_type
         self.model_answer = model_answer
         self.starred = starred
+        self.text = text
 
 
 def _day_wrong_and_starred_questions(user: User, day_d: date) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]:
@@ -454,6 +455,7 @@ def _day_wrong_and_starred_questions(user: User, day_d: date) -> tuple[list[dict
                 Question.explanation,
                 Question.question_type,
                 Question.model_answer,
+                Question.text,
                 Question.starred,
                 Attempt.id,
                 Exam.id,
@@ -471,9 +473,9 @@ def _day_wrong_and_starred_questions(user: User, day_d: date) -> tuple[list[dict
             )
             .all()
         )
-        for qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qstar, att_id, ex_id, ex_title in wrong_rows:
+        for qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qtxt, qstar, att_id, ex_id, ex_title in wrong_rows:
             if qid not in err_items_by_qid:
-                q_obj = _QuickQuestion(qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qstar)
+                q_obj = _QuickQuestion(qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qstar, text=qtxt)
                 err_items_by_qid[qid] = {
                     "question": q_obj,
                     "attempt_id": att_id,
@@ -560,7 +562,7 @@ def _day_wrong_and_starred_questions(user: User, day_d: date) -> tuple[list[dict
         if qid in err_items_by_qid:
             err_items_by_qid[qid]["is_starred"] = True
         else:
-            q_obj = _QuickQuestion(qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qstar)
+            q_obj = _QuickQuestion(qid, qnum, qsubj, qtop, qtpath, qtk, qexp, qtype, qma, qstar, text=qtxt)
             err_items_by_qid[qid] = {
                 "question": q_obj,
                 "attempt_id": star_att_map.get(qid),
@@ -595,6 +597,7 @@ def _build_takeaway_items(user_id: int, source_items: list[dict[str, Any]]) -> t
             explanation=q.explanation,
             question_type=q.question_type,
             model_answer=q.model_answer,
+            question_text=getattr(q, "text", None),
         )
         row_dict = {
             "id": tk.id if tk else None,
@@ -810,6 +813,7 @@ def upsert_takeaway(
             explanation=q.explanation,
             question_type=q.question_type,
             model_answer=q.model_answer,
+            question_text=getattr(q, "text", None),
         )
         tk = Takeaway(
             user_id=user_id,
@@ -842,6 +846,7 @@ def mark_takeaway_reviewed(user_id: int, q: Question, rating: str = "got_it") ->
             explanation=q.explanation,
             question_type=q.question_type,
             model_answer=q.model_answer,
+            question_text=getattr(q, "text", None),
         )
         tk = Takeaway(
             user_id=user_id,
@@ -889,6 +894,7 @@ def regenerate_day_takeaways(user: User, day_d: date) -> dict[str, Any]:
             explanation=q.explanation,
             question_type=q.question_type,
             model_answer=q.model_answer,
+            question_text=getattr(q, "text", None),
         )
         if new_src == "none" and not new_txt:
             continue

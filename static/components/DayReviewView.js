@@ -82,7 +82,7 @@ const DayReviewView = {
               :key="tb.id"
               type="button"
               role="tab"
-              class="ef-segmented-btn"
+              class="ef-seg-btn"
               :class="{ 'is-active': activeTab === tb.id }"
               :aria-selected="activeTab === tb.id ? 'true' : 'false'"
               :aria-label="tb.label"

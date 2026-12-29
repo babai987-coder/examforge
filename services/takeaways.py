@@ -10,8 +10,24 @@ MAX_TAKEAWAY_CHARS = 300
 AUTO_TRIM_CHARS = 160
 
 AUTHOR_TAKEAWAY_RE = re.compile(
-    r"^\s*(?:[-*]\s+)?(?:\*{0,2})(Takeaway|Rule|Key\s+idea|Remember)(?:\*{0,2})\s*:\s*(.+)$",
+    r"^\s*(?:>{1,2}\s*|#{1,6}\s+|[-*•]+\s+|\d+[.)]\s+)?[*_]{0,2}"
+    r"((?:(?:Key|Main|Core|Quick)\s+)?Take\s*[-–—]?\s*aways?(?=[*_]{0,2}\s*[:\-–—])|"
+    r"(?:Rule|Key\s+idea|Remember)(?=[*_]{0,2}\s*:))"
+    r"[*_]{0,2}\s*[:\-–—]+\s*[*_]{0,2}(.+?)\s*$",
     re.IGNORECASE | re.MULTILINE,
+)
+_AUTHOR_TAKEAWAY_HDR_ONLY_RE = re.compile(
+    r"^\s*(?:>{1,2}\s*|#{1,6}\s+|[-*•]+\s+|\d+[.)]\s+)?[*_]{0,2}"
+    r"(?:(?:Key|Main|Core|Quick)\s+)?(?:Take\s*[-–—]?\s*aways?|Rule|Key\s+idea|Remember)"
+    r"[*_]{0,2}(?:\s*:\s*[*_]{0,2}|\s*[*_]{0,2})$",
+    re.IGNORECASE,
+)
+_AUTHOR_TAKEAWAY_INLINE_RE = re.compile(
+    r"(?:^|(?<=[\s.(;—–-]))[*_]{0,2}"
+    r"((?:(?:Key|Main|Core|Quick)\s+)?Take\s*[-–—]?\s*aways?(?=[*_]{0,2}\s*[:\-–—])|"
+    r"(?:(?<=^)|(?<=[.!?;]\s))(?:Rule|Key\s+idea|Remember)(?=[*_]{0,2}\s*:))"
+    r"[*_]{0,2}\s*[:\-–—]+\s*[*_]{0,2}([^\n]+)",
+    re.IGNORECASE,
 )
 ANSWER_PREFIX_RE = re.compile(
     r"^(?:S\d+\.\s*)?(?:Answer\s*:\s*[A-Za-z0-9,.\s/|;+-]{1,32}\.\s+|Explanation\s*:\s*)",
@@ -156,26 +172,66 @@ def split_sentences(text: str) -> list[str]:
     return out
 
 
+def _clean_extracted_takeaway(raw_val: str | None) -> str | None:
+    s = re.sub(r"\s+", " ", (raw_val or "").strip())
+    if not s:
+        return None
+    # Strip trailing unmatched bold/italic markers (e.g., from "**Take away: Always check signs.**")
+    for tok in ("**", "__", "*"):
+        if s.endswith(tok) and s.count(tok) % 2 == 1:
+            s = s[: -len(tok)].strip()
+        if s.startswith(tok) and s.count(tok) % 2 == 1:
+            s = s[len(tok) :].strip()
+    if s.endswith(")") and s.count(")") > s.count("("):
+        s = s[:-1].strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return None
+    return s[:MAX_TAKEAWAY_CHARS]
+
+
 def extract_author_takeaway(explanation: str | None) -> str | None:
-    """Return explicit Takeaway:/Rule:/Key idea:/Remember: line from an explanation if present."""
+    """Return explicit Takeaway / Take away / Rule / Key idea / Remember text from an explanation if present."""
     if not explanation:
         return None
     m = AUTHOR_TAKEAWAY_RE.search(explanation)
-    if not m:
-        return None
-    val = re.sub(r"\s+", " ", (m.group(2) or "").strip())
-    if not val:
-        return None
-    return val[:MAX_TAKEAWAY_CHARS]
+    if m:
+        cleaned = _clean_extracted_takeaway(m.group(2))
+        if cleaned:
+            return cleaned
+
+    # Check header-only line followed by content on the next non-empty line (e.g. "**Take away:**\nAlways check units.")
+    lines = explanation.splitlines()
+    for idx, ln in enumerate(lines):
+        if _AUTHOR_TAKEAWAY_HDR_ONLY_RE.match(ln):
+            for nxt in lines[idx + 1 :]:
+                st = nxt.strip()
+                if not st:
+                    continue
+                if re.match(r"^(?:Q|S)\d+[.)]\s|^(?:Model\s+answer|Rubric)\s*:", st, re.IGNORECASE):
+                    break
+                st = re.sub(r"^(?:[-*•]+|\d+[.)]|>{1,2})\s+", "", st).strip()
+                cleaned = _clean_extracted_takeaway(st)
+                if cleaned:
+                    return cleaned
+                break
+
+    # Fallback: inline explicit marker inside a paragraph (e.g. "Step 2 done. Take away: Always check units.")
+    mi = _AUTHOR_TAKEAWAY_INLINE_RE.search(explanation)
+    if mi:
+        cleaned = _clean_extracted_takeaway(mi.group(2))
+        if cleaned:
+            return cleaned
+    return None
 
 
 def strip_author_takeaway_lines(explanation: str | None) -> str:
-    """Strip explicit Takeaway:/Rule:/Key idea:/Remember: lines when scoring fallback sentences."""
+    """Strip explicit Takeaway / Take away / Rule / Key idea / Remember lines when scoring fallback sentences."""
     if not explanation:
         return ""
     lines = []
     for ln in explanation.splitlines():
-        if AUTHOR_TAKEAWAY_RE.match(ln):
+        if AUTHOR_TAKEAWAY_RE.match(ln) or _AUTHOR_TAKEAWAY_HDR_ONLY_RE.match(ln):
             continue
         lines.append(ln)
     return "\n".join(lines).strip()
@@ -246,12 +302,18 @@ def resolve_question_takeaway(
     explanation: str | None = None,
     question_type: str = "single_correct",
     model_answer: str | None = None,
+    question_text: str | None = None,
 ) -> tuple[str, str]:
     """Resolve takeaway respecting strict priority: user > author > auto > none."""
     if user_source == "user" and (user_text or "").strip():
         return (user_text or "").strip()[:MAX_TAKEAWAY_CHARS], "user"
 
-    explicit_author = (author_field or "").strip() or extract_author_takeaway(explanation)
+    explicit_author = (
+        (author_field or "").strip()
+        or extract_author_takeaway(explanation)
+        or extract_author_takeaway(model_answer)
+        or extract_author_takeaway(question_text)
+    )
     if explicit_author:
         return explicit_author[:MAX_TAKEAWAY_CHARS], "author"
 

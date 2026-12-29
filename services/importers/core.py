@@ -1158,6 +1158,13 @@ def parse_v1_structured_lines(
                     if not current_q.get("takeaway") and (tkm := AUTHOR_TAKEAWAY_RE.match(clean_line)):
                         current_q["takeaway"] = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
                     continue
+                if tkm := AUTHOR_TAKEAWAY_RE.match(clean_line):
+                    q_submode = "explanation"
+                    current_opt = None
+                    current_q["inline_explanation_lines"].append(line if source != "pdf" else clean_line)
+                    if not current_q.get("takeaway"):
+                        current_q["takeaway"] = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
+                    continue
 
                 if current_opt is None and (BRACE_ATTR_BLOCK_RE.search(clean_line) or V1_TAG_RE.search(clean_line)):
                     meta_cont = {
@@ -1455,6 +1462,8 @@ def parse_v1_structured_lines(
             (q.get("takeaway") or "").strip()
             or (sol_entry.get("takeaway") or "").strip()
             or extract_author_takeaway(explanation)
+            or extract_author_takeaway(model_answer or "")
+            or extract_author_takeaway(q["text"])
             or ""
         )[:300] or None
         rubric = parse_rubric_lines(q.get("rubric_lines") or []) or (sol_entry.get("rubric") or [])
