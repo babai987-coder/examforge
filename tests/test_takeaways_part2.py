@@ -279,3 +279,47 @@ Take away: Derivative of sin x is always cos x.
     assert txt == "Remember edge cases."
 
 
+def test_solutions_section_with_qn_headers_and_key_takeaway():
+    """Verify === SOLUTIONS === using 'Q1.' / 'Q2.' headers + 'KEY TAKEAWAY:' parses explanations & takeaways."""
+    md = """FORMAT: V1.2
+EXAM TITLE: XAT Grammar & Reasoning Check
+EXAM TYPE: 1h
+MARKS PER CORRECT: 1
+NEGATIVE MARKING: 0.25
+
+Q1. {type=mcq tags="VALR, Para-Jumble"}
+Arrange sentences into a coherent paragraph:
+A) 3, 1, 4, 5, 2
+B) 3, 4, 1, 5, 2
+
+Q2. {type=mcq tags="VALR, Grammar"}
+Identify the grammatically accurate sentence:
+A) Wrong sentence
+B) Right sentence
+
+=== ANSWER KEY ===
+Q1: A
+Q2: B
+
+=== SOLUTIONS ===
+
+Q1.
+Sentence 3 introduces the physics concept; 1 pivots to membrane theory. Order: 3, 1, 4, 5, 2.
+KEY TAKEAWAY: Chain definitional expansions and contrast pivots before fixing the order.
+
+Q2.
+Avoid double negatives and match conjunction polarity.
+KEY TAKEAWAY: Pair 'different' with 'from' and avoid double negatives.
+"""
+    res = parse_markdown(md)
+    qs = res["questions"]
+    assert len(qs) == 2
+    assert qs[0]["correct_option"] == "A"
+    assert "Sentence 3 introduces the physics concept" in qs[0]["explanation"]
+    assert qs[0]["takeaway"] == "Chain definitional expansions and contrast pivots before fixing the order."
+    assert qs[1]["correct_option"] == "B"
+    assert "Avoid double negatives" in qs[1]["explanation"]
+    assert qs[1]["takeaway"] == "Pair 'different' with 'from' and avoid double negatives."
+
+
+

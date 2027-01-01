@@ -1053,8 +1053,8 @@ class PdfImporter(BaseImporter):
                         embedded_sols[cur_snum] = (cur_sans, "\n".join(cur_slines).strip())
                     srec["_assigned"] = "key_solution"
                     cur_snum = int(sm.group(1))
-                    cur_sans = sm.group(2).strip()
-                    rest_s = (sm.group(3) or "").strip()
+                    cur_sans = (sm.group(2) or "").strip()
+                    rest_s = ((sm.group(3) if sm.group(2) is not None else sm.group(4)) or "").strip()
                     cur_slines = [rest_s] if rest_s else []
                 elif cur_snum is not None:
                     srec["_assigned"] = "key_solution"

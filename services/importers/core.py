@@ -108,7 +108,8 @@ V1_SOL_MARKER_RE = re.compile(
 )
 V1_KEY_LINE_RE = re.compile(r"^(\d+)\.\s*(.+)$")
 V1_SOL_LINE_RE = re.compile(
-    r"^S(\d+)\.\s*(?:Answer\s*:\s*(.+?)(?:(?:\.(?:\s+(.*)|$))|$)|(.*)$)",
+    r"^(?:\*{0,2})(?:S\.?\s*|Q\.?\s*|Sol(?:ution)?\.?\s*|Ans(?:wer)?\.?\s*)(\d+)\s*[.):](?:\*{0,2})\s*"
+    r"(?:Answer\s*:\s*(.+?)(?:(?:\.(?:\s+(.*)|$))|$)|(.*)$)",
     re.IGNORECASE,
 )
 PASSAGE_HEADER_RE = re.compile(
@@ -1163,7 +1164,7 @@ def parse_v1_structured_lines(
                     current_opt = None
                     current_q["inline_explanation_lines"].append(line if source != "pdf" else clean_line)
                     if not current_q.get("takeaway"):
-                        current_q["takeaway"] = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
+                        current_q["takeaway"] = extract_author_takeaway(clean_line)
                     continue
 
                 if current_opt is None and (BRACE_ATTR_BLOCK_RE.search(clean_line) or V1_TAG_RE.search(clean_line)):
@@ -1299,7 +1300,7 @@ def parse_v1_structured_lines(
                     current_sol_rubric.append(stripped)
                 else:
                     if not current_sol_takeaway and (tkm := AUTHOR_TAKEAWAY_RE.match(stripped)):
-                        current_sol_takeaway = re.sub(r"\s+", " ", (tkm.group(2) or "").strip())[:300] or None
+                        current_sol_takeaway = extract_author_takeaway(stripped)
                     current_sol_lines.append(line if source != "pdf" else stripped)
 
     _flush_group()
